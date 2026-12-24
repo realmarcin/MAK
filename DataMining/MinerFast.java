@@ -978,7 +978,9 @@ public class MinerFast {
             System.out.println("setShaving exp " + num_exps + "\t" + rmb.irv.prm.JMAX);
 
         //force gene deletion
-        if (!rmb.irv.prm.FIX_GENES && num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING) {
+        if (!rmb.irv.prm.FIX_GENES && num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                && (!rmb.irv.prm.GENE_GROW ||
+                    MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0)) {
             move_params.gene_shaving = true;
                 /*if (move_params.tried_moves[2] == 1)
               move_params.tried_moves[2] = 0;*/
@@ -997,7 +999,9 @@ public class MinerFast {
 
 
         //force experiment deletion
-        if (!rmb.irv.prm.FIX_EXPS && num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING) {
+        if (!rmb.irv.prm.FIX_EXPS && num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                && (!rmb.irv.prm.EXP_GROW ||
+                    MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0)) {
             move_params.exp_shaving = true;
             move_params.possible_move_types[0] = -1;
             move_params.possible_move_types[1] = -1;
@@ -1073,6 +1077,10 @@ public class MinerFast {
         // A missing proposal must never reuse a candidate from an earlier attempt.
         move_params.clearProposal();
         if (rmb.irv.prm.FIX_GENES && rmb.irv.prm.FIX_EXPS)
+            return true;
+        // Dual shaving intentionally marks all four directions tried.
+        if (!move_params.gene_shaving && !move_params.exp_shaving &&
+                stat.countOccurence(move_params.tried_moves, 1) == 4)
             return true;
         if (debug) {
             System.out.println("currentMove start");
@@ -2085,7 +2093,8 @@ public class MinerFast {
             Create vector with 0 is > missingness threshold, 1 satisfies
             */
         String call = "currentbatch <- BatchCreate(expr_data,missvec,Iibatch,Jjbatch,1,1,pSize=" +
-                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.IMAX + ")";// + ",dmethod=\"euclidean\")";
+                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.IMAX +
+                ", respectLim=" + (rmb.irv.prm.OVERRIDE_SHAVING ? "FALSE" : "TRUE") + ")";
         if (debug_createPreCritTopList)
             System.out.println("R: " + call);
         rmb.irv.Rexpr = rmb.irv.Rengine.eval(call);
@@ -2180,7 +2189,8 @@ public class MinerFast {
             System.out.println("R: missvec <- c(" + MoreArray.toString(missvec, ",") + ")");
 
         String call = "currentbatch <- BatchCreate(expr_data,missvec,Iibatch,Jjbatch,0,1,pSize=" +
-                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.JMAX + ")";// + ",dmethod=\"euclidean\")";
+                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.JMAX +
+                ", respectLim=" + (rmb.irv.prm.OVERRIDE_SHAVING ? "FALSE" : "TRUE") + ")";
         if (debug_getCriteriaForBlock)
             System.out.println("R: " + call);
         rmb.irv.Rexpr = rmb.irv.Rengine.eval(call);
@@ -2979,11 +2989,10 @@ public class MinerFast {
                         curstring_list = MINER_STATIC.shift(curstring_list, curId, posPre);
                         added++;
                     }
-                    if (curval < curval_list[curval_list.length - 2]) {
-                        cur_min = curval;
-                    }
-
                 }
+                // A full descending list ends at its cutoff, even for a single slot.
+                if (listsize > 0 && added >= listsize)
+                    cur_min = curval_list[listsize - 1];
                 //}//if does not degrade current minTFfraction
             }
         }
