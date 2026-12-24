@@ -116,7 +116,7 @@ if ! printf '%s\n' "$output" | awk -v rc="$rc" -v argc="$#" '
     END {
         expected = sprintf("ISSUE8 PROBE SUMMARY pass=%d fail=%d", passed, failed)
         total = passed + failed
-        complete = (argc == 4 ? total == 192 : total == 104)
+        complete = (argc == 4 ? total == 200 : total == 104)
         exit !(summaries == 1 && summary == expected && !error && complete &&
                rc == (failed > 0 ? 1 : 0))
     }

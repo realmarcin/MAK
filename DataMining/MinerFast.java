@@ -2906,6 +2906,10 @@ public class MinerFast {
                     MoreArray.printArray(cur_pCritDouble);
                 }
 
+                // NaN marks unused slots. Counting it would make the cutoff unordered.
+                if (Double.isNaN(curval))
+                    continue;
+
                 /*TODO test for ties */
                 //System.out.println("curval_list " + curval_list.length);
                 if (added < listsize) {

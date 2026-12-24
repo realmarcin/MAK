@@ -1,4 +1,4 @@
-// 2026-12-24, MAK PR 29 (#2, #26, #27, #32–34, #36–38). Exercise real candidate generation
+// 2026-12-24, MAK PR 29 (#2, #26, #27, #32–34, #36–39). Exercise real candidate generation
 // using tiny synthetic matrices, a live JRI engine and the supplied Miner.R.
 // Called by Issue8DrawProbe. Reports checks through that probe, without mining.
 package DataMining;
@@ -37,7 +37,12 @@ final class Issue8DrawProbeMoves {
             test.singleAdd();
             test.growth();
             test.batchAdd();
-            test.singletonShortlist();
+            test.shortlist(1, "0.6,0.9", 7);
+            test.shortlist(1, "0.9,0.6", 6);
+            test.shortlist(1, "NaN,0.6,0.9", 8);
+            test.shortlist(2, "NaN,0.6,0.9", 8, 7);
+            test.shortlist(2, "0.6,NaN,0.9", 8, 6);
+            test.shortlist(2, "NaN,NaN");
         }
     }
 
@@ -277,39 +282,56 @@ final class Issue8DrawProbeMoves {
     }
 
     // Exercise actual ranking and replacement with controlled scores, independent of null files.
-    private void singletonShortlist() throws Exception {
+    private void shortlist(int limit, String scores, int... retained) throws Exception {
         int[] ids = {1,2,3,4,5};
-        for (int winner : new int[]{7,6}) {
-            setup(ids, ids, new double[7][7]);
-            p.SIZE_PRECRIT_LIST = 1;
-            int c = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
-            if (c == 0) throw new IllegalStateException("Missing MEANnonull criterion");
-            p.PRECRIT_TYPE_INDEX = p.CRIT_TYPE_INDEX = c;
-            p.crit = p.precrit = new Criterion(c, true, true, new int[]{0,0,0}, false, false);
-            irv.onv = new ObtainNullValues(irv.Rengine, p, false) {
-                @Override public void setCriteriaNull() {}
-                @Override public void setPreCriteriaNull() {}
-                @Override public void setCurNull(int[] g, int[] e, Criterion crit) {}
-            };
-            if (fast) {
-                MinerFast m = (MinerFast) miner;
-                m.initStoreVarforRun();
-                m.move_params = moves;
-                m.VBPInitialSTART = block;
-            } else {
-                Miner m = (Miner) miner;
-                m.initStoreVarforRun();
-                m.move_params = moves;
-                m.VBPInitialSTART = block;
-            }
-            moves.resetpApG(1, 0);
-            if (move() || moves.pMoveStrings.size() != 2)
-                throw new IllegalStateException("Expected both experiment additions");
-            need("Critp.final <- function(Ic,Jc,...) { score <- if (length(Jc)==5L) 0 else " +
-                    (winner == 7 ? "max(Jc)" : "13-max(Jc)") + "; x <- c(score,numeric(9)); list(x,x) }");
-            ValueBlockList top = (ValueBlockList) method("getTopList").invoke(miner);
-            check(top.size() == 1 && Arrays.equals(((ValueBlock) top.get(0)).exps, new int[]{1,2,3,4,5,winner}),
-                    label + "one-entry shortlist, best addition=" + winner);
+        int n = scores.split(",").length;
+        setup(ids, ids, new double[5+n][5+n]);
+        p.SIZE_PRECRIT_LIST = limit;
+        setupRanking();
+        moves.resetpApG(1, 0);
+        if (move() || moves.pMoveStrings.size() != n)
+            throw new IllegalStateException("Expected " + n + " experiment additions");
+        need("{ rankingCalls <- integer(); Critp.final <- function(Ic,Jc,...) { " +
+                "if (length(Jc)>5L) rankingCalls <<- c(rankingCalls,as.integer(max(Jc))); " +
+                "score <- if (length(Jc)==5L) 0.3 else " +
+                "c(" + scores + ")[max(Jc)-5L]; x <- c(score,numeric(9)); list(x,x) }; TRUE }");
+        ValueBlockList top = (ValueBlockList) method("getTopList").invoke(miner);
+        // All additions receive preliminary scores. Only shortlisted ones receive
+        // full scores, in rank order. getTopList then returns just the winner.
+        int[] calls = need("rankingCalls").asIntArray();
+        int[] expected = new int[n + retained.length];
+        for (int i = 0; i < n; i++) expected[i] = i + 6;
+        System.arraycopy(retained, 0, expected, n, retained.length);
+        boolean valid = Arrays.equals(calls, expected) && (retained.length == 0 ? top.isEmpty() :
+                top.size() == 1 && Arrays.equals(((ValueBlock) top.get(0)).exps,
+                        new int[]{1,2,3,4,5,retained[0]}));
+        check(valid, label + "shortlist size=" + limit + " scores=" + scores +
+                " scored=" + Arrays.toString(calls) + " expected=" + Arrays.toString(expected));
+    }
+
+    private void setupRanking() throws Exception {
+        // Distinct types force full scoring instead of reusing preliminary values.
+        p.PRECRIT_TYPE_INDEX = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
+        p.CRIT_TYPE_INDEX = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEAN") + 1;
+        if (p.PRECRIT_TYPE_INDEX == 0 || p.CRIT_TYPE_INDEX == 0)
+            throw new IllegalStateException("Missing mean criterion");
+        p.precrit = new Criterion(p.PRECRIT_TYPE_INDEX, true, true, new int[]{0,0,0}, false, false);
+        p.crit = new Criterion(p.CRIT_TYPE_INDEX, true, true, new int[]{0,0,0}, false, false);
+        irv.onv = new ObtainNullValues(irv.Rengine, p, false) {
+            @Override public void setCriteriaNull() {}
+            @Override public void setPreCriteriaNull() {}
+            @Override public void setCurNull(int[] g, int[] e, Criterion crit) {}
+        };
+        if (fast) {
+            MinerFast m = (MinerFast) miner;
+            m.initStoreVarforRun();
+            m.move_params = moves;
+            m.VBPInitialSTART = block;
+        } else {
+            Miner m = (Miner) miner;
+            m.initStoreVarforRun();
+            m.move_params = moves;
+            m.VBPInitialSTART = block;
         }
     }
 }
