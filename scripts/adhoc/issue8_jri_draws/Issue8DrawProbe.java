@@ -13,6 +13,8 @@
 //        Exit status 0 when every check passes, 1 when any check fails, 2 when the probe
 //        itself could not run. It writes no files.
 // Run it through issue8_run_probe.sh in this directory.
+// Updated 2026-12-24 (test only): a throwable now fails the pair, sequence and stream checks, a
+//        rejection must be an IllegalStateException, and double(0) is among the rejected results.
 package DataMining;
 
 import org.rosuda.JRI.REXP;
@@ -140,16 +142,18 @@ public class Issue8DrawProbe {
             for (int g = 0; g <= 1; g++) {
                 MoveParams p = new MoveParams();
                 p.resetpApG(a, g);
-                String thrown = "";
+                Throwable thrown = null;
                 try {
                     p.makepA(R);
                     p.makepG(R);
                 } catch (Throwable t) {
-                    thrown = " threw " + t;
+                    thrown = t;
                 }
+                String note = thrown == null ? "" : " threw " + thrown;
                 System.out.println("DIRECTIONS pA=" + a + " pG=" + g + " actual add=" + p.Delete_or_Add
-                        + " gene=" + p.Experiment_or_Gene + " expected add=" + a + " gene=" + g + thrown);
-                check(p.Delete_or_Add == a && p.Experiment_or_Gene == g, "pair pA=" + a + " pG=" + g);
+                        + " gene=" + p.Experiment_or_Gene + " expected add=" + a + " gene=" + g + note);
+                check(thrown == null && p.Delete_or_Add == a && p.Experiment_or_Gene == g,
+                        "pair pA=" + a + " pG=" + g + note);
             }
         }
 
@@ -231,6 +235,7 @@ public class Issue8DrawProbe {
                 {"NA double", "NA_real_"},
                 {"NaN", "NaN"},
                 {"length 0 integer", "integer(0)"},
+                {"length 0 double", "double(0)"},
                 {"length 2 integer", "c(1L, 1L)"},
                 {"length 2 double", "c(1, 1)"},
                 {"integer 2", "2L"},
@@ -271,7 +276,8 @@ public class Issue8DrawProbe {
     }
 
     /* NDRAWS draws through the site after set.seed must equal R's own draws for the same seed and
-       expression, and must leave R's random stream at the same position. */
+       expression, and must leave R's random stream at the same position. Both checks fail if any
+       draw throws. */
     static void seededSequence(Site site) throws Throwable {
         String expr = site.expr();
         need("set.seed(" + SEED + ")");
@@ -281,7 +287,7 @@ public class Issue8DrawProbe {
             throw new IllegalStateException("reference sequence for " + expr + " does not contain both 0 and 1");
         need("set.seed(" + SEED + ")");
         int[] got = new int[NDRAWS];
-        String thrown = "";
+        Throwable thrown = null;
         try {
             for (int i = 0; i < NDRAWS; i++) {
                 site.clear();
@@ -289,23 +295,25 @@ public class Issue8DrawProbe {
                 got[i] = site.value();
             }
         } catch (Throwable t) {
-            thrown = " threw " + t;
+            thrown = t;
         }
+        String note = thrown == null ? "" : " threw " + thrown;
         double gotNext = need("runif(1)").asDouble();
         int ones = 0, mismatches = 0;
         for (int i = 0; i < NDRAWS; i++) {
             ones += want[i];
             if (want[i] != got[i]) mismatches++;
         }
-        check(Arrays.equals(want, got), site.name() + " " + expr + " seed " + SEED + ": " + NDRAWS
-                + " draws, R gives " + ones + " ones, mismatches " + mismatches + thrown);
-        check(wantNext == gotNext, site.name() + " " + expr + " leaves the R random stream where "
-                + NDRAWS + " R draws leave it");
+        check(thrown == null && Arrays.equals(want, got), site.name() + " " + expr + " seed " + SEED + ": "
+                + NDRAWS + " draws, R gives " + ones + " ones, mismatches " + mismatches + note);
+        check(thrown == null && wantNext == gotNext, site.name() + " " + expr
+                + " leaves the R random stream where " + NDRAWS + " R draws leave it" + note);
     }
 
     /* Replaces rbinom in the R global environment with a function returning a fixed result, makes
        one draw through the site, and restores rbinom. want is 0 or 1 for a result that must be
-       read as that value, or UNSET for a result that must be rejected. */
+       read as that value, or UNSET for a result that must be rejected. A rejection counts only if
+       it is an IllegalStateException naming the R expression and the field is left unset. */
     static void shadowed(Site site, String label, String body, int want) {
         String expr = site.expr();
         need("rbinom <- function(n, size, prob) " + body);
@@ -321,7 +329,8 @@ public class Issue8DrawProbe {
         int got = site.value();
         String seen = " [field " + got + (thrown == null ? ", no exception" : ", threw " + thrown) + "]";
         if (want == UNSET) {
-            boolean named = thrown != null && thrown.getMessage() != null && thrown.getMessage().contains(expr);
+            boolean named = thrown instanceof IllegalStateException && thrown.getMessage() != null
+                    && thrown.getMessage().contains(expr);
             check(named && got == UNSET, site.name() + " rejects " + label + " (" + body + ")" + seen);
         } else {
             check(thrown == null && got == want, site.name() + " reads " + label + " (" + body + ") as " + want + seen);
