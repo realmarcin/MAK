@@ -251,6 +251,8 @@ public class Issue8DrawProbe {
                 shadowed(sites[s], rejected[c][0], rejected[c][1], UNSET);
 
         check(need("identical(rbinom, stats::rbinom)").asBool().isTRUE(), "probe left R's rbinom in place");
+        if (System.getProperty("issue8.minerR") != null)
+            Issue8DrawProbeMoves.run(irv);
     }
 
     static MoveParams batchMoveParams() {

@@ -1,6 +1,7 @@
 package DataMining;
 
 import org.rosuda.JRI.REXP;
+import org.rosuda.JRI.RVector;
 import org.rosuda.JRI.Rengine;
 import util.MoreArray;
 
@@ -129,6 +130,26 @@ public class MoveParams {
         Delete_or_Add = -1;
         Single_or_Batch = -1;
         Experiment_or_Gene = -1;
+    }
+
+    void clearProposal() {
+        move_type = null;
+        moveIndex = -1;
+        possible_move_list = null;
+        pMoveStrings = new ArrayList();
+    }
+
+    boolean hasCandidates() {
+        return possible_move_list != null &&
+                (!possible_move_list[0].isEmpty() || !possible_move_list[1].isEmpty());
+    }
+
+    /** An empty R list is a normal result. A failed evaluation is not. */
+    static RVector batchGroups(REXP result, String call) {
+        RVector groups = result == null ? null : result.asVector();
+        if (groups == null)
+            throw new IllegalStateException("Expected an R list from " + call);
+        return groups;
     }
 
     /**
@@ -289,6 +310,20 @@ if (OldMovesStrBlockId != null) {
         if (debug)
             System.out.println("pAval " + pAval);
         Delete_or_Add = pAval;
+    }
+
+    /**
+     * Growth protects the initial IDs but allows later additions to be removed.
+     * Preserve the order within each deletion group returned by R.
+     */
+    static int[] deletableIds(int[] ids, int[] initial) {
+        int[] allowed = new int[ids.length];
+        int count = 0;
+        for (int id : ids) {
+            if (!mathy.stat.testRemove(initial, id))
+                allowed[count++] = id;
+        }
+        return java.util.Arrays.copyOf(allowed, count);
     }
 
     /**

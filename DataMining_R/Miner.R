@@ -2032,22 +2032,22 @@ BatchCreate <- function(Dmat,
   # respectLim is default true, and forces maxSize to be small enough to add to the block, if respectLim is set as true block must not already be too big
   
   if (Ia == 1) {
-    #addition move
-    if (Ig == 1) {
-      xmat = abs(t(Dmat[-Ii, Jj][(missvec == 1)[-Ii], ])) #xmat=t(Dmat[-Ii,Jj][(missvec==1)[-Ii],])#
-      xmat = t(apply(xmat, 2, function(xm1) {
-        xm1[is.na(xm1)] = mean(xm1, na.rm = TRUE)
-        (xm1)
-      }))
-      IndB = (1:dim(Dmat)[1])[-Ii][(missvec == 1)[-Ii]]
-    }
-    if (Ig != 1) {
-      xmat = abs((Dmat[Ii,-Jj][, (missvec == 1)[-Jj]])) #xmat=(Dmat[Ii,-Jj][,(missvec==1)[-Jj]])#
-      xmat = t(apply(xmat, 2, function(xm1) {
-        xm1[is.na(xm1)] = mean(xm1, na.rm = TRUE)
-        xm1
-      }))
-      IndB = (1:dim(Dmat)[2])[-Jj][(missvec == 1)[-Jj]]
+    # Keep original matrix IDs. Clustering requires at least two candidates.
+    inside = if (Ig == 1) Ii else Jj
+    IndB = setdiff(which(missvec == 1L), inside)
+    room = if (respectLim) Ulim - length(inside) else Inf
+    if (!length(IndB) || room < 1L)
+      return(list())
+    if (length(IndB) == 1L || room < 2L)
+      return(as.list(IndB))
+
+    # Each row is one candidate, even when the opposite axis has length one.
+    xmat = if (Ig == 1) Dmat[IndB, Jj, drop = FALSE] else t(Dmat[Ii, IndB, drop = FALSE])
+    xmat = abs(xmat)
+    for (i in seq_len(nrow(xmat))) {
+      missing = is.na(xmat[i, ])
+      if (any(missing))
+        xmat[i, missing] = mean(xmat[i, ], na.rm = TRUE)
     }
   }
   if (Ia != 1) {
@@ -2099,7 +2099,12 @@ BatchCreate <- function(Dmat,
     if ((maxSize + csize) > Ulim)
       maxSize = Ulim - csize
   }
-  cfinal = cutree(hc, h = FindCut(hc, maxSize))
+  # A two-leaf tree has no adjacent heights to compare. FindCut would choose
+  # height zero, but identical profiles still need separate batches if capped.
+  if (Ia == 1 && length(IndB) == 2L)
+    cfinal = if (maxSize < 2L) seq_along(IndB) else cutree(hc, h = 0)
+  else
+    cfinal = cutree(hc, h = FindCut(hc, maxSize))
   split(IndB, cfinal)
 }
 
