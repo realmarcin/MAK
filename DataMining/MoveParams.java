@@ -1,5 +1,6 @@
 package DataMining;
 
+import org.rosuda.JRI.REXP;
 import org.rosuda.JRI.Rengine;
 import util.MoreArray;
 
@@ -269,10 +270,10 @@ if (OldMovesStrBlockId != null) {
         String s2 = "rbinom(1, 1, " + pG + ")";
         if (debug)
             System.out.println("R: " + s2);
-        final double pGval = (Reng.eval(s2)).asDouble();
+        final int pGval = readBinaryDraw(Reng.eval(s2), s2);
         if (debug)
             System.out.println("pGval " + pGval);
-        Experiment_or_Gene = (int) pGval;
+        Experiment_or_Gene = pGval;
     }
 
     /**
@@ -284,10 +285,50 @@ if (OldMovesStrBlockId != null) {
         String s = "rbinom(1, 1, " + pA + ")";
         if (debug)
             System.out.println("R: " + s);
-        final double pAval = (Reng.eval(s)).asDouble();
+        final int pAval = readBinaryDraw(Reng.eval(s), s);
         if (debug)
             System.out.println("pAval " + pAval);
-        Delete_or_Add = (int) pAval;
+        Delete_or_Add = pAval;
+    }
+
+    /**
+     * Reads one binomial draw (0 or 1) returned by R through JRI.
+     * rbinom returns an R integer vector, for which REXP.asDouble() gives 0.0, so the value is
+     * read according to its JRI type. An integer or double vector of length one holding exactly
+     * 0 or 1 is accepted. Anything else is rejected instead of being read as 0.
+     *
+     * @param draw result of evaluating expr
+     * @param expr the R expression that was evaluated, reported on failure
+     * @return 0 or 1
+     * @throws IllegalStateException if the result is null, NA, not of length one, not 0 or 1, or not numeric
+     */
+    static int readBinaryDraw(REXP draw, String expr) {
+        if (draw == null)
+            throw new IllegalStateException("R returned no result for " + expr);
+        final int type = draw.getType();
+        if (type == REXP.XT_ARRAY_INT) {
+            final int[] vals = draw.asIntArray();
+            if (vals == null || vals.length != 1)
+                throw new IllegalStateException("R returned " + (vals == null ? 0 : vals.length) +
+                        " integer values instead of one for " + expr);
+            if (vals[0] == 0 || vals[0] == 1)
+                return vals[0];
+            throw new IllegalStateException("R returned " + (vals[0] == Integer.MIN_VALUE ? "NA" : "" + vals[0]) +
+                    " instead of 0 or 1 for " + expr);
+        }
+        if (type == REXP.XT_ARRAY_DOUBLE) {
+            final double[] vals = draw.asDoubleArray();
+            if (vals == null || vals.length != 1)
+                throw new IllegalStateException("R returned " + (vals == null ? 0 : vals.length) +
+                        " numeric values instead of one for " + expr);
+            if (vals[0] == 0.0)
+                return 0;
+            if (vals[0] == 1.0)
+                return 1;
+            throw new IllegalStateException("R returned " + vals[0] + " instead of 0 or 1 for " + expr);
+        }
+        throw new IllegalStateException("R returned a non-numeric result (JRI type " + REXP.xtName(type) +
+                ") for " + expr);
     }
 }
 

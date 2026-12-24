@@ -1199,7 +1199,7 @@ e.printStackTrace();
             if (debug) {
                 System.out.println("R: " + s2);
             }
-            dval = (rmb.irv.Rexpr = rmb.irv.Rengine.eval(s2)).asDouble();
+            dval = MoveParams.readBinaryDraw(rmb.irv.Rexpr = rmb.irv.Rengine.eval(s2), s2);
             if (debug)
                 System.out.println("move_params.Single_or_Batch " + dval);
             move_params.Single_or_Batch = (int) dval;
