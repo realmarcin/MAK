@@ -978,7 +978,9 @@ public class MinerFast {
             System.out.println("setShaving exp " + num_exps + "\t" + rmb.irv.prm.JMAX);
 
         //force gene deletion
-        if (num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING) {//- rmb.irv.prm.IMIN
+        if (!rmb.irv.prm.FIX_GENES && num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                && (!rmb.irv.prm.GENE_GROW ||
+                    MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0)) {
             move_params.gene_shaving = true;
                 /*if (move_params.tried_moves[2] == 1)
               move_params.tried_moves[2] = 0;*/
@@ -997,7 +999,9 @@ public class MinerFast {
 
 
         //force experiment deletion
-        if (num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING) {//- rmb.irv.prm.JMIN {
+        if (!rmb.irv.prm.FIX_EXPS && num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                && (!rmb.irv.prm.EXP_GROW ||
+                    MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0)) {
             move_params.exp_shaving = true;
             move_params.possible_move_types[0] = -1;
             move_params.possible_move_types[1] = -1;
@@ -1070,6 +1074,14 @@ public class MinerFast {
      * @paramIc
      */
     private boolean currentMove(int[] Ic, int[] Jc) {
+        // A missing proposal must never reuse a candidate from an earlier attempt.
+        move_params.clearProposal();
+        if (rmb.irv.prm.FIX_GENES && rmb.irv.prm.FIX_EXPS)
+            return true;
+        // Dual shaving intentionally marks all four directions tried.
+        if (!move_params.gene_shaving && !move_params.exp_shaving &&
+                stat.countOccurence(move_params.tried_moves, 1) == 4)
+            return true;
         if (debug) {
             System.out.println("currentMove start");
             System.out.println("R: Ic<-c(" + MoreArray.toString(Ic, ",") + ")");
@@ -1096,7 +1108,7 @@ public class MinerFast {
             if (debug) {
                 System.out.println("R: " + s2);
             }
-            dval = (rmb.irv.Rexpr = rmb.irv.Rengine.eval(s2)).asDouble();
+            dval = MoveParams.readBinaryDraw(rmb.irv.Rexpr = rmb.irv.Rengine.eval(s2), s2);
             if (debug)
                 System.out.println("move_params.Single_or_Batch " + dval);
             move_params.Single_or_Batch = (int) dval;
@@ -1273,7 +1285,7 @@ public class MinerFast {
             System.out.println("currentMove move_type " + move_params.move_type);
         }
 
-        if (move_params.move_type != null && move_params.possible_move_list != null) {
+        if (move_params.move_type != null && move_params.hasCandidates()) {
             if (move_params.Single_or_Batch == 1) {
                     /*if (debug) {
                         System.out.println("VBPCandidate.exps");
@@ -1366,7 +1378,7 @@ public class MinerFast {
 
                 if (index[0] == 0 && index[1] == 0) {
                     move_params.makepA(rmb.irv.Rengine);
-                    move_params.Experiment_or_Gene = 1;
+                    move_params.Experiment_or_Gene = 0;
                     if (debug)
                         System.out.println("setAddDelGeneExp random +/-");
                 } else if (index[2] == 0 && index[3] == 0) {
@@ -1546,6 +1558,8 @@ public class MinerFast {
         } else if (move_type.equals("gene-")) {
             // System.out.println("makeMoveStrings gene- " + move_type + "\t" + current.coords[0].size());
             for (int i = 0; i < current.genes.length; i++) {
+                if (rmb.irv.prm.GENE_GROW && !a[0].contains(current.genes[i]))
+                    continue;
                 int[] mod_genes = current.genes;
                 mod_genes = util.MoreArray.remove(mod_genes, i);
                 int[][] newcoords = {mod_genes, current.exps};
@@ -1638,6 +1652,8 @@ public class MinerFast {
         } else if (move_type.equals("experiment-")) {
             //System.out.println("makeMoveStrings " + move_type + "\t" + current.coords[1].size());
             for (int i = 0; i < current.exps.length; i++) {
+                if (rmb.irv.prm.EXP_GROW && !a[1].contains(current.exps[i]))
+                    continue;
                 int[] mod_exp = current.exps;
                 mod_exp = util.MoreArray.remove(mod_exp, i);
                 int[][] newcoords = {current.genes, mod_exp};
@@ -2016,7 +2032,8 @@ public class MinerFast {
     public ArrayList[] GA(int[] Ic, int data_len_I) {
         ArrayList[] ret = null;
         //System.out.println("GA start");
-        int[] nIc = mathy.stat.createNaturalNumbersRemoved(1, data_len_I, Ic);
+        // The helper takes an exclusive end, while matrix IDs are one-based.
+        int[] nIc = mathy.stat.createNaturalNumbersRemoved(1, data_len_I + 1, Ic);
         //ArrayList cur = util.MoreArray.intarraytoList(nIc);
         if (nIc == null || nIc.length == 0) {
             System.out.println("WARNING: GA Ic leads to no more possible moves " + MoreArray.toString(Ic, ","));
@@ -2076,14 +2093,15 @@ public class MinerFast {
             Create vector with 0 is > missingness threshold, 1 satisfies
             */
         String call = "currentbatch <- BatchCreate(expr_data,missvec,Iibatch,Jjbatch,1,1,pSize=" +
-                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.IMAX + ")";// + ",dmethod=\"euclidean\")";
+                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.IMAX +
+                ", respectLim=" + (rmb.irv.prm.OVERRIDE_SHAVING ? "FALSE" : "TRUE") + ")";
         if (debug_createPreCritTopList)
             System.out.println("R: " + call);
         rmb.irv.Rexpr = rmb.irv.Rengine.eval(call);
         //System.out.println(Rengine.eval("currentbatch"));
         ret[0] = new ArrayList();
         ret[1] = new ArrayList();
-        RVector tmpvect = rmb.irv.Rexpr.asVector();
+        RVector tmpvect = MoveParams.batchGroups(rmb.irv.Rexpr, call);
         for (int i = 0; i < tmpvect.size(); i++) {
             int[] tmp = (tmpvect.at(i)).asIntArray();
                 /*System.out.println("batchGA cluster " + i);
@@ -2108,7 +2126,7 @@ public class MinerFast {
         //System.out.println("EA start Jc");
         ArrayList[] ret = null;
         //MoreArray.printArray(",", Jc);
-        int[] nJc = mathy.stat.createNaturalNumbersRemoved(1, data_len_J, Jc);
+        int[] nJc = mathy.stat.createNaturalNumbersRemoved(1, data_len_J + 1, Jc);
         //ArrayList cur = util.MoreArray.intarraytoList(nJc);
         if (nJc == null || nJc.length == 0) {
             System.out.println("WARNING: EA Jc leads to no more possible moves " + MoreArray.toString(Jc, ","));
@@ -2171,7 +2189,8 @@ public class MinerFast {
             System.out.println("R: missvec <- c(" + MoreArray.toString(missvec, ",") + ")");
 
         String call = "currentbatch <- BatchCreate(expr_data,missvec,Iibatch,Jjbatch,0,1,pSize=" +
-                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.JMAX + ")";// + ",dmethod=\"euclidean\")";
+                rmb.irv.prm.BATCH_PERC + ", Ulim=" + rmb.irv.prm.JMAX +
+                ", respectLim=" + (rmb.irv.prm.OVERRIDE_SHAVING ? "FALSE" : "TRUE") + ")";
         if (debug_getCriteriaForBlock)
             System.out.println("R: " + call);
         rmb.irv.Rexpr = rmb.irv.Rengine.eval(call);
@@ -2179,7 +2198,7 @@ public class MinerFast {
             System.out.println(rmb.irv.Rengine.eval("currentbatch"));
         ret[0] = new ArrayList();
         ret[1] = new ArrayList();
-        RVector tmpvect = rmb.irv.Rexpr.asVector();
+        RVector tmpvect = MoveParams.batchGroups(rmb.irv.Rexpr, call);
         for (int i = 0; i < tmpvect.size(); i++) {
             int[] tmp = (tmpvect.at(i)).asIntArray();
             //System.out.println("batchEA cluster");
@@ -2206,16 +2225,9 @@ public class MinerFast {
         if (Ic != null && Ic.length > 0) {
             //Collections.sort(cur);
             //Ic = util.MoreArray.ArrayListtoInt(cur);
+            if (rmb.irv.prm.GENE_GROW)
+                Ic = MoveParams.deletableIds(Ic, VBPInitial.genes);
             Arrays.sort(Ic);
-            //System.out.println("GD Ic " + MoreArray.toString(Ic));
-            if (rmb.irv.prm.GENE_GROW) {
-                for (int i = 0; i < VBPInitial.genes.length; i++) {
-                    boolean test = stat.testRemove(Ic, VBPInitial.genes[i]);
-                    if (test) {
-                        Ic = MoreArray.remove(Ic, VBPInitial.genes[i]);
-                    }
-                }
-            }
             ret = new ArrayList[2];
             ret[0] = util.MoreArray.addElements(ret[0], Ic);
             ret[1] = new ArrayList();
@@ -2231,6 +2243,8 @@ public class MinerFast {
      * @return
      */
     public ArrayList[] batchGD(int[] Ic, int[] Jc) {
+        if (rmb.irv.prm.GENE_GROW && MoveParams.deletableIds(Ic, VBPInitial.genes).length == 0)
+            return new ArrayList[]{new ArrayList(), new ArrayList()};
         ArrayList[] ret = new ArrayList[2];
         boolean retjri = rmb.irv.Rengine.assign("Iibatch", Ic);
         if (debug_getCriteriaForBlock)
@@ -2264,8 +2278,11 @@ public class MinerFast {
         }
         for (int i = 0; i < tmpvect.size(); i++) {
             int[] tmp = (tmpvect.at(i)).asIntArray();
-            //System.out.println("batchEA cluster");
-            //MoreArray.printArray(tmp);
+            if (rmb.irv.prm.GENE_GROW) {
+                tmp = MoveParams.deletableIds(tmp, VBPInitial.genes);
+                if (tmp.length == 0)
+                    continue;
+            }
             ret[0].add(tmp);
         }
         return ret;
@@ -2281,18 +2298,9 @@ public class MinerFast {
         ArrayList[] ret = null;
         //ArrayList cur = util.MoreArray.intarraytoList(Jc);
         if (Jc != null && Jc.length > 0) {
+            if (rmb.irv.prm.EXP_GROW)
+                Jc = MoveParams.deletableIds(Jc, VBPInitial.exps);
             Arrays.sort(Jc);
-            //Collections.sort(cur);
-            //Jc = util.MoreArray.ArrayListtoInt(cur);
-            //System.out.println("ED Jc " + MoreArray.toString(Jc));
-            if (rmb.irv.prm.EXP_GROW) {
-                for (int i = 0; i < VBPInitial.exps.length; i++) {
-                    boolean test = stat.testRemove(Jc, VBPInitial.exps[i]);
-                    if (test) {
-                        Jc = MoreArray.remove(Jc, VBPInitial.exps[i]);
-                    }
-                }
-            }
             ret = new ArrayList[2];
             ret[0] = new ArrayList();
             ret[1] = util.MoreArray.addElements(ret[1], Jc);
@@ -2307,7 +2315,8 @@ public class MinerFast {
      * @return
      */
     public ArrayList[] batchED(int[] Ic, int[] Jc) {
-
+        if (rmb.irv.prm.EXP_GROW && MoveParams.deletableIds(Jc, VBPInitial.exps).length == 0)
+            return new ArrayList[]{new ArrayList(), new ArrayList()};
         ArrayList[] ret = new ArrayList[2];
         boolean retjri = rmb.irv.Rengine.assign("Iibatch", Ic);
         if (debug_getCriteriaForBlock)
@@ -2348,8 +2357,11 @@ public class MinerFast {
         }
         for (int i = 0; i < tmpvect.size(); i++) {
             int[] tmp = (tmpvect.at(i)).asIntArray();
-            //if (debug) {
-            //    System.out.println("batchED cluster " + MoreArray.toString(tmp, ","));
+            if (rmb.irv.prm.EXP_GROW) {
+                tmp = MoveParams.deletableIds(tmp, VBPInitial.exps);
+                if (tmp.length == 0)
+                    continue;
+            }
             ret[1].add(tmp);
         }
         return ret;
@@ -2894,6 +2906,10 @@ public class MinerFast {
                     MoreArray.printArray(cur_pCritDouble);
                 }
 
+                // NaN marks unused slots. Counting it would make the cutoff unordered.
+                if (Double.isNaN(curval))
+                    continue;
+
                 /*TODO test for ties */
                 //System.out.println("curval_list " + curval_list.length);
                 if (added < listsize) {
@@ -2977,11 +2993,10 @@ public class MinerFast {
                         curstring_list = MINER_STATIC.shift(curstring_list, curId, posPre);
                         added++;
                     }
-                    if (curval < curval_list[curval_list.length - 2]) {
-                        cur_min = curval;
-                    }
-
                 }
+                // A full descending list ends at its cutoff, even for a single slot.
+                if (listsize > 0 && added >= listsize)
+                    cur_min = curval_list[listsize - 1];
                 //}//if does not degrade current minTFfraction
             }
         }
