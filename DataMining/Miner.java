@@ -33,8 +33,13 @@ public class Miner {
     //Parameters prm;
     /*Dynamic variable containing the current state of all algorithm parameters related to moving.*/
     MoveParams move_params;
-    /*Stage of the search, reported when a run fails.*/
+    /*Step of the search, reported when a run fails. It is set at every transition.*/
     String run_stage = "start-up";
+    /*RUN_SEQUENCE stage and round, reported when a run fails.*/
+    String run_sequence = null;
+    /*The candidate being prepared or scored, or null between candidates.*/
+    int[] work_genes = null;
+    int[] work_exps = null;
     /*Number of candidates skipped in this run because their score was undefined.*/
     int undefined_candidates = 0;
 
@@ -143,6 +148,10 @@ public class Miner {
 
         try {
             run_stage = "start-up";
+            run_sequence = null;
+            work_genes = null;
+            work_exps = null;
+            ComputeCrit.clearRecord();
             undefined_candidates = 0;
             if (debug) {
                 System.out.println("run start");
@@ -212,14 +221,18 @@ public class Miner {
                 for (int i = 0; i < rmb.irv.prm.RUN_SEQUENCE.length(); i++) {
                     char cur = rmb.irv.prm.RUN_SEQUENCE.charAt(i);
                     if (cur != 'N' && cur != 'n' && cur != 'O' && cur != 'o') {
+                        run_sequence = sequenceLabel(i, 0);
                         setMoveModeAndRun(cur, i, false);
+                        run_stage = "between stages";
                     } else {
                         boolean converged = false;
                         int round = 0;
                         int cursize = trajectory.size();
                         int lastsize = cursize;
                         while (!converged) {
+                            run_sequence = sequenceLabel(i, round);
                             setMoveModeAndRun(rmb.irv.prm.RUN_SEQUENCE.charAt(i), round, true);
+                            run_stage = "between stages";
                             cursize = trajectory.size();
                             if (debug) {
                                 System.out.println("N/n/O/o single move mode " + round + "\t" + lastsize + "\t" + cursize);
@@ -312,10 +325,10 @@ public class Miner {
                 //}
             }
         }*/
-        } catch (Exception e) {
-            //a failed search writes a failure report instead of the normal output and ends the run
-            MinerFailure failure = MinerFailure.from(e, run_stage,
-                    VBPCandidate != null ? VBPCandidate.genes : null, VBPCandidate != null ? VBPCandidate.exps : null);
+        } catch (Throwable e) {
+            //a failed search writes a failure report instead of the normal output and ends the run.
+            //Throwable, so that an Error such as running out of memory is reported as well.
+            MinerFailure failure = failureFrom(e);
             System.out.println("EX:" + failure.line());
             e.printStackTrace(System.out);
             writeFailureReport(failure);
@@ -372,6 +385,7 @@ public class Miner {
      * @param toCompletion
      */
     private void setMoveModeAndRun(char cur, int count, boolean toCompletion) {
+        run_stage = "stage set-up";
         boolean added_initial = false;
         if (count > 0 || trajectory.size() > 0)
             added_initial = true;
@@ -389,6 +403,7 @@ public class Miner {
             }
             move_params.current_move_class = cur + "_" + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             if (debug)
                 System.out.println("setMoveModeAndRun 'batch mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 's' || cur == 'n') {
@@ -410,6 +425,7 @@ public class Miner {
             }
             move_params.current_move_class = cur + "_" + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             if (debug)
                 System.out.println("setMoveModeAndRun 'single mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'm') {
@@ -426,6 +442,7 @@ public class Miner {
             }
             move_params.current_move_class = cur + "_" + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             if (debug)
                 System.out.println("setMoveModeAndRun 'mixed mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'B' || cur == 'O') {
@@ -458,6 +475,7 @@ public class Miner {
             }
             move_params.current_move_class = cur + "_" + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             //reset precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
 
@@ -496,6 +514,7 @@ public class Miner {
 
             move_params.current_move_class = lab + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             //reset precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
@@ -529,6 +548,7 @@ public class Miner {
             }
             move_params.current_move_class = "M_" + count;
             runLoop(added_initial, last);
+            run_stage = "stage set-up";
             //reset precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
@@ -541,11 +561,12 @@ public class Miner {
             if (debug)
                 System.out.println("run PLATEAU step");
             int movecount = trajectory.size();
+            run_stage = "plateau step";
             doPlateau();
             initMoveParam(move_params.move_count);
             move_params.current_move_class = "p_" + count;
             VBPCandidate.move_class = "p_" + count;
-            addInitial();
+            addInitial("plateau block");
             if (debug)
                 System.out.println("setMoveModeAndRun 'PLATEAU mode' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'r') {
@@ -554,22 +575,24 @@ public class Miner {
             int movecount = trajectory.size();
             ValueBlock last = (ValueBlock) trajectory.get(trajectory.size() - 1);
             VBPInitial = new ValueBlockPre(last);
+            run_stage = "random flood step";
             randomFloodGenes();
             randomFloodExps();
             rmb.irv.prm.RANDOMFLOOD = false;
             initMoveParam(move_params.move_count);
             move_params.current_move_class = "r_" + count;
 
-            addInitial();
+            addInitial("random flood block");
             if (debug)
                 System.out.println("setMoveModeAndRun 'random mode' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'c') {
             if (debug)
                 System.out.println("run combine step");
+            run_stage = "combine step";
             ValueBlock last = ValueBlockListMethods.combinelastGeneExpAdd(trajectory);
             VBPInitial = new ValueBlockPre(last);
             move_params.current_move_class = "c_" + count;
-            addInitial();
+            addInitial("combined block");
             if (debug)
                 System.out.println("setMoveModeAndRun 'combine mode'");
         }
@@ -757,6 +780,7 @@ public class Miner {
             long curtime = System.currentTimeMillis();
             while (!move_params.stop && (rmb.walltime == 0 || (rmb.walltime > 0 && (curtime - start_time) / 1000.0 < rmb.walltime))) {
 
+                run_stage = "block set-up";
                 move_params.tried_moves = MoreArray.initArray(4, 0);
                 move_params.unit_moveSeq = "";
 
@@ -771,7 +795,9 @@ public class Miner {
                 //if (!rmb.irv.prm.OVERRIDE_SHAVING)
                 setShaving();
 
-                run_stage = added_initial ? "current block" : "starting block";
+                //the block is the starting block until the trajectory holds one
+                String role = trajectory.size() == 0 ? "starting block" : "current block";
+                run_stage = role;
                 double[][] cur_precrit = getCriteriaForBlock(VBPCandidate, rmb.irv.prm.precrit);
 
                 if (debug)
@@ -804,7 +830,7 @@ public class Miner {
                     VBPCandidate.updatePreCrit(cur_precrit, rmb.irv.prm.WEIGH_EXPR, passcrits, debug_getCriteriaForBlock);
                     //the block the search stands on must have a defined score
                     if (!MinerFailure.finite(VBPCandidate.pre_criterion))
-                        throw MinerFailure.undefined("pre-criterion of the current block", VBPCandidate.pre_criterion, critCall(rmb.irv.prm.precrit), VBPCandidate.genes, VBPCandidate.exps);
+                        throw MinerFailure.undefined("pre-criterion of the " + role, VBPCandidate.pre_criterion, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
 
                     if (debug) {
                         System.out.println("runLoop VBPCandidate.pre_criterion " + VBPCandidate.pre_criterion);
@@ -820,7 +846,7 @@ public class Miner {
                     }
                     getFinalCriteriaForBlock(VBPCandidate);
                     if (!MinerFailure.finite(VBPCandidate.full_criterion))
-                        throw MinerFailure.undefined("full criterion of the current block", VBPCandidate.full_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
+                        throw MinerFailure.undefined("full criterion of the " + role, VBPCandidate.full_criterion, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
 
                     if (first) {
                         updatePreList(VBPCandidate);
@@ -833,7 +859,8 @@ public class Miner {
                     if (debug)
                         System.out.println("runLoop added_initial " + added_initial);
                     if (!added_initial) {
-                        added_initial = addInitial();
+                        added_initial = addInitial(role);
+                        run_stage = "block set-up";
                     }
 
                     //move_params.possible_move_types = maskMoves(prm, Ic, Jc, move_params.Single_or_Batch);
@@ -873,6 +900,7 @@ public class Miner {
                             if (debug)
                                 System.out.println("runLoop VBPCandidate b/f " + VBPCandidate.pre_criterion + "\t" + VBPCandidate.move_type);
                             ArrayList candidate = moveProper(VBPCandidate);
+                            run_stage = "after a move";
                             if (debug)
                                 System.out.println("runLoop VBPCandidate b/f " + (candidate != null ? candidate.size() : 0));
 
@@ -959,6 +987,7 @@ public class Miner {
                         + "\tmove_count " + move_params.move_count);
         }
 
+        run_stage = "stage wrap-up";
         if (doVariance)
             getVarianceForFinal();
 
@@ -987,7 +1016,7 @@ public class Miner {
     /**
      * @return
      */
-    private boolean addInitial() {
+    private boolean addInitial(String role) {
         VBPInitial = BlockMethods.computeBlockOverlapWithRef(VBPInitial, VBPInitial);
 
         if (debug) {
@@ -1003,7 +1032,7 @@ public class Miner {
         VBPCandidate.move_class = move_params.current_move_class;
         VBPCandidate.setDataAndMean(rmb.expr_matrix.data);
 
-        run_stage = "starting block";
+        run_stage = role;
         double[][] cur_precrit = getCriteriaForBlock(VBPCandidate, rmb.irv.prm.crit);
 
         boolean use_mean_now = rmb.irv.prm.precrit.isMeanCrit ? true : rmb.irv.prm.USE_MEAN;
@@ -1014,9 +1043,9 @@ public class Miner {
         boolean[] passcrits = Criterion.getExprCritTypes(rmb.irv.prm.precrit, rmb.irv.prm.WEIGH_EXPR,
                 use_mean_now, debug_getCriteriaForBlock);
         VBPCandidate.updatePreCrit(cur_precrit, rmb.irv.prm.WEIGH_EXPR, passcrits, debug_getCriteriaForBlock);
-        //the starting block must have a defined score before it enters the trajectory
+        //a block must have a defined score before it enters the trajectory
         if (!MinerFailure.finite(VBPCandidate.pre_criterion))
-            throw MinerFailure.undefined("pre-criterion of the starting block", VBPCandidate.pre_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
+            throw MinerFailure.undefined("pre-criterion of the " + role, VBPCandidate.pre_criterion, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
 
         if (debug) {
             System.out.println("length " + VBPCandidate.all_precriteria.length);
@@ -1024,7 +1053,7 @@ public class Miner {
 
         getFinalCriteriaForBlock(VBPCandidate);
         if (!MinerFailure.finite(VBPCandidate.full_criterion))
-            throw MinerFailure.undefined("full criterion of the starting block", VBPCandidate.full_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
+            throw MinerFailure.undefined("full criterion of the " + role, VBPCandidate.full_criterion, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
         if (debug) {
             System.out.println("length a/f " + VBPCandidate.all_criteria.length);
         }
@@ -3005,7 +3034,7 @@ e.printStackTrace();
         }
         double fullcrit = ValueBlockPre.computeFullCrit(pCrit, true, rmb.irv.prm.precrit.which_expr_crits, debug_createPreCritTopList);
         if (!MinerFailure.finite(fullcrit))
-            throw MinerFailure.undefined("pre-criterion of the current block", fullcrit, critCall(rmb.irv.prm.precrit), VBPCandidate.genes, VBPCandidate.exps);
+            throw MinerFailure.undefined("pre-criterion of the current block", fullcrit, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
         run_stage = "candidate pre-criterion";
         if (debug)
             System.out.println("getTopList VBPCandidate fullcrit " + fullcrit);
@@ -3038,6 +3067,8 @@ e.printStackTrace();
 
                 int[] curIc = util.MoreArray.removeWhereEqual(get[0], util.MoreArray.initArray(get[0].length, 0));
                 int[] curJc = util.MoreArray.removeWhereEqual(get[1], util.MoreArray.initArray(get[1].length, 0));
+                work_genes = curIc;
+                work_exps = curJc;
 
                 String s1 = "Ic<-c(" + MoreArray.toString(curIc, ",") + ")";
                 if (debug_createPreCritTopList) {
@@ -3185,6 +3216,9 @@ e.printStackTrace();
                     move_params.current_move_class + " and type " + move_params.move_type);
         }
 
+        work_genes = null;
+        work_exps = null;
+
         ValueBlockList vbl = new ValueBlockList();
         ArrayList id = new ArrayList();
         for (int i = 0; i < curval_list.length; i++) {
@@ -3275,6 +3309,7 @@ e.printStackTrace();
      * @param vbl
      */
     private ValueBlockList runFullCriteria(ValueBlockList vbl) {
+        run_stage = "candidate full criterion";
 
         testContext(vbl);
 
@@ -3282,6 +3317,8 @@ e.printStackTrace();
             ValueBlockPre vb = (ValueBlockPre) vbl.get(i);
 
             ValueBlock vbnow = new ValueBlock(vb);
+            work_genes = vbnow.genes;
+            work_exps = vbnow.exps;
             /*if (debug_createPreCritTopList) {
                 //System.out.println("runFullCriteria vb " + BlockMethods.IcJctoijID(vb.genes, vb.exps));
                 //System.out.println("runFullCriteria vbnew " + BlockMethods.IcJctoijID(vb.genes, vb.exps));
@@ -3295,7 +3332,6 @@ e.printStackTrace();
             //if (rmb.irv.prm.PRECRIT_TYPE_INDEX != rmb.orig_rmb.irv.prm.CRIT_TYPE_INDEX) {
             if (debug && i % 10 == 0)
                 System.out.print(".");
-            run_stage = "candidate full criterion";
             boolean retjri = rmb.irv.Rengine.assign("Ic", vbnow.genes);
             if (!retjri)
                 throw MinerFailure.score("could not assign Ic in R", null, vbnow.genes, vbnow.exps, null, null);
@@ -3332,6 +3368,8 @@ e.printStackTrace();
 
             //System.out.println("runFullCriteria " + vbl.size());
         }
+        work_genes = null;
+        work_exps = null;
         //Sort descending by full_criterion
         ValueBlockListMethods.sort("full", vbl);
 
@@ -3647,7 +3685,7 @@ e.printStackTrace();
                 ValueBlock valueBlock = new ValueBlock(VBPCandidate);
                 //an accepted move must have a defined score before it joins the trajectory
                 if (!MinerFailure.finite(valueBlock.full_criterion))
-                    throw MinerFailure.undefined("full criterion of the accepted move", valueBlock.full_criterion, critCall(rmb.irv.prm.crit), valueBlock.genes, valueBlock.exps);
+                    throw MinerFailure.undefined("full criterion of the accepted move", valueBlock.full_criterion, ComputeCrit.callsFor(valueBlock.genes, valueBlock.exps), valueBlock.genes, valueBlock.exps);
                 lastBlock = new ValueBlock(valueBlock);
                 if (debug) {
                     System.out.println("moveProper redefined lastBlock");
@@ -3990,11 +4028,41 @@ e.printStackTrace();
     }
 
     /**
-     * @param c
-     * @return the R call that scores a block with criterion c, as ComputeCrit sends it
+     * @param i     position in RUN_SEQUENCE, from 0
+     * @param round repetition of a stage that runs until nothing changes, 0 for the others
+     * @return the RUN_SEQUENCE stage and round, as reported when a run fails
      */
-    private String critCall(Criterion c) {
-        return ComputeCrit.buildCritCallTotal(c.neednull, c.usemean, 0, c);
+    private String sequenceLabel(int i, int round) {
+        return rmb.irv.prm.RUN_SEQUENCE + " stage " + (i + 1) + " (" + rmb.irv.prm.RUN_SEQUENCE.charAt(i) + "), round " + round;
+    }
+
+    /**
+     * Turns anything thrown by the search into a failure that names the block and the R call
+     * actually being worked on: the score in progress if there is one, else the candidate
+     * being prepared, else the current block.
+     *
+     * @param e
+     * @return
+     */
+    private MinerFailure failureFrom(Throwable e) {
+        int[] genes = null;
+        int[] exps = null;
+        String rcall = null;
+        if (ComputeCrit.scoring() && ComputeCrit.scoringBlock() != null) {
+            genes = ComputeCrit.scoringBlock()[0];
+            exps = ComputeCrit.scoringBlock()[1];
+            rcall = ComputeCrit.scoringCall();
+        } else if (work_genes != null || work_exps != null) {
+            genes = work_genes;
+            exps = work_exps;
+        } else if (VBPCandidate != null) {
+            genes = VBPCandidate.genes;
+            exps = VBPCandidate.exps;
+        } else if (VBPInitial != null) {
+            genes = VBPInitial.genes;
+            exps = VBPInitial.exps;
+        }
+        return MinerFailure.from(e, run_sequence, run_stage, rcall, genes, exps);
     }
 
     /**
@@ -4015,6 +4083,7 @@ e.printStackTrace();
             StringBuffer sb = new StringBuffer();
             sb.append(failure.line() + "\n");
             sb.append("parameter file: " + rmb.irv.prm.param_path + "\n");
+            sb.append("run sequence: " + failure.getSequence() + "\n");
             sb.append("stage: " + failure.getStage() + "\n");
             sb.append("reason: " + failure.reason + "\n");
             sb.append("undefined candidate scores skipped: " + undefined_candidates + "\n");
@@ -4031,7 +4100,7 @@ e.printStackTrace();
             if (bad)
                 throw new java.io.IOException("write error");
             System.out.println("wrote failure report " + path);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             System.err.println("MAK could not write the failure report " + path + ": " + e);
         }
     }

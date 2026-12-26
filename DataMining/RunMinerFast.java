@@ -178,13 +178,26 @@ public class RunMinerFast extends util.Program {
             //System.out.println("Code update successful");
             try {
                 RunMinerFast rm = new RunMinerFast(args);
-            } catch (MinerFailure failure) {
-                //the search runs inside the RunMinerBack constructor, so R is reached through the engine itself
-                System.err.println(failure.line());
-                org.rosuda.JRI.Rengine engine = org.rosuda.JRI.Rengine.getMainEngine();
-                if (engine != null)
-                    engine.end();
-                System.exit(failure.exit_code);
+            } catch (Throwable t) {
+                //Anything that escapes ends the process with one failure line. The R thread would
+                //otherwise keep the process alive after this thread has ended.
+                int code = MinerFailure.EXIT_RUN_FAILED;
+                try {
+                    MinerFailure failure = MinerFailure.from(t, null, "outside the search", null, null, null);
+                    code = failure.exit_code;
+                    if (failure != t)
+                        t.printStackTrace(System.out);
+                    System.err.println(failure.line());
+                } finally {
+                    try {
+                        //the search runs inside the RunMinerBack constructor, so R is reached through the engine itself
+                        org.rosuda.JRI.Rengine engine = org.rosuda.JRI.Rengine.getMainEngine();
+                        if (engine != null)
+                            engine.end();
+                    } finally {
+                        System.exit(code);
+                    }
+                }
             }
         } else {
             System.out.println("syntax: java DataMining.RunMinerFast\n" +

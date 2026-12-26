@@ -4,8 +4,8 @@ import util.MoreArray;
 
 /**
  * Unchecked failure that ends a run. It carries the process exit code and what is needed to
- * report the failure on one line: the stage of the search, the reason, the R call as sent,
- * the block, and R's own error text when there is one.
+ * report the failure on one line: the RUN_SEQUENCE stage and round, the step of the search,
+ * the reason, the R call as sent, the block, and R's own error text when there is one.
  * <p/>
  * Only RunMiner.main and RunMinerFast.main catch it.
  */
@@ -28,8 +28,10 @@ public class MinerFailure extends RuntimeException {
     public final String block;
     /*R's own error text, or null.*/
     public final String rerror;
-    /*Stage of the search. Set once, by the miner, when the failure did not know it.*/
+    /*Step of the search. Set once, by the miner, when the failure did not know it.*/
     private String stage;
+    /*RUN_SEQUENCE stage and round. Set once, by the miner.*/
+    private String sequence;
 
     /**
      * @param exit_code
@@ -83,23 +85,29 @@ public class MinerFailure extends RuntimeException {
     }
 
     /**
-     * Turns any exception from the search into a failure with exit code 1. A MinerFailure is
-     * returned unchanged, apart from its stage when it has none.
+     * Turns anything thrown by a run into a failure with exit code 1. A MinerFailure is
+     * returned unchanged, apart from its stage and sequence when it has none.
      *
      * @param e
-     * @param stage
-     * @param genes current block, used when e is not a MinerFailure
+     * @param sequence RUN_SEQUENCE stage and round, or null
+     * @param stage    step of the search
+     * @param rcall    the R call in progress, used when e is not a MinerFailure, or null
+     * @param genes    the block being worked on, used when e is not a MinerFailure
      * @param exps
      * @return
      */
-    public final static MinerFailure from(Throwable e, String stage, int[] genes, int[] exps) {
+    public final static MinerFailure from(Throwable e, String sequence, String stage, String rcall, int[] genes, int[] exps) {
+        MinerFailure f;
         if (e instanceof MinerFailure) {
-            MinerFailure f = (MinerFailure) e;
+            f = (MinerFailure) e;
             if (f.stage == null)
                 f.stage = stage;
-            return f;
+        } else {
+            f = new MinerFailure(EXIT_RUN_FAILED, stage, e.toString(), rcall, blockId(genes, exps), null, e);
         }
-        return new MinerFailure(EXIT_RUN_FAILED, stage, e.toString(), null, blockId(genes, exps), null, e);
+        if (f.sequence == null)
+            f.sequence = sequence;
+        return f;
     }
 
     /**
@@ -118,14 +126,23 @@ public class MinerFailure extends RuntimeException {
     }
 
     /**
+     * @return
+     */
+    public String getSequence() {
+        return sequence;
+    }
+
+    /**
      * The failure on one line, in a fixed format:
-     * MAK FAILED exit=CODE; stage=...; reason=...; call=...; block=...; R error=...
-     * A missing field reads "none".
+     * MAK FAILED exit=CODE; sequence=...; stage=...; reason=...; call=...; block=...; R error=...
+     * sequence is the RUN_SEQUENCE stage and round, stage is the step of the search. A missing
+     * field reads "none".
      *
      * @return
      */
     public String line() {
-        return "MAK FAILED exit=" + exit_code + "; stage=" + flat(stage) + "; reason=" + flat(reason) +
+        return "MAK FAILED exit=" + exit_code + "; sequence=" + flat(sequence) + "; stage=" + flat(stage) +
+                "; reason=" + flat(reason) +
                 "; call=" + flat(rcall) + "; block=" + flat(block) + "; R error=" + flat(rerror);
     }
 
