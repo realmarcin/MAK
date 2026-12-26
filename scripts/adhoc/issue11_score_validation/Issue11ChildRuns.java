@@ -1,6 +1,6 @@
 // Date: 2026-12-25, extended 2026-12-26 (twice)
 // Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
-//        #48, #49, #50, #58, #59, #60, #62, #64.
+//        #48, #49, #50, #58, #59, #60, #62, #64, #82.
 // Purpose: Child-process regression tests. Each test runs the real DataMining.RunMiner, or
 //        DataMining.RunMinerSeries, as a separate process on a small synthetic fixture and
 //        checks the exit status, the standard error line, and which files exist afterwards.
@@ -479,16 +479,23 @@ public class Issue11ChildRuns {
     }
 
     /* Every block in the trajectory and in the full ranking of a run has, as its full score, the
-       raw feature score of its genes. Returns the number of blocks checked, or -1 if one differs. */
+       raw feature score of its genes: a finite number within 1e-12 of it. Each of the two files
+       must hold rows. Returns the number of blocks checked, -1 if a score differs or is not
+       finite, -2 if one of the files has no rows. */
     static int rawFeatureScores(Run r) throws Exception {
         int[][] features = featureFixture();
         int n = 0;
         String[] endings = {"_toplist.txt", "_full_top100.txt"};
         for (int e = 0; e < endings.length; e++) {
             String[] rows = rows(r, endings[e]);
+            if (rows.length == 0) return -2;
             for (int i = 0; i < rows.length; i++) {
                 String[] c = rows[i].split("\t");
-                if (c.length < 6 || Math.abs(Double.parseDouble(c[5]) - rawFeatureScore(c[2], features)) > 1e-12) return -1;
+                if (c.length < 6) return -1;
+                double saved = Double.parseDouble(c[5]);
+                double want = rawFeatureScore(c[2], features);
+                // written so that NaN on either side fails
+                if (Double.isNaN(saved) || Double.isInfinite(saved) || Double.isNaN(want) || Double.isInfinite(want) || !(Math.abs(saved - want) <= 1e-12)) return -1;
                 n++;
             }
         }
@@ -678,7 +685,7 @@ public class Issue11ChildRuns {
         completedRun(fnNone, "featnonull run without a feature null table");
         int scored = fnNone.timedOut || fnNone.exit != 0 ? 0 : rawFeatureScores(fnNone);
         check(scored > 0, "featnonull run without a feature null table: the full score of every block in the trajectory and the full ranking is the raw feature score of its genes ["
-                + (scored == -1 ? "a score differs" : scored + " blocks") + "]");
+                + (scored == -1 ? "a score differs or is not finite" : scored == -2 ? "a result file has no rows" : scored + " blocks") + "]");
         if (!fnNone.timedOut && fnNone.exit == 0) keepBodies(fnNone, "featnonull-outputs");
         Run fnTable = run(new Spec("featnonull-with-table").features(167, true));
         completedRun(fnTable, "featnonull run with a feature null table");

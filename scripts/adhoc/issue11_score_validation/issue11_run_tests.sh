@@ -153,7 +153,7 @@ stage() {
 
 stage score-probe "SCORE PROBE" "${JAVA_CMD[@]}" -Djava.library.path="$JRI_DIR" \
     -Dissue11.params="$SITE/params.txt" -Dissue11.sparseRdata="$FIXTURES/expr_sparse.Rdata" \
-    -Dissue11.expected.jar="$MAK_JAR" \
+    -Dissue11.fixtureDir="$HERE/fixture" -Dissue11.expected.jar="$MAK_JAR" \
     -cp "$CLASSES:$MAK_JAR:$JRI_DIR/JRI.jar" DataMining.Issue11ScoreProbe
 
 stage assign-probe "ASSIGN PROBE" "${JAVA_CMD[@]}" -Djava.library.path="$JRI_DIR" \
@@ -166,16 +166,29 @@ stage child-runs "CHILD RUNS" "${JAVA_BIN}java" \
     -cp "$CLASSES" Issue11ChildRuns
 
 echo "ISSUE11 TOTAL pass=$total_pass fail=$total_fail"
-(find logs -type f; find child -type f \( -name 'stdout.log' -o -name 'stderr.log' -o -name 'params.txt' -o -name '*_run_failed.txt' -o -path 'child/valid-outputs/*' -o -path 'child/featnonull-outputs/*' \)) 2>/dev/null |
-    LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done > SHA256SUMS
+# The manifest. The files to list are found first; then every hash must succeed, the manifest
+# must name exactly those files in that order, and every entry must verify.
+manifest_ok=1
+{ find logs -type f && find child -type f \( -name 'stdout.log' -o -name 'stderr.log' -o -name 'params.txt' -o -name '*_run_failed.txt' -o -path 'child/valid-outputs/*' -o -path 'child/featnonull-outputs/*' \); } > manifest-files.unsorted 2> /dev/null || manifest_ok=0
+LC_ALL=C sort manifest-files.unsorted > manifest-files.txt || manifest_ok=0
+rm -f manifest-files.unsorted
+: > SHA256SUMS || manifest_ok=0
+while IFS= read -r f; do
+    shasum -a 256 "$f" >> SHA256SUMS || manifest_ok=0
+done < manifest-files.txt
+expected_files="$(wc -l < manifest-files.txt | tr -d ' ')"
 listed="$(wc -l < SHA256SUMS | tr -d ' ')"
-echo "wrote SHA256SUMS ($listed files)"
+# shasum writes 64 hex digits, two spaces, then the name
+cut -c67- SHA256SUMS | cmp -s - manifest-files.txt || manifest_ok=0
+shasum -a 256 -c SHA256SUMS > /dev/null 2>&1 || manifest_ok=0
+[ "$expected_files" -ge 3 ] && [ "$listed" -eq "$expected_files" ] || manifest_ok=0
+echo "wrote SHA256SUMS ($listed of $expected_files files)"
 rc=0
 [ "$total_fail" -gt 0 ] && rc=1
 [ "$incomplete" -ne 0 ] && rc=2
-# a run whose manifest could not be written, or is empty, is not complete
-if [ ! -s SHA256SUMS ] || [ "$listed" -lt 3 ] || ! shasum -a 256 -c SHA256SUMS > /dev/null 2>&1; then
-    echo "the manifest SHA256SUMS is missing, empty or does not verify"
+# a run whose manifest is incomplete, or does not verify, is not complete
+if [ "$manifest_ok" -ne 1 ]; then
+    echo "the manifest SHA256SUMS is missing, incomplete or does not verify"
     rc=2
 fi
 echo "tests exit status: $rc"

@@ -40,7 +40,9 @@ tf_map.txt
     TFTARGETMAP_PATH. Used by the two runs with a TF map.
 
 null_table_mean.txt, null_table_sd.txt
-    A null table of twelve rows (block sizes from IMIN up): a label and one value per row.
+    A null table of twelve rows, one value per row: MAK reads the first column, and row k is
+    for a block of IMIN + k - 1 genes. The mean values lie between 0.30 and 0.41, the standard
+    deviations between 0.05 and 0.072.
     The same two files serve as the feature and as the TF null table. The values are made up;
     the tests only need a table that loads. A run "without a null table" names two empty
     files instead, which the tests create in the run directory: a parameter file must name
