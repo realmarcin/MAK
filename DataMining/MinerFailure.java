@@ -1,13 +1,14 @@
 package DataMining;
 
-import util.MoreArray;
+import org.rosuda.JRI.Rengine;
 
 /**
  * Unchecked failure that ends a run. It carries the process exit code and what is needed to
  * report the failure on one line: the RUN_SEQUENCE stage and round, the step of the search,
  * the reason, the R call as sent, the block, and R's own error text when there is one.
  * <p/>
- * Only RunMiner.main and RunMinerFast.main catch it.
+ * Only the commands catch it, in their main method: RunMiner, RunMinerFast and RunMinerSeries.
+ * Describing a failure never replaces it: nothing here throws while it formats a block or a line.
  */
 public class MinerFailure extends RuntimeException {
 
@@ -103,7 +104,7 @@ public class MinerFailure extends RuntimeException {
             if (f.stage == null)
                 f.stage = stage;
         } else {
-            f = new MinerFailure(EXIT_RUN_FAILED, stage, e.toString(), rcall, blockId(genes, exps), null, e);
+            f = new MinerFailure(EXIT_RUN_FAILED, stage, describe(e), rcall, blockId(genes, exps), null, e);
         }
         if (f.sequence == null)
             f.sequence = sequence;
@@ -141,12 +142,81 @@ public class MinerFailure extends RuntimeException {
      * @return
      */
     public String line() {
-        return "MAK FAILED exit=" + exit_code + "; sequence=" + flat(sequence) + "; stage=" + flat(stage) +
-                "; reason=" + flat(reason) +
-                "; call=" + flat(rcall) + "; block=" + flat(block) + "; R error=" + flat(rerror);
+        try {
+            return "MAK FAILED exit=" + exit_code + "; sequence=" + flat(sequence) + "; stage=" + flat(stage) +
+                    "; reason=" + flat(reason) +
+                    "; call=" + flat(rcall) + "; block=" + flat(block) + "; R error=" + flat(rerror);
+        } catch (Throwable e) {
+            return minimalLine(exit_code);
+        }
     }
 
     /**
+     * The line used when a failure cannot be described: the fixed format with every field "none".
+     *
+     * @param code
+     * @return
+     */
+    private final static String minimalLine(int code) {
+        return "MAK FAILED exit=" + code + "; sequence=none; stage=none; reason=none; call=none; block=none; R error=none";
+    }
+
+    /**
+     * Ends a command after something escaped it: one failure line on standard error, the stack
+     * trace on standard output unless the search already printed it, R ended, and the process
+     * exit code of the failure. The R thread would otherwise keep the process alive after the
+     * main thread has ended. Printing the stack trace cannot stop the line, ending R or the exit.
+     * This method does not return.
+     *
+     * @param t what escaped
+     */
+    public final static void exitProcess(Throwable t) {
+        int code = EXIT_RUN_FAILED;
+        try {
+            String line = minimalLine(code);
+            MinerFailure failure = null;
+            try {
+                failure = from(t, null, "outside the search", null, null, null);
+                code = failure.exit_code;
+                line = failure.line();
+            } catch (Throwable e) {
+                //the minimal line stands
+            }
+            System.err.println(line);
+            try {
+                if (failure != t)
+                    t.printStackTrace(System.out);
+            } catch (Throwable e) {
+                //the line has been printed
+            }
+        } finally {
+            try {
+                //a search runs inside a constructor, so R is reached through the engine itself
+                Rengine engine = Rengine.getMainEngine();
+                if (engine != null)
+                    engine.end();
+            } finally {
+                System.exit(code);
+            }
+        }
+    }
+
+    /**
+     * @param e
+     * @return e as text, or its class name if it cannot describe itself
+     */
+    private final static String describe(Throwable e) {
+        try {
+            return e.toString();
+        } catch (Throwable e2) {
+            return e.getClass().getName();
+        }
+    }
+
+    /**
+     * The block in the form the output files use. An empty or missing list of genes or
+     * experiments gives an empty side, for example 1,2/ for two genes and no experiment.
+     *
      * @param genes
      * @param exps
      * @return
@@ -154,8 +224,21 @@ public class MinerFailure extends RuntimeException {
     private final static String blockId(int[] genes, int[] exps) {
         if (genes == null && exps == null)
             return null;
-        return (genes == null ? "" : MoreArray.toString(genes, ",")) + "/" +
-                (exps == null ? "" : MoreArray.toString(exps, ","));
+        return ids(genes) + "/" + ids(exps);
+    }
+
+    /**
+     * @param a
+     * @return the values separated by commas; an empty string for a missing or empty array
+     */
+    private final static String ids(int[] a) {
+        StringBuffer sb = new StringBuffer();
+        for (int i = 0; a != null && i < a.length; i++) {
+            if (i > 0)
+                sb.append(",");
+            sb.append(a[i]);
+        }
+        return sb.toString();
     }
 
     /**

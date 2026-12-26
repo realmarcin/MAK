@@ -138,6 +138,9 @@ public class MinerFast {
             work_genes = null;
             work_exps = null;
             ComputeCrit.clearRecord();
+            //a miner that is used again must not report a block of its earlier run
+            VBPCandidate = null;
+            VBPInitial = null;
             undefined_candidates = 0;
             if (debug) {
                 System.out.println("run start");
@@ -325,9 +328,19 @@ public class MinerFast {
         } catch (Throwable e) {
             //a failed search writes a failure report instead of the normal output and ends the run.
             //Throwable, so that an Error such as running out of memory is reported as well.
-            MinerFailure failure = failureFrom(e);
-            System.out.println("EX:" + failure.line());
-            e.printStackTrace(System.out);
+            //Describing the failure must not replace it: each step below is guarded on its own.
+            MinerFailure failure;
+            try {
+                failure = failureFrom(e);
+            } catch (Throwable e2) {
+                failure = MinerFailure.from(e, run_sequence, run_stage, null, null, null);
+            }
+            try {
+                System.out.println("EX:" + failure.line());
+                e.printStackTrace(System.out);
+            } catch (Throwable e2) {
+                //the report and the line on standard error still follow
+            }
             writeFailureReport(failure);
             throw failure;
         }
@@ -395,7 +408,6 @@ public class MinerFast {
             }
             move_params.current_move_class = "b_" + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             System.out.println("setMoveModeAndRun 'batch mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 's' || cur == 'n') {
             System.out.println("run single mode pre+full");
@@ -418,7 +430,6 @@ public class MinerFast {
                 lab = "n_";
             move_params.current_move_class = lab + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             System.out.println("setMoveModeAndRun 'single mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'm') {
             System.out.println("run mixed mode pre+full");
@@ -433,7 +444,6 @@ public class MinerFast {
             }
             move_params.current_move_class = "m_" + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             System.out.println("setMoveModeAndRun 'mixed mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'B') {
             System.out.println("run batch mode full");
@@ -456,7 +466,6 @@ public class MinerFast {
             }
             move_params.current_move_class = "B_" + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
@@ -487,7 +496,6 @@ public class MinerFast {
                 lab = "N_";
             move_params.current_move_class = lab + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
@@ -514,7 +522,6 @@ public class MinerFast {
             }
             move_params.current_move_class = "M_" + count;
             runLoop(added_initial, last);
-            run_stage = "stage set-up";
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
@@ -534,10 +541,10 @@ public class MinerFast {
             System.out.println("setMoveModeAndRun 'PLATEAU mode' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'r') {
             System.out.println("run random step");
+            run_stage = "random flood step";
             int movecount = trajectory.size();
             ValueBlock last = (ValueBlock) trajectory.get(trajectory.size() - 1);
             VBPInitial = new ValueBlockPre(last);
-            run_stage = "random flood step";
             randomFloodGenes();
             randomFloodExps();
             rmb.irv.prm.RANDOMFLOOD = false;
@@ -573,7 +580,10 @@ public class MinerFast {
         System.out.println("doPlateau - potential: " + add.size() + "\tlimit: " + add_size + "\ttotal top: " + vls.expr_top100.size());
         int count = 0;
         int index = 0;
-        while (count < add_size && index < MINER_STATIC.TOPLIST_LEN) {
+        //The list can hold fewer than TOPLIST_LEN blocks, or none when every candidate was skipped
+        //for an undefined score. Then fewer genes, or none, are added: that is a normal outcome.
+        int available = Math.min(MINER_STATIC.TOPLIST_LEN, vls.expr_top100.size());
+        while (count < add_size && index < available) {
             ValueBlock cur = (ValueBlock) vls.expr_top100.get(index);
             int[] cur_genes = cur.genes;
             int[] diff = MoreArray.diffArray(genes, cur_genes);
@@ -807,6 +817,7 @@ public class MinerFast {
                     while (move_params.moreMoves() || !move_params.stop) {
                         long move_start_time = System.currentTimeMillis();
                         ;//gd.giveMilli();
+                        run_stage = "block set-up";
                         setRVariables(VBPCandidate.genes, VBPCandidate.exps);
                         if (debug) {
                             System.out.println("runLoop top of while loop move_params.possible_move_types");
@@ -2818,6 +2829,9 @@ public class MinerFast {
         for (int i = 0; i < size; i++) {
             //            if (i % 100 == 0)
             //                System.out.print(".");
+            //no candidate is known yet: a failure here is not reported for the previous one
+            work_genes = null;
+            work_exps = null;
             String curId = (String) move_params.pMoveStrings.get(i);
             boolean b = inTrajectory(curId);
             if (b) {
@@ -3053,6 +3067,9 @@ public class MinerFast {
         run_stage = "candidate full criterion";
 
         for (int i = 0; i < vbl.size(); i++) {
+            //no candidate is known yet: a failure here is not reported for the previous one
+            work_genes = null;
+            work_exps = null;
             ValueBlockPre vb = (ValueBlockPre) vbl.get(i);
             ValueBlock vbnow = new ValueBlock(vb);
             work_genes = vbnow.genes;
@@ -3346,7 +3363,9 @@ public class MinerFast {
                 if (debug)
                     System.out.println("moveProper adding to trajectory " + VBPCandidate.toString() + "\t" + trajectory.size());
                 ValueBlock valueBlock = new ValueBlock(VBPCandidate);
-                //an accepted move must have a defined score before it joins the trajectory
+                //An accepted move must have a defined score before it joins the trajectory. This is a
+                //backstop: runFullCriteria has already removed every candidate without one. The R
+                //calls are named only if this block was the last one scored; otherwise the call reads "none".
                 if (!MinerFailure.finite(valueBlock.full_criterion))
                     throw MinerFailure.undefined("full criterion of the accepted move", valueBlock.full_criterion, ComputeCrit.callsFor(valueBlock.genes, valueBlock.exps), valueBlock.genes, valueBlock.exps);
                 lastBlock = new ValueBlock(valueBlock);
@@ -3725,7 +3744,10 @@ public class MinerFast {
             genes = VBPInitial.genes;
             exps = VBPInitial.exps;
         }
-        return MinerFailure.from(e, run_sequence, run_stage, rcall, genes, exps);
+        MinerFailure failure = MinerFailure.from(e, run_sequence, run_stage, rcall, genes, exps);
+        //the record has been read: nothing of it is left for a later failure
+        ComputeCrit.clearRecord();
+        return failure;
     }
 
     /**
@@ -3751,11 +3773,20 @@ public class MinerFast {
             sb.append("reason: " + failure.reason + "\n");
             sb.append("undefined candidate scores skipped: " + undefined_candidates + "\n");
             sb.append("trajectory so far: " + (trajectory != null ? trajectory.size() : 0) + " blocks\n");
-            if (trajectory != null && trajectory.size() > 0)
-                sb.append(trajectory.toString(MINER_STATIC.HEADER_VBL) + "\n");
-            java.io.StringWriter trace = new java.io.StringWriter();
-            failure.printStackTrace(new PrintWriter(trace, true));
-            sb.append("stack trace:\n" + trace.toString());
+            //each part is formatted on its own: a part that cannot be formatted does not cost the report
+            try {
+                if (trajectory != null && trajectory.size() > 0)
+                    sb.append(trajectory.toString(MINER_STATIC.HEADER_VBL) + "\n");
+            } catch (Throwable e) {
+                sb.append("the trajectory could not be formatted: " + e + "\n");
+            }
+            try {
+                java.io.StringWriter trace = new java.io.StringWriter();
+                failure.printStackTrace(new PrintWriter(trace, true));
+                sb.append("stack trace:\n" + trace.toString());
+            } catch (Throwable e) {
+                sb.append("the stack trace could not be formatted: " + e + "\n");
+            }
             PrintWriter pw = new PrintWriter(new FileWriter(path));
             pw.print(sb.toString());
             boolean bad = pw.checkError();
