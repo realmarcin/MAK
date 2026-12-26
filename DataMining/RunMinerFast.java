@@ -176,7 +176,16 @@ public class RunMinerFast extends util.Program {
 
         if (args.length == 2 || args.length == 4) {
             //System.out.println("Code update successful");
-            RunMinerFast rm = new RunMinerFast(args);
+            try {
+                RunMinerFast rm = new RunMinerFast(args);
+            } catch (MinerFailure failure) {
+                //the search runs inside the RunMinerBack constructor, so R is reached through the engine itself
+                System.err.println(failure.line());
+                org.rosuda.JRI.Rengine engine = org.rosuda.JRI.Rengine.getMainEngine();
+                if (engine != null)
+                    engine.end();
+                System.exit(failure.exit_code);
+            }
         } else {
             System.out.println("syntax: java DataMining.RunMinerFast\n" +
                     "<-param 'parameter file' >\n" +

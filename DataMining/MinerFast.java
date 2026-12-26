@@ -29,6 +29,10 @@ public class MinerFast {
     //Parameters prm;
     /*Dynamic variable containing the current state of all algorithm parameters related to moving.*/
     MoveParams move_params;
+    /*Stage of the search, reported when a run fails.*/
+    String run_stage = "start-up";
+    /*Number of candidates skipped in this run because their score was undefined.*/
+    int undefined_candidates = 0;
 
     //ObtainNullValues onv;
 
@@ -124,6 +128,8 @@ public class MinerFast {
     public void run() {
 
         try {
+            run_stage = "start-up";
+            undefined_candidates = 0;
             if (debug) {
                 System.out.println("run start");
                 System.out.println("NOT SETTING n.block variable in R");
@@ -304,9 +310,15 @@ public class MinerFast {
                 }
             }*/
         } catch (Exception e) {
-            System.out.println("EX:" + e);
-            e.printStackTrace();
+            //a failed search writes a failure report instead of the normal output and ends the run
+            MinerFailure failure = MinerFailure.from(e, run_stage,
+                    VBPCandidate != null ? VBPCandidate.genes : null, VBPCandidate != null ? VBPCandidate.exps : null);
+            System.out.println("EX:" + failure.line());
+            e.printStackTrace(System.out);
+            writeFailureReport(failure);
+            throw failure;
         }
+        System.out.println("undefined candidate scores skipped: " + undefined_candidates);
 
         if (debug) {
             try {
@@ -704,13 +716,14 @@ public class MinerFast {
                 //if (!rmb.irv.prm.OVERRIDE_SHAVING)
                 setShaving();
 
+                run_stage = added_initial ? "current block" : "starting block";
                 double[][] cur_precrit = getCriteriaForBlock(VBPCandidate, rmb.irv.prm.precrit);
 
                 if (debug)
                     System.out.println("runLoop VBPCandidate " + VBPCandidate);
                 if (cur_precrit == null) {
                     System.out.println("ERROR runLoop the pre-criteria were null");
-                    System.exit(0);
+                    throw MinerFailure.score("the pre-criteria were null", null, VBPCandidate.genes, VBPCandidate.exps, null, null);
                 }
                 if (cur_precrit != null) {
                     //VBPCandidate.pre_criterion = Matrix.sumEntries(cur_precrit);
@@ -722,6 +735,9 @@ public class MinerFast {
                     boolean[] passcrits = Criterion.getExprCritTypes(rmb.irv.prm.precrit, rmb.irv.prm.WEIGH_EXPR,
                             rmb.irv.prm.precrit.isMeanCrit ? true : rmb.irv.prm.USE_MEAN, debug_getCriteriaForBlock);
                     VBPCandidate.updatePreCrit(cur_precrit, rmb.irv.prm.WEIGH_EXPR, passcrits, debug_getCriteriaForBlock);
+                    //the block the search stands on must have a defined score
+                    if (!MinerFailure.finite(VBPCandidate.pre_criterion))
+                        throw MinerFailure.undefined("pre-criterion of the current block", VBPCandidate.pre_criterion, critCall(rmb.irv.prm.precrit), VBPCandidate.genes, VBPCandidate.exps);
 
                     if (debug) {
                         System.out.println("runLoop VBPCandidate.pre_criterion " + VBPCandidate.pre_criterion);
@@ -736,6 +752,8 @@ public class MinerFast {
                         }
                     }
                     getFinalCriteriaForBlock(VBPCandidate);
+                    if (!MinerFailure.finite(VBPCandidate.full_criterion))
+                        throw MinerFailure.undefined("full criterion of the current block", VBPCandidate.full_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
 
                     if (first) {
                         updatePreList(VBPCandidate);
@@ -771,6 +789,7 @@ public class MinerFast {
                         }
 
                         //get vector of possible unique MOVE_TYPES given the constraints
+                        run_stage = "move selection";
                         move_params.stop = currentMove(VBPCandidate.genes, VBPCandidate.exps);
                         //System.out.println("top of while loop stop " + move_params.stop);
 
@@ -897,13 +916,19 @@ public class MinerFast {
         VBPCandidate.move_class = move_params.current_move_class;
         VBPCandidate.setDataAndMean(rmb.expr_matrix.data);
 
+        run_stage = "starting block";
         double[][] cur_precrit = getCriteriaForBlock(VBPCandidate, rmb.irv.prm.crit);
 
         boolean[] passcrits = Criterion.getExprCritTypes(rmb.irv.prm.precrit, rmb.irv.prm.WEIGH_EXPR,
                 rmb.irv.prm.precrit.isMeanCrit ? true : rmb.irv.prm.USE_MEAN, debug_getCriteriaForBlock);
         VBPCandidate.updatePreCrit(cur_precrit, rmb.irv.prm.WEIGH_EXPR, passcrits, debug_getCriteriaForBlock);
+        //the starting block must have a defined score before it enters the trajectory
+        if (!MinerFailure.finite(VBPCandidate.pre_criterion))
+            throw MinerFailure.undefined("pre-criterion of the starting block", VBPCandidate.pre_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
 
         getFinalCriteriaForBlock(VBPCandidate);
+        if (!MinerFailure.finite(VBPCandidate.full_criterion))
+            throw MinerFailure.undefined("full criterion of the starting block", VBPCandidate.full_criterion, critCall(rmb.irv.prm.crit), VBPCandidate.genes, VBPCandidate.exps);
 
         if (debug) {
             System.out.println("addInitial wnull " + MoreArray.toString(cur_precrit[0], ","));
@@ -956,9 +981,13 @@ public class MinerFast {
         if (debug_getCriteriaForBlock)
             System.out.println("R: Ic<-c(" + MoreArray.toString(genes, ",") + ")");
         boolean retjri = rmb.irv.Rengine.assign("Ic", genes);
+        if (!retjri)
+            throw MinerFailure.score("could not assign Ic in R", null, genes, exps, null, null);
         if (debug_getCriteriaForBlock)
             System.out.println("R: Jc<-c(" + MoreArray.toString(exps, ",") + ")");
         boolean retjri2 = rmb.irv.Rengine.assign("Jc", exps);
+        if (!retjri2)
+            throw MinerFailure.score("could not assign Jc in R", null, genes, exps, null, null);
     }
 
     /**
@@ -2449,16 +2478,6 @@ public class MinerFast {
 
 
     /**
-     * @param IcJc
-     * @param crit
-     * @return
-     */
-    private ArrayList getCriteriaForBlockList(ArrayList IcJc, Criterion crit) {
-        //System.out.println("getCriteriaForBlock array " + crit_index);
-        return runCritList(crit, IcJc);
-    }
-
-    /**
      *
      */
     /**
@@ -2493,30 +2512,13 @@ public class MinerFast {
         double[] critwnull = null;
         double[] critwonull = null;
 
-        int count = 0;
-        //5 attempts to obtain criterion value
-        while (critwnull == null && count < 5) {
-            double[][] data = new double[0][];
-            try {
-                data = ComputeCrit.compute(rmb.irv, genes, exps,
-                        rmb.irv.prm, crit,
-                        rmb.gene_labels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null,
-                        debug_getCriteriaForBlock || debug_createPreCritTopList ? true : false);
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-            critwnull = data[0];
-            critwonull = data[1];
-            if (critwnull != null)
-                break;
-            else
-                count++;
-        }
-
-        if (critwnull == null) {
-
-
-        }
+        //exactly one evaluation: a failed or malformed result ends the run, it is not retried
+        double[][] data = ComputeCrit.compute(rmb.irv, genes, exps,
+                rmb.irv.prm, crit,
+                rmb.gene_labels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null,
+                debug_getCriteriaForBlock || debug_createPreCritTopList ? true : false);
+        critwnull = data[0];
+        critwonull = data[1];
 
         if (debug_getCriteriaForBlock) {
             long move_end_time = System.currentTimeMillis();//gd.giveMilli();
@@ -2525,85 +2527,6 @@ public class MinerFast {
 
         double[][] ret = {critwnull, critwonull};
         return ret;
-    }
-
-    /**
-     * @param crit
-     * @param IcJc
-     * @return
-     */
-    private ArrayList runCritList(Criterion crit, ArrayList IcJc) {
-        if (debug_getCriteriaForBlock)
-            System.out.println("runCrit " + crit.crit);
-        long move_start_time = System.currentTimeMillis();//gd.giveMilli();
-
-        //setGenesExps(genes, exps);
-
-        ArrayList ar = new ArrayList();
-        for (int z = 0; z < IcJc.size(); z++) {
-            int[][] get = (int[][]) IcJc.get(z);
-            int[] genes = get[0];
-            int[] exps = get[1];
-
-            int[][] send = {genes, exps};
-            rmb.irv.onv.setCurNull(genes, exps, crit);
-
-            ar.add(send);
-        }
-
-
-        if (debug_getCriteriaForBlock)
-            System.out.println("runCrit " + (rmb.irv.onv.nullMSEData != null ? "use null" : "no null") + "\t" +
-                    (rmb.irv.onv.nullInteractData != null ? "use int null" : "no int null") + "\t" + crit.crit);
-
-        int onlymean = 0;
-        int arrayInd = 0;
-        try {
-            arrayInd = MoreArray.getArrayInd(MINER_STATIC.MEANCritAll, crit.crit);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        if (arrayInd != -1)
-            onlymean = 1;
-
-        double[] critwnull = null;
-        double[] critwonull = null;
-
-        int count = 0;
-        //5 attempts to obtain criterion value
-        while (critwnull == null && count < 5) {
-            double[][] data = new double[0][];
-            try {
-                ArrayList critdata = ComputeCrit.computeList(rmb.irv, ar,
-                        rmb.irv.prm, crit,
-                        rmb.gene_labels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null,
-                        debug_getCriteriaForBlock || debug_createPreCritTopList ? true : false);
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-            critwnull = data[0];
-            critwonull = data[1];
-            if (critwnull != null)
-                break;
-            else
-                count++;
-        }
-
-        if (critwnull == null) {
-
-
-        }
-
-        if (debug_getCriteriaForBlock) {
-            long move_end_time = System.currentTimeMillis();//gd.giveMilli();
-            System.out.println("Run time for criterion " + ((move_end_time - move_start_time) / 1000.0) + " s");
-        }
-
-        double[][] ret = {critwnull, critwonull};
-        ar.add(ret);
-
-
-        return ar;
     }
 
     /**
@@ -2791,6 +2714,7 @@ public class MinerFast {
                     "\tVBPCandidate.expsStr " + VBPCandidate.exps.length + "\t" +
                     BlockMethods.IcJctoijID(VBPCandidate.exps) + "\t" + move_params.current_move_class);
         }
+        run_stage = "current block (shortlist reference)";
         double[] pCrit = getCriteriaForBlockSingle(VBPCandidate, rmb.irv.prm.precrit);
 
         if (debug_createPreCritTopList) {
@@ -2801,7 +2725,7 @@ public class MinerFast {
             System.out.println("ERROR getTopList: pCrit is null " +
                     VBPCandidate.genes.length + "\t" + VBPCandidate.exps.length + "\t" +
                     move_params.possible_move_list[0].size() + "\t" + move_params.possible_move_list[1].size());
-            System.exit(1);
+            throw MinerFailure.score("the pre-criteria of the current block were null", null, VBPCandidate.genes, VBPCandidate.exps, null, null);
         }
 
         int listsize = 0;
@@ -2844,6 +2768,9 @@ public class MinerFast {
 
 
         double fullcrit = ValueBlockPre.computeFullCrit(pCrit, true, rmb.irv.prm.precrit.which_expr_crits, debug_createPreCritTopList);
+        if (!MinerFailure.finite(fullcrit))
+            throw MinerFailure.undefined("pre-criterion of the current block", fullcrit, critCall(rmb.irv.prm.precrit), VBPCandidate.genes, VBPCandidate.exps);
+        run_stage = "candidate pre-criterion";
         if (debug)
             System.out.println("getTopList VBPCandidate fullcrit " + fullcrit);
 
@@ -2881,11 +2808,15 @@ public class MinerFast {
                     System.out.println("R: " + s1);
                 }
                 boolean retjri = rmb.irv.Rengine.assign("Ic", curIc);
+                if (!retjri)
+                    throw MinerFailure.score("could not assign Ic in R", null, curIc, curJc, null, null);
                 String s2 = "Jc<-c(" + MoreArray.toString(curJc, ",") + ")";
                 if (debug_createPreCritTopList) {
                     System.out.println("R: " + s2);
                 }
                 boolean retjri2 = rmb.irv.Rengine.assign("Jc", curJc);
+                if (!retjri2)
+                    throw MinerFailure.score("could not assign Jc in R", null, curIc, curJc, null, null);
 
                 /*TODO : This loops over the rows of preCriteria (rows=no.Ids) and sums them. Should allow a weighted sum */
                 double[] cur_pCritDouble = getCriteriaForBlock(curIc, curJc, rmb.irv.prm.precrit)[0];
@@ -2896,7 +2827,7 @@ public class MinerFast {
                 if (cur_pCritDouble == null) {
                     System.out.println("ERROR getTopList: pCrit is null " + curIc.length + "\t" +
                             curJc.length + "\t" + move_params.possible_move_list);
-                    System.exit(1);
+                    throw MinerFailure.score("the pre-criteria of a candidate were null", null, curIc, curJc, null, null);
                 }
 
                 double curval = ValueBlockPre.computeFullCrit(cur_pCritDouble, true, rmb.irv.prm.crit.which_expr_crits,
@@ -2907,8 +2838,11 @@ public class MinerFast {
                 }
 
                 // NaN marks unused slots. Counting it would make the cutoff unordered.
-                if (Double.isNaN(curval))
+                // An infinite score is undefined as well. Skipped candidates are counted.
+                if (!MinerFailure.finite(curval)) {
+                    undefined_candidates++;
                     continue;
+                }
 
                 /*TODO test for ties */
                 //System.out.println("curval_list " + curval_list.length);
@@ -3156,9 +3090,21 @@ public class MinerFast {
             //if (rmb.irv.prm.PRECRIT_TYPE_INDEX != rmb.orig_rmb.irv.prm.CRIT_TYPE_INDEX) {
             if (debug && i % 10 == 0)
                 System.out.print(".");
+            run_stage = "candidate full criterion";
             boolean retjri = rmb.irv.Rengine.assign("Ic", vbnow.genes);
+            if (!retjri)
+                throw MinerFailure.score("could not assign Ic in R", null, vbnow.genes, vbnow.exps, null, null);
             boolean retjri2 = rmb.irv.Rengine.assign("Jc", vbnow.exps);
+            if (!retjri2)
+                throw MinerFailure.score("could not assign Jc in R", null, vbnow.genes, vbnow.exps, null, null);
             getFinalCriteriaForBlock(vbnow);
+            //a candidate whose full score is undefined enters no ranking: it is skipped and counted
+            if (!MinerFailure.finite(vbnow.full_criterion)) {
+                undefined_candidates++;
+                vbl.remove(i);
+                i--;
+                continue;
+            }
                 /* } else {
                     boolean[] passcrits = Criterion.getExprCritTypes(rmb.irv.prm.crit, rmb.irv.prm.WEIGH_EXPR,
                             rmb.irv.prm.crit.isMeanCrit ? true : rmb.irv.prm.USE_MEAN, debug_getCriteriaForBlock);
@@ -3241,6 +3187,7 @@ public class MinerFast {
 
         ValueBlockList curlist = null;
         curlist = getTopList();
+        run_stage = "move acceptance";
 
         if (curlist.size() > 0) {
             if (debug) {
@@ -3361,6 +3308,9 @@ public class MinerFast {
                 if (debug)
                     System.out.println("moveProper adding to trajectory " + VBPCandidate.toString() + "\t" + trajectory.size());
                 ValueBlock valueBlock = new ValueBlock(VBPCandidate);
+                //an accepted move must have a defined score before it joins the trajectory
+                if (!MinerFailure.finite(valueBlock.full_criterion))
+                    throw MinerFailure.undefined("full criterion of the accepted move", valueBlock.full_criterion, critCall(rmb.irv.prm.crit), valueBlock.genes, valueBlock.exps);
                 lastBlock = new ValueBlock(valueBlock);
                 if (debug) {
                     System.out.println("moveProper redefined lastBlock");
@@ -3700,6 +3650,53 @@ public class MinerFast {
                 "_parameters.txt";
         System.out.println("outputing used params " + outfile);
         rmb.irv.prm.write(outfile);
+    }
+
+    /**
+     * @param c
+     * @return the R call that scores a block with criterion c, as ComputeCrit sends it
+     */
+    private String critCall(Criterion c) {
+        return ComputeCrit.buildCritCallTotal(c.neednull, c.usemean, 0, c);
+    }
+
+    /**
+     * Writes the failure report that takes the place of the normal output files. It uses the
+     * name stem of output() and holds the reason, the stage and the trajectory so far.
+     *
+     * @param failure
+     */
+    private void writeFailureReport(MinerFailure failure) {
+        String path = null;
+        try {
+            String outprefix_from_param = "";
+            if (rmb.irv.prm.OUTPREFIX != null) {
+                outprefix_from_param = rmb.irv.prm.OUTPREFIX;
+            }
+            path = rmb.irv.prm.OUTDIR + outprefix_from_param + rmb.irv.prm.RANDOM_SEED + "_" +
+                    rmb.irv.prm.CHECKSUM_SEED + "_run_failed.txt";
+            StringBuffer sb = new StringBuffer();
+            sb.append(failure.line() + "\n");
+            sb.append("parameter file: " + rmb.irv.prm.param_path + "\n");
+            sb.append("stage: " + failure.getStage() + "\n");
+            sb.append("reason: " + failure.reason + "\n");
+            sb.append("undefined candidate scores skipped: " + undefined_candidates + "\n");
+            sb.append("trajectory so far: " + (trajectory != null ? trajectory.size() : 0) + " blocks\n");
+            if (trajectory != null && trajectory.size() > 0)
+                sb.append(trajectory.toString(MINER_STATIC.HEADER_VBL) + "\n");
+            java.io.StringWriter trace = new java.io.StringWriter();
+            failure.printStackTrace(new PrintWriter(trace, true));
+            sb.append("stack trace:\n" + trace.toString());
+            PrintWriter pw = new PrintWriter(new FileWriter(path));
+            pw.print(sb.toString());
+            boolean bad = pw.checkError();
+            pw.close();
+            if (bad)
+                throw new java.io.IOException("write error");
+            System.out.println("wrote failure report " + path);
+        } catch (Exception e) {
+            System.err.println("MAK could not write the failure report " + path + ": " + e);
+        }
     }
 
     /**

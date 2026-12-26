@@ -1,7 +1,8 @@
 package DataMining;
 
 import mathy.stat;
-import org.rosuda.JRI.RList;
+import org.rosuda.JRI.REXP;
+import org.rosuda.JRI.RVector;
 import util.MoreArray;
 
 import java.util.ArrayList;
@@ -83,8 +84,13 @@ public class ComputeCrit {
             System.out.println("R: Ic<-c(" + MoreArray.toString(ic, ",") + ")");
             System.out.println("R: Jc<-c(" + MoreArray.toString(jc, ",") + ")");
         }
+        //if an assign fails R still holds the previous block, so the score would be for the wrong block
         boolean retjri = irv.Rengine.assign("Ic", ic);
+        if (!retjri)
+            throw MinerFailure.score("could not assign Ic in R", null, ic, jc, null, null);
         boolean retjri2 = irv.Rengine.assign("Jc", jc);
+        if (!retjri2)
+            throw MinerFailure.score("could not assign Jc in R", null, ic, jc, null, null);
 
         //case for only MEAN criteria
         if ((MINER_STATIC.CRIT_LABELS[criterion.crit - 1].contains("MEDRMEAN") ||
@@ -133,107 +139,20 @@ public class ComputeCrit {
 
         irv.Rexpr = irv.Rengine.eval(rcall);
 
-        double[] crits = new double[9];
-        double[] critsraw = new double[9];
-        try {
-            if (irv.Rexpr != null) {
-                RList rList = irv.Rexpr.asList();
-                if (rList != null) {
-                    RList rl = rList;
-                    crits = (rl.at(0)).asDoubleArray();
-                    critsraw = (rl.at(1)).asDoubleArray();
-
-                    /*if(debug) {
-                         System.out.println("computeOne");
-                         MoreArray.printArray(critsraw);
-                         MoreArray.printArray(crits);
-                    }*/
-                    
-                    /*if (debug) {
-                        if (irv.TFtargetmap == null) {
-                            System.out.println("TFtargetmap null");
-                        }
-                        if (irv.onv.meanTFNull == null) {
-                            System.out.println("irv.onv.meanTFNull null");
-                        }
-                    }*/
-                }
-            }
-        } catch (Exception e) {
-            System.out.println("error");
-            System.out.println("R: " + rcall);
-            System.out.println("Ic " + MoreArray.toString(ic, ","));
-            System.out.println("Jc " + MoreArray.toString(jc, ","));
-            System.out.println("expr_data " + irv.Rengine.eval("expr_data[Ic,Jc]"));
-            System.out.println("ERROR: runCrit returning null");
-            try {
-                System.out.println("R: nullMeanData<-c(" + MoreArray.toString(irv.onv.nullMeanData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullMSEData<-c(" + MoreArray.toString(irv.onv.nullMSEData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullRegData<-c(" + MoreArray.toString(irv.onv.nullRegData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-
-            try {
-                System.out.println("R: nullKendData<-c(" + MoreArray.toString(irv.onv.nullKendData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullCorData<-c(" + MoreArray.toString(irv.onv.nullCorData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullEucData<-c(" + MoreArray.toString(irv.onv.nullEucData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullInteractData<-c(" + MoreArray.toString(irv.onv.nullInteractData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullFeatData<-c(" + MoreArray.toString(irv.onv.nullFeatData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullTFData<-c(" + MoreArray.toString(irv.onv.nullTFData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullBinaryData<-c(" + MoreArray.toString(irv.onv.nullBinaryData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            //MoreArray.printArray(VBPInitial.exp_data);
-            e.printStackTrace();
-        }
+        //a missing or malformed result ends the run: there is no fallback score
+        double[][] scores = readScores(irv, rcall, ic, jc);
+        double[] crits = scores[0];
+        double[] critsraw = scores[1];
 
         //TF criterion
         if (irv.TFtargetmap != null && criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
             //System.out.println("computing TF");
-            if (critsraw == null)
-                critsraw = new double[9];
             critsraw[ValueBlock_STATIC.TF_IND] = TFCrit.getTF8merRank(ic, irv.TFtargetmap, gene_labels, debug);
             String minTFwnull = "pcauchy(" + critsraw[ValueBlock_STATIC.TF_IND] + ",nullTFData[1],nullTFData[2])";
             irv.Rexpr = irv.Rengine.eval(minTFwnull);
             if (debug)
                 System.out.println("R: " + minTFwnull);
             try {
-                if (crits == null)
-                    crits = new double[9];
                 crits[ValueBlock_STATIC.TF_IND] = irv.Rexpr.asDouble();
 
                 if (debug) {
@@ -241,7 +160,7 @@ public class ComputeCrit {
                     System.out.println(crits[ValueBlock_STATIC.TF_IND]);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                throw MinerFailure.score("the TF criterion could not be read", minTFwnull, ic, jc, null, e);
             }
         }
 
@@ -250,12 +169,6 @@ public class ComputeCrit {
 
         //feature criterion
         if (feat_data != null && criterion.isFeatureCrit) {
-            if (critsraw == null)
-                critsraw = new double[9];
-
-            if (crits == null)
-                crits = new double[9];
-
             ArrayList pass = new ArrayList();
             pass.add(critsraw);
             pass.add(crits);
@@ -290,6 +203,71 @@ public class ComputeCrit {
 
 
     /**
+     * Reads the result of Critp.final. The result is valid when R returned a list of two numeric
+     * vectors, each of length NUM_CRIT. Validity is decided by structure only: zero is a valid
+     * value, and a vector of zeros from a real evaluation is returned unchanged.
+     *
+     * @param irv
+     * @param rcall the R call as sent
+     * @param ic
+     * @param jc
+     * @return calibrated and raw criteria
+     */
+    private static double[][] readScores(InitRandVar irv, String rcall, int[] ic, int[] jc) {
+        final REXP result = irv.Rexpr;
+        if (result == null)
+            throw MinerFailure.score("R returned no result", rcall, ic, jc, lastRError(irv), null);
+        if (result.getType() != REXP.XT_VECTOR)
+            throw MinerFailure.score("R returned " + REXP.xtName(result.getType()) + " instead of a list of two numeric vectors",
+                    rcall, ic, jc, null, null);
+        final RVector parts = result.asVector();
+        if (parts == null || parts.size() != 2)
+            throw MinerFailure.score("R returned a list of " + (parts == null ? 0 : parts.size()) +
+                    " elements instead of two numeric vectors", rcall, ic, jc, null, null);
+        double[][] ret = new double[2][];
+        for (int k = 0; k < 2; k++) {
+            final REXP part = parts.at(k);
+            final String name = k == 0 ? "first" : "second";
+            double[] vals = null;
+            if (part != null && part.getType() == REXP.XT_ARRAY_DOUBLE) {
+                vals = part.asDoubleArray();
+            } else if (part != null && part.getType() == REXP.XT_ARRAY_INT) {
+                final int[] ints = part.asIntArray();
+                if (ints != null) {
+                    vals = new double[ints.length];
+                    for (int i = 0; i < ints.length; i++)
+                        vals[i] = ints[i] == Integer.MIN_VALUE ? Double.NaN : ints[i];//NA_integer_
+                }
+            } else {
+                throw MinerFailure.score("the " + name + " element of the R result is " +
+                        (part == null ? "missing" : REXP.xtName(part.getType())) + " instead of a numeric vector",
+                        rcall, ic, jc, null, null);
+            }
+            if (vals == null || vals.length != ValueBlock_STATIC.NUM_CRIT)
+                throw MinerFailure.score("the " + name + " element of the R result has length " +
+                        (vals == null ? 0 : vals.length) + " instead of " + ValueBlock_STATIC.NUM_CRIT,
+                        rcall, ic, jc, null, null);
+            ret[k] = vals;
+        }
+        return ret;
+    }
+
+    /**
+     * R's last error message, asked for only after an evaluation returned nothing.
+     *
+     * @param irv
+     * @return the message, or null
+     */
+    private static String lastRError(InitRandVar irv) {
+        try {
+            final REXP msg = irv.Rengine.eval("geterrmessage()");
+            return msg == null ? null : msg.asString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
      * @param data
      * @return
      */
@@ -313,7 +291,7 @@ public class ComputeCrit {
             //System.out.println("Java Hamming p   " + hp);
             crits[ValueBlock_STATIC.feat_IND] = hp;
         } catch (Exception e) {
-            e.printStackTrace();
+            throw MinerFailure.score("the feature criterion could not be read", s, Ic, null, null, e);
         }
 
 
