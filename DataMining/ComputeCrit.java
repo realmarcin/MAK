@@ -201,7 +201,7 @@ public class ComputeCrit {
             pass.add(critsraw);
             pass.add(crits);
 
-            double[][] data = computeFeatWithNull(irv, pass, ic, jc, feat_data, debug);
+            double[][] data = featWithNull(irv, pass, ic, jc, feat_data, debug, true);
             critsraw = data[0];//(double[]) pass.get(0);
             crits = data[1];//(double[]) pass.get(1);
 
@@ -330,10 +330,12 @@ public class ComputeCrit {
 
 
     /**
-     * Reads the result of Critp.final. The result is valid when R returned a list of two plain
-     * numeric vectors, each of length NUM_CRIT. A data frame is not such a list, and a matrix or
-     * an array is not a plain vector, whatever its size. Validity is decided by structure only:
-     * zero is a valid value, and a vector of zeros from a real evaluation is returned unchanged.
+     * Reads the result of Critp.final. The result is valid when R returned a plain list of two
+     * plain numeric vectors, each of length NUM_CRIT. Plain means no dim attribute and no class
+     * attribute: a data frame, a list with dimensions or a list with a class is not such a list,
+     * and a matrix, an array or a vector with a class is not such a vector, whatever its size.
+     * Names are allowed. Validity is decided by structure only: zero is a valid value, and a
+     * vector of zeros from a real evaluation is returned unchanged.
      *
      * @param irv
      * @param rcall the R call as sent
@@ -350,6 +352,12 @@ public class ComputeCrit {
                     rcall, ic, jc, null, null);
         if (isDataFrame(result))
             throw MinerFailure.score("R returned a data frame instead of a list of two numeric vectors", rcall, ic, jc, null, null);
+        if (classes(result) != null)
+            throw MinerFailure.score("R returned a list of class " + classes(result) + " instead of a plain list of two numeric vectors",
+                    rcall, ic, jc, null, null);
+        if (dimensions(result) != null)
+            throw MinerFailure.score("R returned a list with dimensions (" + dimensions(result) + ") instead of a plain list of two numeric vectors",
+                    rcall, ic, jc, null, null);
         final RVector parts = result.asVector();
         if (parts == null || parts.size() != 2)
             throw MinerFailure.score("R returned a list of " + (parts == null ? 0 : parts.size()) +
@@ -365,6 +373,9 @@ public class ComputeCrit {
             if (dimensions(part) != null)
                 throw MinerFailure.score("the " + name + " element of the R result is a matrix or an array (" + dimensions(part) +
                         ") instead of a plain numeric vector", rcall, ic, jc, null, null);
+            if (classes(part) != null)
+                throw MinerFailure.score("the " + name + " element of the R result has class " + classes(part) +
+                        " instead of being a plain numeric vector", rcall, ic, jc, null, null);
             final double[] vals = numericValues(part);
             if (vals == null || vals.length != ValueBlock_STATIC.NUM_CRIT)
                 throw MinerFailure.score("the " + name + " element of the R result has length " +
@@ -378,8 +389,9 @@ public class ComputeCrit {
     /**
      * Reads the single p-value of the TF or the feature criterion. The result is valid when R
      * returned exactly one plain numeric value, read by JRI type. A matrix or an array is not
-     * one, a 1 by 1 matrix included. Validity is decided by structure only: zero is a valid
-     * value, an integer is read as that number, and NaN is returned as it is.
+     * one, a 1 by 1 matrix included, and neither is a value with a class attribute. A name is
+     * allowed. Validity is decided by structure only: zero is a valid value, an integer is read
+     * as that number, and NaN is returned as it is.
      *
      * @param irv
      * @param rcall the R call as sent
@@ -397,6 +409,9 @@ public class ComputeCrit {
                     what + " criterion", rcall, ic, jc, null, null);
         if (dimensions(result) != null)
             throw MinerFailure.score("R returned a matrix or an array (" + dimensions(result) + ") instead of one numeric value for the " +
+                    what + " criterion", rcall, ic, jc, null, null);
+        if (classes(result) != null)
+            throw MinerFailure.score("R returned a value of class " + classes(result) + " instead of one plain numeric value for the " +
                     what + " criterion", rcall, ic, jc, null, null);
         final double[] vals = numericValues(result);
         if (vals == null || vals.length != 1)
@@ -428,6 +443,24 @@ public class ComputeCrit {
         StringBuffer sb = new StringBuffer("dim ");
         for (int i = 0; i < d.length; i++)
             sb.append(i == 0 ? "" : " x ").append(d[i]);
+        return sb.toString();
+    }
+
+    /**
+     * @param x a result from R
+     * @return the names in its class attribute, separated by commas, or null when it has no
+     *         class attribute. The implicit class of a plain vector or list is not an attribute.
+     */
+    private static String classes(REXP x) {
+        final REXP cls = x.getAttribute("class");
+        if (cls == null)
+            return null;
+        final String[] names = cls.asStringArray();
+        if (names == null || names.length == 0)
+            return "(unnamed)";
+        StringBuffer sb = new StringBuffer();
+        for (int i = 0; i < names.length; i++)
+            sb.append(i == 0 ? "" : ",").append(names[i]);
         return sb.toString();
     }
 
@@ -489,6 +522,18 @@ public class ComputeCrit {
      * @return
      */
     public final static double[][] computeFeatWithNull(InitRandVar irv, ArrayList data, int[] Ic, int[] Jc, int[][] feat_data, boolean debug) {
+        //a direct call never writes to the record, whatever state an earlier evaluation left it in
+        return featWithNull(irv, data, Ic, Jc, feat_data, debug, false);
+    }
+
+    /**
+     * @param data
+     * @param Jc     experiments of the block, reported if the read fails
+     * @param record true only for the call from computeOne: the pcauchy call then joins the
+     *               record of the evaluation computeOne started
+     * @return
+     */
+    private static double[][] featWithNull(InitRandVar irv, ArrayList data, int[] Ic, int[] Jc, int[][] feat_data, boolean debug, boolean record) {
 
         double[] critsraw = (double[]) data.get(0);
         double[] crits = (double[]) data.get(1);
@@ -499,15 +544,13 @@ public class ComputeCrit {
         //System.out.println("Java Hamming raw " + h);
         critsraw[ValueBlock_STATIC.feat_IND] = h;//TFCrit.getTF8merRank(Ic, irv.TFtargetmap, gene_labels, debug);
         String s = "pcauchy(" + critsraw[ValueBlock_STATIC.feat_IND] + ",nullFeatData[1],nullFeatData[2])";
-        //the call joins the record of the evaluation computeOne started; a direct call of this
-        //method has no record of its own and adds nothing to the record of an earlier block
-        if (record_open)
+        if (record)
             recordCall(s);
         irv.Rexpr = irv.Rengine.eval(s);
         if (debug)
             System.out.println("R: " + s);
         double hp = readScalar(irv, s, Ic, Jc, "feature");
-        if (record_open)
+        if (record)
             recordRead();
         //System.out.println("Java Hamming p   " + hp);
         crits[ValueBlock_STATIC.feat_IND] = hp;

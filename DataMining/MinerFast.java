@@ -3727,27 +3727,30 @@ public class MinerFast {
      * @return
      */
     private MinerFailure failureFrom(Throwable e) {
-        int[] genes = null;
-        int[] exps = null;
-        String rcall = null;
-        if (ComputeCrit.scoring() && ComputeCrit.scoringBlock() != null) {
-            genes = ComputeCrit.scoringBlock()[0];
-            exps = ComputeCrit.scoringBlock()[1];
-            rcall = ComputeCrit.scoringCall();
-        } else if (work_genes != null || work_exps != null) {
-            genes = work_genes;
-            exps = work_exps;
-        } else if (VBPCandidate != null) {
-            genes = VBPCandidate.genes;
-            exps = VBPCandidate.exps;
-        } else if (VBPInitial != null) {
-            genes = VBPInitial.genes;
-            exps = VBPInitial.exps;
+        try {
+            int[] genes = null;
+            int[] exps = null;
+            String rcall = null;
+            if (ComputeCrit.scoring() && ComputeCrit.scoringBlock() != null) {
+                genes = ComputeCrit.scoringBlock()[0];
+                exps = ComputeCrit.scoringBlock()[1];
+                rcall = ComputeCrit.scoringCall();
+            } else if (work_genes != null || work_exps != null) {
+                genes = work_genes;
+                exps = work_exps;
+            } else if (VBPCandidate != null) {
+                genes = VBPCandidate.genes;
+                exps = VBPCandidate.exps;
+            } else if (VBPInitial != null) {
+                genes = VBPInitial.genes;
+                exps = VBPInitial.exps;
+            }
+            return MinerFailure.from(e, run_sequence, run_stage, rcall, genes, exps);
+        } finally {
+            //Whether or not the failure could be described, nothing of the record is left for a
+            //later failure.
+            ComputeCrit.clearRecord();
         }
-        MinerFailure failure = MinerFailure.from(e, run_sequence, run_stage, rcall, genes, exps);
-        //the record has been read: nothing of it is left for a later failure
-        ComputeCrit.clearRecord();
-        return failure;
     }
 
     /**
@@ -3778,14 +3781,14 @@ public class MinerFast {
                 if (trajectory != null && trajectory.size() > 0)
                     sb.append(trajectory.toString(MINER_STATIC.HEADER_VBL) + "\n");
             } catch (Throwable e) {
-                sb.append("the trajectory could not be formatted: " + e + "\n");
+                sb.append("the trajectory could not be formatted: " + MinerFailure.describe(e) + "\n");
             }
             try {
                 java.io.StringWriter trace = new java.io.StringWriter();
                 failure.printStackTrace(new PrintWriter(trace, true));
                 sb.append("stack trace:\n" + trace.toString());
             } catch (Throwable e) {
-                sb.append("the stack trace could not be formatted: " + e + "\n");
+                sb.append("the stack trace could not be formatted: " + MinerFailure.describe(e) + "\n");
             }
             PrintWriter pw = new PrintWriter(new FileWriter(path));
             pw.print(sb.toString());
@@ -3795,7 +3798,7 @@ public class MinerFast {
                 throw new java.io.IOException("write error");
             System.out.println("wrote failure report " + path);
         } catch (Throwable e) {
-            System.err.println("MAK could not write the failure report " + path + ": " + e);
+            System.err.println("MAK could not write the failure report " + path + ": " + MinerFailure.describe(e));
         }
     }
 
