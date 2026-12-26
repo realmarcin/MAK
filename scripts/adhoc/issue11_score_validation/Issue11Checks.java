@@ -83,7 +83,8 @@ final class Issue11Checks {
     static boolean failed(Throwable t, String... texts) {
         if (!isFailure(t) || exitCode(t) != 1) return false;
         String l = line(t);
-        if (!l.startsWith("MAK FAILED exit=1; stage=")) return false;
+        // the sequence field came later; lines without it still count
+        if (!l.startsWith("MAK FAILED exit=1; stage=") && !l.startsWith("MAK FAILED exit=1; sequence=")) return false;
         for (int i = 0; i < texts.length; i++)
             if (!l.contains(texts[i])) return false;
         return true;

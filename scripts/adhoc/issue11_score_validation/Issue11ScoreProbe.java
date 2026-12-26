@@ -1,9 +1,11 @@
-// Date: 2026-12-25
-// Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4.
+// Date: 2026-12-25, extended 2026-12-26
+// Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
+//        #47, #49, #50.
 // Purpose: Site-level regression probe with real JRI. It starts R through MAK's own start-up on
 //        the synthetic fixture, then calls the real ComputeCrit.compute and the real runCrit and
 //        getTopList of Miner and MinerFast (private methods by reflection) while Critp.final in
-//        R is replaced by a function returning a fixed result. It also scores the sparse-column
+//        R is replaced by a function returning a fixed result. It reads the TF and the feature
+//        p-value while pcauchy in R is replaced the same way. It also scores the sparse-column
 //        fixture with the real Critp.final, and pins the present behaviour of
 //        ValueBlockPre.reconcileCritVals. No search is run and no file is written.
 // Inputs: -Dissue11.params=FILE (parameter file for the main fixture, made by the runner),
@@ -103,6 +105,7 @@ public class Issue11ScoreProbe {
 
         fixedResults();
         sparseColumn();
+        scalarResults();
         callSites();
         reconcilePin();
 
@@ -298,6 +301,12 @@ public class Issue11ScoreProbe {
         }
 
         void setup(int n, int limit) throws Throwable {
+            setup(n, limit, true, false);
+        }
+
+        /* weigh: the WEIGH_EXPR parameter. tf: both criteria carry a TF part, read through
+           pcauchy from a small TF map. */
+        void setup(int n, int limit, boolean weigh, boolean tf) throws Throwable {
             int[] ids = {1, 2, 3, 4, 5};
             double[][] data = new double[5 + n][5 + n];
             p.IMIN = p.JMIN = 1;
@@ -309,12 +318,14 @@ public class Issue11ScoreProbe {
             p.GENE_GROW = p.EXP_GROW = false;
             p.PBATCH = 0;
             p.SIZE_PRECRIT_LIST = limit;
+            p.WEIGH_EXPR = weigh;
+            irv.TFtargetmap = tf ? tfMap(data.length) : null;
             p.PRECRIT_TYPE_INDEX = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
             p.CRIT_TYPE_INDEX = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEAN") + 1;
             if (p.PRECRIT_TYPE_INDEX == 0 || p.CRIT_TYPE_INDEX == 0)
                 throw new IllegalStateException("missing mean criterion");
-            p.precrit = new Criterion(p.PRECRIT_TYPE_INDEX, true, true, new int[]{0, 0, 0}, false, false);
-            p.crit = new Criterion(p.CRIT_TYPE_INDEX, true, true, new int[]{0, 0, 0}, false, false);
+            p.precrit = new Criterion(p.PRECRIT_TYPE_INDEX, true, true, new int[]{0, 0, 0}, tf, false);
+            p.crit = new Criterion(p.CRIT_TYPE_INDEX, true, true, new int[]{0, 0, 0}, tf, false);
             // the scores are controlled, so no null table is consulted
             irv.onv = new ObtainNullValues(irv.Rengine, p, false) {
                 public void setCriteriaNull() {
@@ -334,6 +345,7 @@ public class Issue11ScoreProbe {
                 RunMinerBackFast b = new RunMinerBackFast();
                 b.irv = irv;
                 b.expr_matrix = new SimpleMatrix(data);
+                b.gene_labels = labels(data.length);
                 MinerFast m = new MinerFast(b);
                 m.initStoreVarforRun();
                 m.move_params = moves;
@@ -345,6 +357,7 @@ public class Issue11ScoreProbe {
                 RunMinerBack b = new RunMinerBack();
                 b.irv = irv;
                 b.expr_matrix = new SimpleMatrix(data);
+                b.gene_labels = labels(data.length);
                 Miner m = new Miner(b);
                 m.initStoreVarforRun();
                 m.move_params = moves;
@@ -411,6 +424,13 @@ public class Issue11ScoreProbe {
                 for (int i = 0; i < lists[l].size(); i++)
                     if (((ValueBlockPre) lists[l].get(i)).blockId().equals(id)) return true;
             return false;
+        }
+
+        /* the one block returned holds a preliminary and a full score of exactly zero */
+        boolean zeroScores(ValueBlockList top) {
+            if (top == null || top.size() != 1) return false;
+            ValueBlock b = (ValueBlock) top.get(0);
+            return b.pre_criterion == 0.0 && b.full_criterion == 0.0 && Arrays.equals(b.all_criteria, new double[10]);
         }
 
         boolean winner(ValueBlockList top, int added) {
@@ -496,9 +516,155 @@ public class Issue11ScoreProbe {
             top = t.top();
             check(t.log().equals("P0 P1 P2 P3 F1 F2") && top != null && top.size() == 1,
                     t.label + "keeps candidates whose score is exactly zero [" + t.log() + "]");
+            check(t.zeroScores(top), t.label + "returns a block whose preliminary and full scores are exactly zero ["
+                    + (top != null && top.size() == 1 ? ((ValueBlock) top.get(0)).pre_criterion + ", " + ((ValueBlock) top.get(0)).full_criterion : "no block") + "]");
             check(t.skipped() == 0, t.label + "counts no skipped candidate for scores of zero [count " + t.skipped() + "]");
+
+            // Without WEIGH_EXPR the full score is the sum of all ten slots, and that sum
+            // (mathy.stat.sumEntries) leaves NaN entries out. So NaN in any slot is dropped and
+            // never makes the score undefined; an infinite value does. The shortlist always
+            // weighs, so it does not read the TF slot. These three checks pin that behaviour.
+            t.setup(3, 2, false, false);
+            t.scores("0.3", "0.5, 0.6, 0.9", "0.5, 0.6, 0.9", "NaN");
+            top = t.top();
+            check(t.log().equals("P0 P1 P2 P3 F3 F2") && t.winner(top, 8) && t.skipped() == 0,
+                    t.label + "without WEIGH_EXPR keeps candidates with NaN in the TF slot: the sum leaves NaN out [" + t.log() + ", count " + t.skipped() + "]");
+
+            t.setup(3, 2, false, false);
+            t.scores("0.3", "0.5, 0.6, 0.9", "0.5, 0.6, 0.9", "Inf");
+            top = t.top();
+            check(t.log().equals("P0 P1 P2 P3 F3 F2") && top != null && top.isEmpty() && !t.ranked(cand + "7") && !t.ranked(cand + "8") && t.skipped() == 2,
+                    t.label + "without WEIGH_EXPR skips shortlisted candidates with an infinite value in the TF slot [" + t.log() + ", count " + t.skipped() + "]");
+
+            t.setup(3, 2, false, false);
+            t.scores("0.3", "0.5, 0.6, 0.9", "0.5, 0.6, NaN", "0");
+            top = t.top();
+            check(t.log().equals("P0 P1 P2 P3 F3 F2") && t.winner(top, 7) && t.ranked(cand + "8") && t.skipped() == 0,
+                    t.label + "without WEIGH_EXPR does not treat a NaN full score as undefined: the sum reads it as zero and the candidate is ranked ["
+                            + t.log() + ", count " + t.skipped() + ", ranked " + t.ranked(cand + "8") + "]");
+
+            // An undefined TF value of the current block: the failure names the pcauchy call that
+            // gave it, after the Critp.final call, and not a rebuilt Critp.final call alone.
+            t.setup(3, 2, true, true);
+            t.scores("0.3", "0.5, 0.6, 0.9", "0.5, 0.6, 0.9", "0");
+            need("{ pcauchy <- function(...) NaN; TRUE }");
+            Throwable tfThrown = null;
+            try {
+                t.top();
+            } catch (Throwable e) {
+                tfThrown = e;
+            } finally {
+                need("{ rm(pcauchy); TRUE }");
+                irv.TFtargetmap = null;
+            }
+            check(failed(tfThrown, "is undefined", "call=Critp.final(Ic,Jc,", ") then pcauchy(", "block=1,2,3,4,5/1,2,3,4,5;"),
+                    t.label + "names the pcauchy call for an undefined TF value of the current block [" + line(tfThrown) + "]");
         }
+        irv.TFtargetmap = null;
+        irv.prm.WEIGH_EXPR = true;
         need("{ Critp.final <- issue11_original; TRUE }");
+    }
+
+    /* a TF map with n genes, labelled like labels(n), and three TFs */
+    static SimpleMatrix tfMap(int n) {
+        double[][] ranks = new double[n][3];
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < 3; j++)
+                ranks[i][j] = ((i * 7 + j * 3) % 10) / 10.0;
+        return new SimpleMatrix(ranks);
+    }
+
+    /* gene labels 1 to n, the labels SimpleMatrix gives a matrix without names */
+    static String[] labels(int n) {
+        String[] l = new String[n];
+        for (int i = 0; i < n; i++) l[i] = String.valueOf(i + 1);
+        return l;
+    }
+
+    /* ---- TF and feature p-values (issue 47) ---- */
+    // After Critp.final the TF and the feature criterion each ask R for one p-value, with
+    // pcauchy. Here Critp.final returns a valid zero result and pcauchy is replaced in R's
+    // global environment by a function returning a fixed result. Only one numeric value is a
+    // valid p-value; zero is one.
+    static void scalarResults() throws Throwable {
+        System.out.println("== TF and feature p-values: one numeric value or a failed score ==");
+        final int[] genes = {1, 2, 3, 4};
+        final int[] exps = {1, 2, 3};
+        final String block = "block=1,2,3,4/1,2,3;";
+        final ObtainNullValues realNulls = irv.onv;
+        irv.onv = new ObtainNullValues(irv.Rengine, irv.prm, false) {
+            public void setCriteriaNull() {
+            }
+
+            public void setPreCriteriaNull() {
+            }
+
+            public void setCurNull(int[] g, int[] e, Criterion crit) {
+            }
+        };
+        final int mean = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
+        final int feat = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("featnonull") + 1;
+        if (mean == 0 || feat == 0) throw new IllegalStateException("missing criterion label");
+        final Criterion tfCrit = new Criterion(mean, true, true, new int[]{0, 0, 0}, true, false);
+        final Criterion featCrit = new Criterion(feat, true, true, new int[]{0, 0, 0}, false, false);
+        sanity(tfCrit.isTFCrit && featCrit.isFeatureCrit, "the two criteria carry a TF part and a feature part");
+        final int[][] features = new int[14][4];
+        for (int i = 0; i < 14; i++)
+            for (int j = 0; j < 4; j++)
+                features[i][j] = (i + j) % 2;
+        String[][] rejected = {
+                {"an R error", "stop('issue 47 probe forced error')"},
+                {"NULL", "NULL"},
+                {"an empty vector", "numeric(0)"},
+                {"a character value", "'0.5'"},
+                {"two values", "c(0.2, 0.3)"},
+        };
+        String[][] accepted = {
+                {"a real zero", "0", "0"},
+                {"a p-value of 0.25", "0.25", "0.25"},
+        };
+        try {
+            for (int k = 0; k < 2; k++) {
+                final boolean tf = k == 0;
+                final String what = tf ? "TF" : "feature";
+                final Criterion crit = tf ? tfCrit : featCrit;
+                final int slot = tf ? ValueBlock_STATIC.TF_IND : ValueBlock_STATIC.feat_IND;
+                irv.TFtargetmap = tf ? tfMap(14) : null;
+                for (int c = 0; c < rejected.length + accepted.length; c++) {
+                    boolean reject = c < rejected.length;
+                    String[] cs = reject ? rejected[c] : accepted[c - rejected.length];
+                    fix("x <- numeric(10); list(x, x)");
+                    need("{ pcauchy <- function(...) " + cs[1] + "; TRUE }");
+                    Throwable thrown = null;
+                    double[][] got = null;
+                    try {
+                        got = ComputeCrit.compute(irv, genes, exps, irv.prm, crit, labels(14), tf ? null : features, false);
+                    } catch (Throwable t) {
+                        thrown = t;
+                    } finally {
+                        need("{ rm(pcauchy); TRUE }");
+                    }
+                    // For the feature criterion computeOne hands the two vectors back swapped, so
+                    // the p-value sits in the second one. That swap is issue 22 and is not changed.
+                    double p = got == null ? Double.NaN : got[tf ? 0 : 1][slot];
+                    String seen = thrown == null ? "returned " + (got == null ? "null" : String.valueOf(p)) : line(thrown);
+                    if (reject) {
+                        boolean ok = failed(thrown, "call=pcauchy(", block);
+                        if (c == 0)
+                            ok = ok && line(thrown).contains("R error=Error in pcauchy(") && line(thrown).contains("issue 47 probe forced error");
+                        check(ok, "the " + what + " p-value read fails on " + cs[0] + " (" + cs[1] + ") [" + seen + "]");
+                    } else {
+                        check(thrown == null && got != null && p == Double.parseDouble(cs[2]),
+                                "the " + what + " p-value read returns " + cs[0] + " unchanged [" + seen + "]");
+                    }
+                }
+            }
+        } finally {
+            irv.TFtargetmap = null;
+            irv.onv = realNulls;
+            need("{ Critp.final <- issue11_original; TRUE }");
+        }
+        check(need("identical(pcauchy, stats::pcauchy)").asBool().isTRUE(), "probe left R's pcauchy in place");
     }
 
     /* ---- pin for issue 22 ---- */
