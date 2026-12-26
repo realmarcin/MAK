@@ -1,10 +1,12 @@
 package DataMining;
 
 import mathy.stat;
-import org.rosuda.JRI.RList;
+import org.rosuda.JRI.REXP;
+import org.rosuda.JRI.RVector;
 import util.MoreArray;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
  * Class to compute the criterion value for a block.
@@ -15,6 +17,18 @@ import java.util.ArrayList;
  * Time: 10:19:15 PM
  */
 public class ComputeCrit {
+
+    /*The block and the R calls of the score being computed, or computed last. They are recorded
+      as they are sent, so that a failure names the block and call that were actually evaluated.
+      The record covers one evaluation: computeOne starts it, and it holds its own copy of the
+      block. record_call is the R call in progress and is cleared as soon as its result has been
+      read, so a Java exception between two R calls is not reported with a call that succeeded.
+      record_calls keeps every call of the evaluation for callsFor.*/
+    private static int[] record_genes = null;
+    private static int[] record_exps = null;
+    private static String record_calls = null;
+    private static String record_call = null;
+    private static boolean record_open = false;
 
     /**
      For current set of criteria see MINER_STATIC.CRIT_LABELS + MAXTF
@@ -83,8 +97,14 @@ public class ComputeCrit {
             System.out.println("R: Ic<-c(" + MoreArray.toString(ic, ",") + ")");
             System.out.println("R: Jc<-c(" + MoreArray.toString(jc, ",") + ")");
         }
+        recordBlock(ic, jc);
+        //if an assign fails R still holds the previous block, so the score would be for the wrong block
         boolean retjri = irv.Rengine.assign("Ic", ic);
+        if (!retjri)
+            throw MinerFailure.score("could not assign Ic in R", null, ic, jc, null, null);
         boolean retjri2 = irv.Rengine.assign("Jc", jc);
+        if (!retjri2)
+            throw MinerFailure.score("could not assign Jc in R", null, ic, jc, null, null);
 
         //case for only MEAN criteria
         if ((MINER_STATIC.CRIT_LABELS[criterion.crit - 1].contains("MEDRMEAN") ||
@@ -131,117 +151,30 @@ public class ComputeCrit {
             }
         }*/
 
+        recordCall(rcall);
         irv.Rexpr = irv.Rengine.eval(rcall);
 
-        double[] crits = new double[9];
-        double[] critsraw = new double[9];
-        try {
-            if (irv.Rexpr != null) {
-                RList rList = irv.Rexpr.asList();
-                if (rList != null) {
-                    RList rl = rList;
-                    crits = (rl.at(0)).asDoubleArray();
-                    critsraw = (rl.at(1)).asDoubleArray();
-
-                    /*if(debug) {
-                         System.out.println("computeOne");
-                         MoreArray.printArray(critsraw);
-                         MoreArray.printArray(crits);
-                    }*/
-                    
-                    /*if (debug) {
-                        if (irv.TFtargetmap == null) {
-                            System.out.println("TFtargetmap null");
-                        }
-                        if (irv.onv.meanTFNull == null) {
-                            System.out.println("irv.onv.meanTFNull null");
-                        }
-                    }*/
-                }
-            }
-        } catch (Exception e) {
-            System.out.println("error");
-            System.out.println("R: " + rcall);
-            System.out.println("Ic " + MoreArray.toString(ic, ","));
-            System.out.println("Jc " + MoreArray.toString(jc, ","));
-            System.out.println("expr_data " + irv.Rengine.eval("expr_data[Ic,Jc]"));
-            System.out.println("ERROR: runCrit returning null");
-            try {
-                System.out.println("R: nullMeanData<-c(" + MoreArray.toString(irv.onv.nullMeanData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullMSEData<-c(" + MoreArray.toString(irv.onv.nullMSEData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullRegData<-c(" + MoreArray.toString(irv.onv.nullRegData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-
-            try {
-                System.out.println("R: nullKendData<-c(" + MoreArray.toString(irv.onv.nullKendData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullCorData<-c(" + MoreArray.toString(irv.onv.nullCorData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullEucData<-c(" + MoreArray.toString(irv.onv.nullEucData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullInteractData<-c(" + MoreArray.toString(irv.onv.nullInteractData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullFeatData<-c(" + MoreArray.toString(irv.onv.nullFeatData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullTFData<-c(" + MoreArray.toString(irv.onv.nullTFData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            try {
-                System.out.println("R: nullBinaryData<-c(" + MoreArray.toString(irv.onv.nullBinaryData, ",") + ")");
-            } catch (Exception e1) {
-                //e.printStackTrace();
-            }
-            //MoreArray.printArray(VBPInitial.exp_data);
-            e.printStackTrace();
-        }
+        //a missing or malformed result ends the run: there is no fallback score
+        double[][] scores = readScores(irv, rcall, ic, jc);
+        recordRead();
+        double[] crits = scores[0];
+        double[] critsraw = scores[1];
 
         //TF criterion
         if (irv.TFtargetmap != null && criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
             //System.out.println("computing TF");
-            if (critsraw == null)
-                critsraw = new double[9];
             critsraw[ValueBlock_STATIC.TF_IND] = TFCrit.getTF8merRank(ic, irv.TFtargetmap, gene_labels, debug);
             String minTFwnull = "pcauchy(" + critsraw[ValueBlock_STATIC.TF_IND] + ",nullTFData[1],nullTFData[2])";
+            recordCall(minTFwnull);
             irv.Rexpr = irv.Rengine.eval(minTFwnull);
             if (debug)
                 System.out.println("R: " + minTFwnull);
-            try {
-                if (crits == null)
-                    crits = new double[9];
-                crits[ValueBlock_STATIC.TF_IND] = irv.Rexpr.asDouble();
+            crits[ValueBlock_STATIC.TF_IND] = readScalar(irv, minTFwnull, ic, jc, "TF");
+            recordRead();
 
-                if (debug) {
-                    System.out.println("TF_data " + ValueBlock_STATIC.TF_IND);
-                    System.out.println(crits[ValueBlock_STATIC.TF_IND]);
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
+            if (debug) {
+                System.out.println("TF_data " + ValueBlock_STATIC.TF_IND);
+                System.out.println(crits[ValueBlock_STATIC.TF_IND]);
             }
         }
 
@@ -249,18 +182,26 @@ public class ComputeCrit {
         //System.out.println("R Hamming p   " + crits[ValueBlock_STATIC.feat_IND]);
 
         //feature criterion
-        if (feat_data != null && criterion.isFeatureCrit) {
-            if (critsraw == null)
-                critsraw = new double[9];
-
-            if (crits == null)
-                crits = new double[9];
-
+        if (feat_data != null && criterion.isFeatureCrit && !expectsFeatNull(criterion)) {
+            //featnonull: no feature null table is expected, so R is not asked for a p-value and
+            //the raw score stands. The two vectors are handed back as the calibrated branch
+            //below hands them back (issue 22, not changed here): the raw score ends up in the
+            //first vector returned, where the combined score reads it.
+            critsraw = computeFeat(critsraw, ic, feat_data, debug);
+            double[] swap = critsraw;
+            critsraw = crits;
+            crits = swap;
+            if (debug) {
+                System.out.println("feat_data " + ValueBlock_STATIC.feat_IND + " no null");
+                MoreArray.printArray(crits);
+                MoreArray.printArray(critsraw);
+            }
+        } else if (feat_data != null && criterion.isFeatureCrit) {
             ArrayList pass = new ArrayList();
             pass.add(critsraw);
             pass.add(crits);
 
-            double[][] data = computeFeatWithNull(irv, pass, ic, feat_data, debug);
+            double[][] data = computeFeatWithNull(irv, pass, ic, jc, feat_data, debug);
             critsraw = data[0];//(double[]) pass.get(0);
             crits = data[1];//(double[]) pass.get(1);
 
@@ -284,16 +225,270 @@ public class ComputeCrit {
             MoreArray.printArray(critsraw);
         }
 
+        recordDone();
         double[][] ret = {crits, critsraw};
         return ret;
     }
 
+    /**
+     * Starts the record of a score: the block, before anything is sent to R.
+     *
+     * @param ic
+     * @param jc
+     */
+    private static void recordBlock(int[] ic, int[] jc) {
+        //copies: the caller may change its arrays later
+        record_genes = ic == null ? null : (int[]) ic.clone();
+        record_exps = jc == null ? null : (int[]) jc.clone();
+        record_calls = null;
+        record_call = null;
+        record_open = true;
+    }
+
+    /**
+     * Records an R call of the score in progress, as it is sent.
+     *
+     * @param rcall
+     */
+    private static void recordCall(String rcall) {
+        record_call = rcall;
+        record_calls = record_calls == null ? rcall : record_calls + " then " + rcall;
+    }
+
+    /**
+     * The result of the R call in progress was read: no R call is in progress now.
+     */
+    private static void recordRead() {
+        record_call = null;
+    }
+
+    /**
+     * @param criterion a feature criterion
+     * @return false for featnonull, the feature criterion that is scored without a null table
+     */
+    private static boolean expectsFeatNull(Criterion criterion) {
+        return !MINER_STATIC.CRIT_LABELS[criterion.crit - 1].contains("featnonull");
+    }
+
+    /**
+     * The score in progress was computed.
+     */
+    private static void recordDone() {
+        record_open = false;
+    }
+
+    /**
+     * Forgets the record. Called when a run starts, and when a failure has been described.
+     */
+    public final static void clearRecord() {
+        record_genes = null;
+        record_exps = null;
+        record_calls = null;
+        record_call = null;
+        record_open = false;
+    }
+
+    /**
+     * @return true if a score was started and has not been computed: something was thrown on the way
+     */
+    public final static boolean scoring() {
+        return record_open;
+    }
+
+    /**
+     * @return the R call in progress for the recorded score, or null if none is: none was sent
+     *         yet, or the result of the last one has been read
+     */
+    public final static String scoringCall() {
+        return record_call;
+    }
+
+    /**
+     * @return gene and experiment indices of the recorded score, or null
+     */
+    public final static int[][] scoringBlock() {
+        if (record_genes == null && record_exps == null)
+            return null;
+        int[][] ret = {record_genes == null ? null : (int[]) record_genes.clone(),
+                record_exps == null ? null : (int[]) record_exps.clone()};
+        return ret;
+    }
+
+    /**
+     * The R calls that were sent for the score of a block, in order. They are returned only if
+     * that block is the one scored last, so a call is never reported for another block.
+     *
+     * @param genes
+     * @param exps
+     * @return the calls, or null
+     */
+    public final static String callsFor(int[] genes, int[] exps) {
+        if (genes == null || exps == null || !Arrays.equals(genes, record_genes) || !Arrays.equals(exps, record_exps))
+            return null;
+        return record_calls;
+    }
+
+
+    /**
+     * Reads the result of Critp.final. The result is valid when R returned a list of two plain
+     * numeric vectors, each of length NUM_CRIT. A data frame is not such a list, and a matrix or
+     * an array is not a plain vector, whatever its size. Validity is decided by structure only:
+     * zero is a valid value, and a vector of zeros from a real evaluation is returned unchanged.
+     *
+     * @param irv
+     * @param rcall the R call as sent
+     * @param ic
+     * @param jc
+     * @return calibrated and raw criteria
+     */
+    private static double[][] readScores(InitRandVar irv, String rcall, int[] ic, int[] jc) {
+        final REXP result = irv.Rexpr;
+        if (result == null)
+            throw MinerFailure.score("R returned no result", rcall, ic, jc, lastRError(irv), null);
+        if (result.getType() != REXP.XT_VECTOR)
+            throw MinerFailure.score("R returned " + REXP.xtName(result.getType()) + " instead of a list of two numeric vectors",
+                    rcall, ic, jc, null, null);
+        if (isDataFrame(result))
+            throw MinerFailure.score("R returned a data frame instead of a list of two numeric vectors", rcall, ic, jc, null, null);
+        final RVector parts = result.asVector();
+        if (parts == null || parts.size() != 2)
+            throw MinerFailure.score("R returned a list of " + (parts == null ? 0 : parts.size()) +
+                    " elements instead of two numeric vectors", rcall, ic, jc, null, null);
+        double[][] ret = new double[2][];
+        for (int k = 0; k < 2; k++) {
+            final REXP part = parts.at(k);
+            final String name = k == 0 ? "first" : "second";
+            if (!isNumeric(part))
+                throw MinerFailure.score("the " + name + " element of the R result is " +
+                        (part == null ? "missing" : REXP.xtName(part.getType())) + " instead of a numeric vector",
+                        rcall, ic, jc, null, null);
+            if (dimensions(part) != null)
+                throw MinerFailure.score("the " + name + " element of the R result is a matrix or an array (" + dimensions(part) +
+                        ") instead of a plain numeric vector", rcall, ic, jc, null, null);
+            final double[] vals = numericValues(part);
+            if (vals == null || vals.length != ValueBlock_STATIC.NUM_CRIT)
+                throw MinerFailure.score("the " + name + " element of the R result has length " +
+                        (vals == null ? 0 : vals.length) + " instead of " + ValueBlock_STATIC.NUM_CRIT,
+                        rcall, ic, jc, null, null);
+            ret[k] = vals;
+        }
+        return ret;
+    }
+
+    /**
+     * Reads the single p-value of the TF or the feature criterion. The result is valid when R
+     * returned exactly one plain numeric value, read by JRI type. A matrix or an array is not
+     * one, a 1 by 1 matrix included. Validity is decided by structure only: zero is a valid
+     * value, an integer is read as that number, and NaN is returned as it is.
+     *
+     * @param irv
+     * @param rcall the R call as sent
+     * @param ic
+     * @param jc
+     * @param what  TF or feature
+     * @return
+     */
+    private static double readScalar(InitRandVar irv, String rcall, int[] ic, int[] jc, String what) {
+        final REXP result = irv.Rexpr;
+        if (result == null)
+            throw MinerFailure.score("R returned no result for the " + what + " criterion", rcall, ic, jc, lastRError(irv), null);
+        if (!isNumeric(result))
+            throw MinerFailure.score("R returned " + REXP.xtName(result.getType()) + " instead of one numeric value for the " +
+                    what + " criterion", rcall, ic, jc, null, null);
+        if (dimensions(result) != null)
+            throw MinerFailure.score("R returned a matrix or an array (" + dimensions(result) + ") instead of one numeric value for the " +
+                    what + " criterion", rcall, ic, jc, null, null);
+        final double[] vals = numericValues(result);
+        if (vals == null || vals.length != 1)
+            throw MinerFailure.score("R returned " + (vals == null ? 0 : vals.length) + " values instead of one for the " +
+                    what + " criterion", rcall, ic, jc, null, null);
+        return vals[0];
+    }
+
+    /**
+     * @param x
+     * @return true if x is an R double or integer vector
+     */
+    private static boolean isNumeric(REXP x) {
+        return x != null && (x.getType() == REXP.XT_ARRAY_DOUBLE || x.getType() == REXP.XT_ARRAY_INT);
+    }
+
+    /**
+     * @param x a result from R
+     * @return its dimensions as text when it carries a dim attribute, as a matrix and an array
+     *         do, or null for a plain vector
+     */
+    private static String dimensions(REXP x) {
+        final REXP dim = x.getAttribute("dim");
+        if (dim == null)
+            return null;
+        final int[] d = dim.asIntArray();
+        if (d == null)
+            return "dim";
+        StringBuffer sb = new StringBuffer("dim ");
+        for (int i = 0; i < d.length; i++)
+            sb.append(i == 0 ? "" : " x ").append(d[i]);
+        return sb.toString();
+    }
+
+    /**
+     * @param x a result from R
+     * @return true if its class is data.frame
+     */
+    private static boolean isDataFrame(REXP x) {
+        final REXP cls = x.getAttribute("class");
+        final String[] names = cls == null ? null : cls.asStringArray();
+        for (int i = 0; names != null && i < names.length; i++)
+            if ("data.frame".equals(names[i]))
+                return true;
+        return false;
+    }
+
+    /**
+     * @param x an R double or integer vector
+     * @return its values, NA_integer_ as NaN
+     */
+    private static double[] numericValues(REXP x) {
+        if (x.getType() == REXP.XT_ARRAY_DOUBLE)
+            return x.asDoubleArray();
+        final int[] ints = x.asIntArray();
+        if (ints == null)
+            return null;
+        double[] vals = new double[ints.length];
+        for (int i = 0; i < ints.length; i++)
+            vals[i] = ints[i] == Integer.MIN_VALUE ? Double.NaN : ints[i];//NA_integer_
+        return vals;
+    }
+
+    /**
+     * R's last error message, asked for only after an evaluation returned nothing.
+     *
+     * @param irv
+     * @return the message, or null
+     */
+    private static String lastRError(InitRandVar irv) {
+        try {
+            final REXP msg = irv.Rengine.eval("geterrmessage()");
+            return msg == null ? null : msg.asString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /**
      * @param data
      * @return
      */
     public final static double[][] computeFeatWithNull(InitRandVar irv, ArrayList data, int[] Ic, int[][] feat_data, boolean debug) {
+        return computeFeatWithNull(irv, data, Ic, null, feat_data, debug);
+    }
+
+    /**
+     * @param data
+     * @param Jc   experiments of the block, reported if the read fails
+     * @return
+     */
+    public final static double[][] computeFeatWithNull(InitRandVar irv, ArrayList data, int[] Ic, int[] Jc, int[][] feat_data, boolean debug) {
 
         double[] critsraw = (double[]) data.get(0);
         double[] crits = (double[]) data.get(1);
@@ -304,17 +499,18 @@ public class ComputeCrit {
         //System.out.println("Java Hamming raw " + h);
         critsraw[ValueBlock_STATIC.feat_IND] = h;//TFCrit.getTF8merRank(Ic, irv.TFtargetmap, gene_labels, debug);
         String s = "pcauchy(" + critsraw[ValueBlock_STATIC.feat_IND] + ",nullFeatData[1],nullFeatData[2])";
+        //the call joins the record of the evaluation computeOne started; a direct call of this
+        //method has no record of its own and adds nothing to the record of an earlier block
+        if (record_open)
+            recordCall(s);
         irv.Rexpr = irv.Rengine.eval(s);
         if (debug)
             System.out.println("R: " + s);
-        try {
-
-            double hp = irv.Rexpr.asDouble();
-            //System.out.println("Java Hamming p   " + hp);
-            crits[ValueBlock_STATIC.feat_IND] = hp;
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        double hp = readScalar(irv, s, Ic, Jc, "feature");
+        if (record_open)
+            recordRead();
+        //System.out.println("Java Hamming p   " + hp);
+        crits[ValueBlock_STATIC.feat_IND] = hp;
 
 
         double[][] ret = {crits, critsraw};
