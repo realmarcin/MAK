@@ -1,13 +1,17 @@
-// Date: 2026-12-25, extended 2026-12-26
+// Date: 2026-12-25, extended 2026-12-26 (twice)
 // Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
-//        #47, #49, #50.
+//        #47, #49, #50, #58, #59, #61, #62, #63, #64.
 // Purpose: Site-level regression probe with real JRI. It starts R through MAK's own start-up on
-//        the synthetic fixture, then calls the real ComputeCrit.compute and the real runCrit and
-//        getTopList of Miner and MinerFast (private methods by reflection) while Critp.final in
-//        R is replaced by a function returning a fixed result. It reads the TF and the feature
-//        p-value while pcauchy in R is replaced the same way. It also scores the sparse-column
-//        fixture with the real Critp.final, and pins the present behaviour of
-//        ValueBlockPre.reconcileCritVals. No search is run and no file is written.
+//        the synthetic fixture, then calls the real ComputeCrit.compute and the real runCrit,
+//        getTopList and doPlateau of Miner and MinerFast (private methods by reflection) while
+//        Critp.final in R is replaced by a function returning a fixed result. It reads the TF
+//        and the feature p-value while pcauchy in R is replaced the same way, and scores
+//        featnonull and feat with the real null-value object and the real pcauchy. It also
+//        scores the sparse-column fixture with the real Critp.final, and pins the present
+//        behaviour of ValueBlockPre.reconcileCritVals. On a jar that has the failure type it
+//        first runs the fixture search once in this JVM, with Miner.run, and then starts the
+//        same miner again in a way that fails: those runs write their output files and the
+//        failure report into the output directory of the parameter file.
 // Inputs: -Dissue11.params=FILE (parameter file for the main fixture, made by the runner),
 //        -Dissue11.sparseRdata=FILE (Rdata of the sparse fixture), optional
 //        -Dissue11.expected.jar=PATH (the probe fails unless the classes under test are loaded
@@ -46,6 +50,7 @@ public class Issue11ScoreProbe {
     static RunMinerBack back;
     static InitRandVar irv;
     static Scorer[] scorers;
+    static Miner mainMiner;
 
     public static void main(String[] args) {
         Throwable error = null;
@@ -71,8 +76,11 @@ public class Issue11ScoreProbe {
         sanity(Arrays.equals(need("dim(expr_data)").asIntArray(), new int[]{14, 12}), "MAK start-up loaded the 14 x 12 fixture");
         need("{ issue11_original <- Critp.final; issue11_calls <- 0L; TRUE }");
 
+        wholeRuns();
+
         final Miner miner = new Miner(back);
         miner.initStoreVarforRun();
+        mainMiner = miner;
         RunMinerBackFast backFast = new RunMinerBackFast();
         backFast.irv = irv;
         backFast.orig_prm = back.orig_prm;
@@ -106,6 +114,8 @@ public class Issue11ScoreProbe {
         fixedResults();
         sparseColumn();
         scalarResults();
+        featureWithoutNullTable();
+        record();
         callSites();
         reconcilePin();
 
@@ -156,6 +166,10 @@ public class Issue11ScoreProbe {
                 {"character vectors", "list(as.character(1:10), as.character(1:10))"},
                 {"a list of lists", "list(as.list(1:10), as.list(1:10))"},
                 {"logical vectors", "list(rep(TRUE, 10), rep(TRUE, 10))"},
+                {"a matrix as the first element", "list(matrix(1:10, 2, 5), numeric(10))"},
+                {"a matrix as the second element", "list(numeric(10), matrix(0, 1, 10))"},
+                {"a one-dimensional array as an element", "list(array(0, 10), numeric(10))"},
+                {"a data frame of two numeric columns", "data.frame(a = numeric(10), b = numeric(10))"},
         };
         for (int c = 0; c < rejected.length; c++) {
             for (int s = 0; s < scorers.length; s++) {
@@ -184,6 +198,7 @@ public class Issue11ScoreProbe {
                 {"integer vectors", "list(1:10, 0:9)"},
                 {"NaN in one slot", "list(c(0.5, NaN, 0, 0, 0, 0, 0, 0, 0, 0), c(1.5, NaN, 0, 0, 0, 0, 0, 0, 0, 0))"},
                 {"NA_integer_ in one slot", "list(c(NA_integer_, 2:10), 0:9)"},
+                {"named vectors in a named list", "list(critvec = c(a=1,b=2,c=3,d=4,e=5,f=6,g=7,h=8,i=9,j=10), critvecRaw = 0:9)"},
         };
         double[][][] want = {
                 {{0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 0.99, 0.5}, {1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5}},
@@ -191,6 +206,7 @@ public class Issue11ScoreProbe {
                 {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
                 {{0.5, nan, 0, 0, 0, 0, 0, 0, 0, 0}, {1.5, nan, 0, 0, 0, 0, 0, 0, 0, 0}},
                 {{nan, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+                {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
         };
         for (int c = 0; c < accepted.length; c++) {
             for (int s = 0; s < scorers.length; s++) {
@@ -426,6 +442,42 @@ public class Issue11ScoreProbe {
             return false;
         }
 
+        ValueBlockList[] rankings() throws Exception {
+            Field f = miner.getClass().getDeclaredField("vls");
+            f.setAccessible(true);
+            ValueListSet vls = (ValueListSet) f.get(miner);
+            return new ValueBlockList[]{vls.expr_top100, vls.full_top100};
+        }
+
+        /* the block is in the preliminary and in the full ranking, each time with a preliminary
+           score, a full score and a score vector of exactly zero */
+        boolean rankedWithZeroScores(String id) throws Exception {
+            ValueBlockList[] lists = rankings();
+            for (int l = 0; l < lists.length; l++) {
+                boolean found = false;
+                for (int i = 0; i < lists[l].size(); i++) {
+                    ValueBlock b = (ValueBlock) lists[l].get(i);
+                    if (!b.blockId().equals(id)) continue;
+                    found = true;
+                    if (b.pre_criterion != 0.0 || b.full_criterion != 0.0 || !Arrays.equals(b.all_criteria, new double[10])) return false;
+                }
+                if (!found) return false;
+            }
+            return true;
+        }
+
+        /* The plateau step for the current block, with room for two more genes. Returns the
+           genes of the block it leaves. */
+        int[] plateau() throws Throwable {
+            p.PLATEAU_PERC = 0.5;
+            Field tf = miner.getClass().getField("trajectory");
+            ((ValueBlockList) tf.get(miner)).add(new ValueBlock(block));
+            invoke(privateMethod(miner.getClass(), "doPlateau"), miner);
+            Field vf = miner.getClass().getDeclaredField("VBPInitial");
+            vf.setAccessible(true);
+            return ((ValueBlockPre) vf.get(miner)).genes;
+        }
+
         /* the one block returned holds a preliminary and a full score of exactly zero */
         boolean zeroScores(ValueBlockList top) {
             if (top == null || top.size() != 1) return false;
@@ -519,6 +571,49 @@ public class Issue11ScoreProbe {
             check(t.zeroScores(top), t.label + "returns a block whose preliminary and full scores are exactly zero ["
                     + (top != null && top.size() == 1 ? ((ValueBlock) top.get(0)).pre_criterion + ", " + ((ValueBlock) top.get(0)).full_criterion : "no block") + "]");
             check(t.skipped() == 0, t.label + "counts no skipped candidate for scores of zero [count " + t.skipped() + "]");
+            // the two shortlisted candidates are in both rankings, not only the one returned
+            check(t.rankedWithZeroScores(cand + "6") && t.rankedWithZeroScores(cand + "7"),
+                    t.label + "ranks both shortlisted zero-score candidates in the preliminary and the full ranking, with score vectors of zero [6: "
+                            + t.rankedWithZeroScores(cand + "6") + ", 7: " + t.rankedWithZeroScores(cand + "7") + "]");
+
+            // The plateau step reads the preliminary ranking. After candidates were skipped for an
+            // undefined full score that ranking can be empty or short (issue 59). The candidates
+            // here add experiments, so no gene is available either way: the step must leave the
+            // block as it is.
+            for (int v = 0; v < 2; v++) {
+                t.setup(3, 2);
+                t.scores("0.3", "0.5, 0.6, 0.9", v == 0 ? "0.5, NaN, NaN" : "0.5, 0.6, NaN", "0");
+                t.top();
+                int ranked = t.rankings()[0].size();
+                Throwable plateauThrown = null;
+                int[] left = null;
+                try {
+                    left = t.plateau();
+                } catch (Throwable e) {
+                    plateauThrown = e;
+                }
+                check(plateauThrown == null && Arrays.equals(left, new int[]{1, 2, 3, 4, 5}),
+                        t.label + "plateau step with " + (v == 0 ? "no ranked candidate" : "one ranked candidate") + " left after undefined full scores adds no gene and does not fail ["
+                                + (plateauThrown == null ? "genes " + Arrays.toString(left) : String.valueOf(plateauThrown)) + ", ranking size " + ranked + "]");
+            }
+
+            // A failure while a candidate is being prepared (issue 62). The second entry of the
+            // candidate list is not a block id at all, so reading it throws before that
+            // candidate is known. The failure must not be reported for the first candidate,
+            // which was scored without a problem.
+            t.setup(1, 2);
+            t.moves.pMoveStrings.add(Integer.valueOf(0));
+            t.scores("0.3", "0.5", "0.5", "0");
+            Throwable prepThrown = null;
+            try {
+                t.top();
+            } catch (Throwable e) {
+                prepThrown = e;
+            }
+            String prepLine = Issue11Checks.described(t.miner, prepThrown);
+            check(prepThrown != null && !Issue11Checks.isFailure(prepThrown) && t.log().equals("P0 P1")
+                            && prepLine.contains("; stage=candidate pre-criterion; ") && prepLine.contains("; call=none; ") && prepLine.contains("; block=1,2,3,4,5/1,2,3,4,5; "),
+                    t.label + "reports a failure while the next candidate is prepared for the current block, not for the candidate scored before [" + prepLine + "; " + t.log() + "]");
 
             // Without WEIGH_EXPR the full score is the sum of all ten slots, and that sum
             // (mathy.stat.sumEntries) leaves NaN entries out. So NaN in any slot is dropped and
@@ -603,7 +698,8 @@ public class Issue11ScoreProbe {
             }
         };
         final int mean = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
-        final int feat = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("featnonull") + 1;
+        // the calibrated feature criterion: featnonull asks R for no p-value (issue 58)
+        final int feat = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("feat") + 1;
         if (mean == 0 || feat == 0) throw new IllegalStateException("missing criterion label");
         final Criterion tfCrit = new Criterion(mean, true, true, new int[]{0, 0, 0}, true, false);
         final Criterion featCrit = new Criterion(feat, true, true, new int[]{0, 0, 0}, false, false);
@@ -618,10 +714,17 @@ public class Issue11ScoreProbe {
                 {"an empty vector", "numeric(0)"},
                 {"a character value", "'0.5'"},
                 {"two values", "c(0.2, 0.3)"},
+                {"a 1 by 1 matrix", "matrix(0.5, 1, 1)"},
+                {"a one-element array", "array(0.5, 1)"},
         };
+        // An integer is read as that number. Before issue 47 was fixed JRI's asDouble gave 0.0
+        // for any integer result, so an integer one read as zero.
         String[][] accepted = {
                 {"a real zero", "0", "0"},
                 {"a p-value of 0.25", "0.25", "0.25"},
+                {"an integer zero", "0L", "0"},
+                {"an integer one", "1L", "1"},
+                {"a named value", "c(p = 0.25)", "0.25"},
         };
         try {
             for (int k = 0; k < 2; k++) {
@@ -665,6 +768,236 @@ public class Issue11ScoreProbe {
             need("{ Critp.final <- issue11_original; TRUE }");
         }
         check(need("identical(pcauchy, stats::pcauchy)").asBool().isTRUE(), "probe left R's pcauchy in place");
+    }
+
+    /* the inverted mean pairwise Hamming distance of the feature rows of the genes, as the
+       feature criterion defines its raw score */
+    static double rawFeatureScore(int[] genes, int[][] features) {
+        int pairs = 0;
+        int sum = 0;
+        for (int i = 0; i < genes.length; i++)
+            for (int j = i + 1; j < genes.length; j++) {
+                int[] a = features[genes[i] - 1];
+                int[] b = features[genes[j] - 1];
+                for (int k = 0; k < a.length; k++)
+                    if (a[k] != b[k]) sum++;
+                pairs++;
+            }
+        return 1.0 / ((double) sum / pairs + 1.0);
+    }
+
+    /* ---- feature criteria with no feature null table (issue 58) ---- */
+    // Nothing is replaced here: the real Critp.final, the real null-value object of the start-up
+    // and R's own pcauchy. The fixture names no feature null table, so R holds
+    // nullFeatData <- NULL. featnonull expects no table: it is scored with the raw value and R
+    // is not asked for a p-value. The calibrated criterion feat expects a table: without one
+    // its p-value cannot be read, and that is a failed score.
+    static void featureWithoutNullTable() throws Throwable {
+        System.out.println("== Feature criteria with no feature null table: featnonull is scored, feat fails ==");
+        final int[] genes = {1, 2, 3, 4};
+        final int[] exps = {1, 2, 3};
+        final int nonull = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("featnonull") + 1;
+        final int calibrated = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("feat") + 1;
+        if (nonull == 0 || calibrated == 0) throw new IllegalStateException("missing criterion label");
+        final Criterion noNullCrit = new Criterion(nonull, false, true, new int[]{0, 0, 0}, false, false);
+        final Criterion calibratedCrit = new Criterion(calibrated, false, true, new int[]{0, 0, 0}, false, false);
+        final int[][] features = new int[14][4];
+        for (int i = 0; i < 14; i++)
+            for (int j = 0; j < 4; j++)
+                features[i][j] = (i * (j + 1)) % 3 == 0 ? 1 : 0;
+        final double raw = rawFeatureScore(genes, features);
+        sanity(noNullCrit.isFeatureCrit && calibratedCrit.isFeatureCrit && irv.onv.meanFeatNull == null
+                        && need("identical(pcauchy, stats::pcauchy)").asBool().isTRUE() && need("identical(Critp.final, issue11_original)").asBool().isTRUE(),
+                "both criteria carry a feature part, no feature null table is loaded, and nothing in R is replaced");
+        sanity(raw > 0 && raw < 1, "the genes differ in their features, so the raw feature score is below one [" + raw + "]");
+
+        Throwable thrown = null;
+        double[][] got = null;
+        try {
+            got = ComputeCrit.compute(irv, genes, exps, irv.prm, noNullCrit, labels(14), features, false);
+        } catch (Throwable t) {
+            thrown = t;
+        }
+        // computeOne hands the two vectors back swapped for a feature criterion (issue 22, not
+        // changed): the raw score is in the first vector, where the combined score reads it.
+        check(thrown == null && got != null && got[0][ValueBlock_STATIC.feat_IND] == raw && got[1][ValueBlock_STATIC.feat_IND] == 0.0,
+                "featnonull with no feature null table is scored with the raw feature value " + raw + " ["
+                        + (thrown == null ? show(got) : line(thrown)) + "]");
+
+        need("{ issue11_pcauchy <- 0L; pcauchy <- function(...) { issue11_pcauchy <<- issue11_pcauchy + 1L; stats::pcauchy(...) }; TRUE }");
+        int asked = -1;
+        try {
+            ComputeCrit.compute(irv, genes, exps, irv.prm, noNullCrit, labels(14), features, false);
+        } catch (Throwable t) {
+            // counted below
+        } finally {
+            asked = need("issue11_pcauchy").asIntArray()[0];
+            need("{ rm(pcauchy); TRUE }");
+        }
+        check(asked == 0, "featnonull does not ask R for a p-value [pcauchy calls " + asked + "]");
+
+        thrown = null;
+        got = null;
+        try {
+            got = ComputeCrit.compute(irv, genes, exps, irv.prm, calibratedCrit, labels(14), features, false);
+        } catch (Throwable t) {
+            thrown = t;
+        }
+        check(failed(thrown, "for the feature criterion", "call=pcauchy(", "block=1,2,3,4/1,2,3;", "R error=Error in pcauchy("),
+                "the calibrated criterion feat with no feature null table is a failed score, with R's own error ["
+                        + (thrown == null ? "returned " + show(got) : line(thrown)) + "]");
+        check(need("identical(pcauchy, stats::pcauchy)").asBool().isTRUE(), "probe left R's pcauchy in place after the feature checks");
+    }
+
+    /* ---- the record of the block and the R calls of a score (issue 62) ---- */
+    static void record() throws Throwable {
+        System.out.println("== The record of a score: one evaluation, its own copy of the block, cleared once read ==");
+        final ObtainNullValues realNulls = irv.onv;
+        irv.onv = new ObtainNullValues(irv.Rengine, irv.prm, false) {
+            public void setCriteriaNull() {
+            }
+
+            public void setPreCriteriaNull() {
+            }
+
+            public void setCurNull(int[] g, int[] e, Criterion crit) {
+            }
+        };
+        final int mean = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("MEANnonull") + 1;
+        final int feat = Arrays.asList(MINER_STATIC.CRIT_LABELS).indexOf("feat") + 1;
+        final Criterion plain = new Criterion(mean, true, true, new int[]{0, 0, 0}, false, false);
+        final Criterion featCrit = new Criterion(feat, true, true, new int[]{0, 0, 0}, false, false);
+        final int[][] features = new int[14][4];
+        try {
+            fix("x <- numeric(10); list(x, x)");
+
+            // A Java exception after an R call that succeeded: the feature data are empty, so
+            // the feature part throws after Critp.final has returned. No R call is in progress.
+            Throwable thrown = null;
+            try {
+                ComputeCrit.compute(irv, new int[]{1, 2, 3, 4}, new int[]{1, 2, 3}, irv.prm, featCrit, labels(14), new int[0][], false);
+            } catch (Throwable t) {
+                thrown = t;
+            }
+            String described = Issue11Checks.described(mainMiner, thrown);
+            check(thrown != null && !Issue11Checks.isFailure(thrown) && calls() == 1 && described.contains("; call=none; ") && described.contains("; block=1,2,3,4/1,2,3; "),
+                    "a Java exception after Critp.final has returned is reported for its block and with no R call [" + described + "]");
+            String left = Issue11Checks.callsFor(new int[]{1, 2, 3, 4}, new int[]{1, 2, 3});
+            check(left == null, "the record is cleared once the failure has been described [" + left + "]");
+
+            // The record holds its own copy of the block.
+            int[] g = {1, 2, 3, 4};
+            int[] e = {1, 2, 3};
+            ComputeCrit.compute(irv, g, e, irv.prm, plain, labels(14), null, false);
+            String recorded = Issue11Checks.callsFor(g, e);
+            g[0] = 9;
+            String changed = Issue11Checks.callsFor(g, e);
+            check(recorded != null && recorded.startsWith("Critp.final(Ic,Jc,") && changed == null,
+                    "the calls of a score are not returned for the caller's array after it was changed to another block [before: "
+                            + (recorded == null ? "null" : recorded.substring(0, Math.min(recorded.length(), 18))) + "..., after: " + changed + "]");
+
+            // A direct call of the feature helper has no record of its own and must not add its
+            // call to the record of the block scored before it.
+            int[] g2 = {1, 2, 3, 4};
+            ComputeCrit.compute(irv, g2, e, irv.prm, plain, labels(14), null, false);
+            String before = Issue11Checks.callsFor(g2, e);
+            need("{ pcauchy <- function(...) 0.25; TRUE }");
+            Throwable helperThrown = null;
+            try {
+                java.util.ArrayList data = new java.util.ArrayList();
+                data.add(new double[10]);
+                data.add(new double[10]);
+                Method helper = ComputeCrit.class.getMethod("computeFeatWithNull", InitRandVar.class, java.util.ArrayList.class, int[].class, int[].class, int[][].class, boolean.class);
+                invoke(helper, null, irv, data, new int[]{5, 6, 7}, new int[]{1, 2}, features, false);
+            } catch (Throwable t) {
+                helperThrown = t;
+            } finally {
+                need("{ rm(pcauchy); TRUE }");
+            }
+            String after = Issue11Checks.callsFor(g2, e);
+            check(helperThrown == null && before != null && before.equals(after) && !after.contains("pcauchy("),
+                    "a direct call of the feature helper adds nothing to the record of the block scored before ["
+                            + (helperThrown != null ? String.valueOf(helperThrown) : "pcauchy in the record: " + (after != null && after.contains("pcauchy("))) + "]");
+        } finally {
+            irv.onv = realNulls;
+            need("{ Critp.final <- issue11_original; TRUE }");
+        }
+    }
+
+    /* ---- whole runs in this JVM: a miner used again, and a block with no experiments ---- */
+    // Issues 61 and 62. These run the real Miner.run. They are only run on a jar that has the
+    // failure type: older code handles an exception in run differently, and the two failed
+    // starts below are made by taking away what run needs, which is not safe to try there.
+    static void wholeRuns() throws Throwable {
+        System.out.println("== Whole runs: a miner that is used again, and a block with no experiments ==");
+        final String[] names = {
+                "a failed start of a miner that completed a run before names no block of the earlier run",
+                "a failed start of a miner used again writes the report with the same line and no trajectory",
+                "a failure on a block with no experiments gives the failure line with the original reason and the block",
+                "a failure on a block with no experiments writes the report with the same line",
+                "a block with no experiments or no genes is formatted with an empty side",
+        };
+        if (!Issue11Checks.failureTypePresent()) {
+            for (int i = 0; i < names.length; i++)
+                check(false, names[i] + " [not run: this jar has no failure type]");
+            return;
+        }
+        final Parameters p = irv.prm;
+        final java.io.File report = new java.io.File(p.OUTDIR + (p.OUTPREFIX != null ? p.OUTPREFIX : "") + p.RANDOM_SEED + "_" + p.CHECKSUM_SEED + "_run_failed.txt");
+        final java.util.ArrayList[] start = p.INIT_BLOCKS;
+        final SimpleMatrix matrix = back.expr_matrix;
+        sanity(start != null && start.length == 2 && start[0].size() == 4 && start[1].size() == 3 && !report.exists(),
+                "the fixture starts on four genes and three experiments, and no failure report exists yet");
+
+        // a complete run, then a start of the same miner that fails before its block exists
+        final Miner used = new Miner(back);
+        used.initStoreVarforRun();
+        used.run();
+        final String last = used.VBPCandidate == null ? null : used.VBPCandidate.blockId();
+        sanity(used.trajectory.size() >= 2 && last != null && !report.exists(), "the first run of the miner completed and made moves [trajectory "
+                + used.trajectory.size() + " blocks, last block " + last + "]");
+        Throwable thrown = null;
+        try {
+            p.INIT_BLOCKS = null;
+            used.initStoreVarforRun();
+            used.run();
+        } catch (Throwable t) {
+            thrown = t;
+        } finally {
+            p.INIT_BLOCKS = start;
+        }
+        check(failed(thrown, "; stage=start-up; ", "reason=java.lang.NullPointerException", "; call=none; block=none; "),
+                names[0] + " [" + line(thrown) + "]");
+        String text = report.isFile() ? new String(java.nio.file.Files.readAllBytes(report.toPath()), java.nio.charset.StandardCharsets.UTF_8) : null;
+        check(Issue11Checks.isFailure(thrown) && text != null && text.startsWith(line(thrown) + "\n") && text.contains("\ntrajectory so far: 0 blocks\n"),
+                names[1] + " [" + (text == null ? "no report" : text.split("\n").length + " lines") + "]");
+        report.delete();
+
+        // a start block with no experiments, and no data to read: run fails with that block current
+        final Miner fresh = new Miner(back);
+        fresh.initStoreVarforRun();
+        thrown = null;
+        try {
+            p.INIT_BLOCKS = new java.util.ArrayList[]{start[0], new java.util.ArrayList()};
+            back.expr_matrix = null;
+            fresh.run();
+        } catch (Throwable t) {
+            thrown = t;
+        } finally {
+            p.INIT_BLOCKS = start;
+            back.expr_matrix = matrix;
+        }
+        check(failed(thrown, "; stage=start-up; ", "reason=java.lang.NullPointerException", "; call=none; block=1,2,3,4/; "),
+                names[2] + " [" + (Issue11Checks.isFailure(thrown) ? line(thrown) : String.valueOf(thrown)) + "]");
+        text = report.isFile() ? new String(java.nio.file.Files.readAllBytes(report.toPath()), java.nio.charset.StandardCharsets.UTF_8) : null;
+        check(Issue11Checks.isFailure(thrown) && text != null && text.startsWith(line(thrown) + "\n") && text.contains("\nreason: java.lang.NullPointerException"),
+                names[3] + " [" + (text == null ? "no report" : text.split("\n").length + " lines") + "]");
+        report.delete();
+
+        String noExps = Issue11Checks.scoreLine("probe", "probe call", new int[]{1, 2}, new int[0]);
+        String noGenes = Issue11Checks.scoreLine("probe", "probe call", new int[0], new int[]{3});
+        check(noExps.contains("; reason=probe; call=probe call; block=1,2/; ") && noGenes.contains("; block=/3; "),
+                names[4] + " [" + noExps + " | " + noGenes + "]");
     }
 
     /* ---- pin for issue 22 ---- */

@@ -1,5 +1,6 @@
-// Date: 2026-12-25
-// Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4.
+// Date: 2026-12-25, extended 2026-12-26
+// Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
+//        #61, #62.
 // Purpose: Shared helpers for the issue 11 probes: PASS and FAIL lines, the R engine, and access
 //        to the failure type by reflection, so the same probe source compiles and runs against
 //        jars that were built before the failure type existed.
@@ -88,6 +89,47 @@ final class Issue11Checks {
         for (int i = 0; i < texts.length; i++)
             if (!l.contains(texts[i])) return false;
         return true;
+    }
+
+    /* ComputeCrit.callsFor by reflection: the calls recorded for a block, null when none are,
+       or ABSENT on a jar that has no such record. */
+    static final String ABSENT = "(this jar keeps no record)";
+
+    static String callsFor(int[] genes, int[] exps) {
+        try {
+            return (String) Class.forName("DataMining.ComputeCrit").getMethod("callsFor", int[].class, int[].class).invoke(null, genes, exps);
+        } catch (Throwable t) {
+            return ABSENT;
+        }
+    }
+
+    /* MinerFailure.score by reflection: the failure line for a block, or the exception that
+       formatting it threw. */
+    static String scoreLine(String reason, String call, int[] genes, int[] exps) {
+        try {
+            Object f = Class.forName(FAILURE_CLASS).getMethod("score", String.class, String.class, int[].class, int[].class, String.class, Throwable.class)
+                    .invoke(null, reason, call, genes, exps, null, null);
+            return line((Throwable) f);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return "threw " + e.getCause();
+        } catch (Throwable t) {
+            return "threw " + t;
+        }
+    }
+
+    /* The private failureFrom of a miner by reflection: the line a run would report for
+       something thrown inside it, or why that could not be asked. */
+    static String described(Object miner, Throwable thrown) {
+        if (thrown == null) return "nothing was thrown";
+        try {
+            java.lang.reflect.Method m = miner.getClass().getDeclaredMethod("failureFrom", Throwable.class);
+            m.setAccessible(true);
+            return line((Throwable) m.invoke(miner, thrown));
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return "describing it threw " + e.getCause();
+        } catch (Throwable t) {
+            return "this jar cannot describe it: " + t;
+        }
     }
 
     static void origins(Class[] report, Class[] fromJar) throws Exception {

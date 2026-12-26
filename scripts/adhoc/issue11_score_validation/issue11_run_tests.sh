@@ -1,11 +1,13 @@
 #!/bin/bash
-# Date: 2026-12-25
-# Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4.
+# Date: 2026-12-25, extended 2026-12-26
+# Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
+#        the review findings #47 to #50 and #58 to #64.
 # Purpose: Run the issue 11 regression tests against one MAK jar with real JRI, so the same
 #          tests can be run against the shipped jar, a baseline build and a candidate build.
 #          It makes the fixture files, compiles the test sources against the jar, and runs
-#          three stages: the site-level score probe, the forced assign-failure probe (own JVM),
-#          and the child-process runs of RunMiner. Only the synthetic fixture is used.
+#          three stages: the site-level score probe (which also runs the fixture search once
+#          in its own JVM), the forced assign-failure probe (own JVM), and the child-process
+#          runs of RunMiner and RunMinerSeries. Only the synthetic fixture is used.
 # Inputs:  $1 MAK_JAR   jar under test
 #          $2 JRI_DIR   directory holding JRI.jar and the JRI native library (rJava/jri)
 #          $3 WORK_DIR  new or empty directory outside any git checkout
@@ -14,8 +16,9 @@
 #          Environment: JAVA_HOME (optional; default: java and javac on PATH),
 #          MAK_R_HOME overrides R_HOME. Otherwise the macOS R framework or R RHOME is used.
 # Outputs: under WORK_DIR: fixtures/ (generated fixture files), probe-classes/ (compiled tests
-#          only), logs/ (full output of each stage), child/ (one directory per child run and
-#          valid-outputs/), SHA256SUMS over the logs and results. A summary of every stage on
+#          only), logs/ (full output of each stage), site/out (what the probe's own run
+#          wrote), child/ (one directory per child run, valid-outputs/ and
+#          featnonull-outputs/), SHA256SUMS over the logs and results. A summary of every stage on
 #          standard output, one PASS or FAIL line per check.
 #          Exit status: 0 all checks pass, 1 a check failed, 2 incomplete or inconsistent run;
 #          64 or more for a usage, setup or compile error in this script.
@@ -163,11 +166,17 @@ stage child-runs "CHILD RUNS" "${JAVA_BIN}java" \
     -cp "$CLASSES" Issue11ChildRuns
 
 echo "ISSUE11 TOTAL pass=$total_pass fail=$total_fail"
-(find logs -type f; find child -type f \( -name 'stdout.log' -o -name 'stderr.log' -o -name 'params.txt' -o -name '*_run_failed.txt' -o -path 'child/valid-outputs/*' \)) 2>/dev/null |
+(find logs -type f; find child -type f \( -name 'stdout.log' -o -name 'stderr.log' -o -name 'params.txt' -o -name '*_run_failed.txt' -o -path 'child/valid-outputs/*' -o -path 'child/featnonull-outputs/*' \)) 2>/dev/null |
     LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done > SHA256SUMS
-echo "wrote SHA256SUMS ($(wc -l < SHA256SUMS | tr -d ' ') files)"
+listed="$(wc -l < SHA256SUMS | tr -d ' ')"
+echo "wrote SHA256SUMS ($listed files)"
 rc=0
 [ "$total_fail" -gt 0 ] && rc=1
 [ "$incomplete" -ne 0 ] && rc=2
+# a run whose manifest could not be written, or is empty, is not complete
+if [ ! -s SHA256SUMS ] || [ "$listed" -lt 3 ] || ! shasum -a 256 -c SHA256SUMS > /dev/null 2>&1; then
+    echo "the manifest SHA256SUMS is missing, empty or does not verify"
+    rc=2
+fi
 echo "tests exit status: $rc"
 exit "$rc"

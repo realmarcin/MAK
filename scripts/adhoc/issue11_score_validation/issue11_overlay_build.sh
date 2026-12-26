@@ -7,8 +7,8 @@
 #          replaced. This is NOT a clean rebuild: every other class comes unchanged from the
 #          existing jar. Run it identically on an export of the base revision and of the
 #          candidate revision to compare them.
-#          Class set: MoveParams, Miner, MinerFast, ComputeCrit, RunMiner, RunMinerFast, and
-#          MinerFailure when the source tree has it (the candidate only).
+#          Class set: MoveParams, Miner, MinerFast, ComputeCrit, RunMiner, RunMinerFast,
+#          RunMinerSeries, and MinerFailure when the source tree has it (not the base revision).
 # Inputs:  $1 SRC_DIR   exported source tree (for example from git archive), not modified
 #          $2 BASE_JAR  existing MAK jar that supplies all other classes, not modified
 #          $3 JRI_JAR   JRI.jar
@@ -50,7 +50,7 @@ unset CLASSPATH
 CLASSES="$WORK_DIR/classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 mkdir -p "$CLASSES" "$NOSRC"
-NAMES="MoveParams Miner MinerFast ComputeCrit RunMiner RunMinerFast"
+NAMES="MoveParams Miner MinerFast ComputeCrit RunMiner RunMinerFast RunMinerSeries"
 if [ -f "$SRC_DIR/DataMining/MinerFailure.java" ]; then
     NAMES="$NAMES MinerFailure"
 fi

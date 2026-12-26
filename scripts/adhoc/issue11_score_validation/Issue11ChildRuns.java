@@ -1,21 +1,25 @@
-// Date: 2026-12-25, extended 2026-12-26
+// Date: 2026-12-25, extended 2026-12-26 (twice)
 // Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
-//        #48, #49, #50.
-// Purpose: Child-process regression tests. Each test runs the real DataMining.RunMiner as a
-//        separate process on a small synthetic fixture and checks the exit status, the standard
-//        error line, and which files exist afterwards. Failures are injected through an R
-//        methods file that sources the real Miner.R and overrides one function; the override
-//        prints a marker, and every test first proves that it fired. The sparse-column run
-//        injects nothing and uses the real Critp.final. A run that is killed for running too
-//        long fails every check about it. A thread dump of such a run cannot be taken from
-//        here: with R embedded, the Java attach mechanism is refused.
+//        #48, #49, #50, #58, #59, #60, #62, #64.
+// Purpose: Child-process regression tests. Each test runs the real DataMining.RunMiner, or
+//        DataMining.RunMinerSeries, as a separate process on a small synthetic fixture and
+//        checks the exit status, the standard error line, and which files exist afterwards.
+//        Failures are injected through an R methods file that sources the real Miner.R and
+//        wraps Critp.final (some modes replace one more function); the wrapper prints a marker,
+//        and every test with an injection first proves that it fired. The sparse-column run
+//        and the feature and TF runs inject nothing and use the real Critp.final. A run that is
+//        killed for running too long fails every check about its outcome; the set-up checks,
+//        which only show that the injection fired, can still pass for it. A thread dump of
+//        such a run cannot be taken from here: with R embedded, the Java attach mechanism is
+//        refused.
 // Inputs: system properties issue11.jar (MAK jar under test), issue11.jriDir (JRI.jar and
 //        libjri), issue11.work (new directory for the runs), issue11.fixtures (directory with
 //        the generated fixture files), issue11.testDir (this directory), issue11.minerR (the
 //        real Miner.R). The environment must carry R_HOME, and R_LIBS if needed.
 // Outputs: one directory per run under issue11.work with params.txt, stdout.log, stderr.log and
-//        whatever the run wrote; issue11.work/valid-outputs with the three result files of the
-//        valid run minus their first header line; one PASS or FAIL line per check and a summary
+//        whatever the run wrote; issue11.work/valid-outputs and issue11.work/featnonull-outputs
+//        with the three result files of the valid run and of the featnonull run without a null
+//        table, minus their first header line; one PASS or FAIL line per check and a summary
 //        line on standard output. Exit status 0 when every check passes, 1 when a check fails,
 //        2 when the tests could not run.
 // Run it through issue11_run_tests.sh in this directory.
@@ -36,6 +40,8 @@ import java.util.regex.Pattern;
 
 public class Issue11ChildRuns {
     static final int TIMEOUT_SECONDS = 60;
+    /* a killed process must be gone within this time, or the tests stop */
+    static final int KILL_SECONDS = 20;
     static final String STEM = "fx_20261225_-1";
     static final String REPORT = STEM + "_run_failed.txt";
     /* the four output files of a completed run of the main fixture */
@@ -52,6 +58,8 @@ public class Issue11ChildRuns {
             + "InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     /* blocks in the trajectory of the main fixture when its second stage starts */
     static final int STAGE2_BLOCKS = 2;
+    /* the trajectory rows of the valid run of the main fixture */
+    static String[] validRows = null;
     static int pass = 0;
     static int fail = 0;
     static File work, fixtures, testDir;
@@ -61,6 +69,8 @@ public class Issue11ChildRuns {
     static final class Run {
         String name;
         File dir;
+        /* where the run writes its results: the run directory, or the regulon directory of a series */
+        File out;
         int exit;
         boolean timedOut;
         String stdout, stderr;
@@ -101,7 +111,7 @@ public class Issue11ChildRuns {
         }
 
         String report() throws Exception {
-            File f = new File(dir, REPORT);
+            File f = new File(out, REPORT);
             return f.isFile() ? read(f) : null;
         }
 
@@ -145,20 +155,100 @@ public class Issue11ChildRuns {
         return v;
     }
 
-    /* Runs RunMiner once. template: params_main or params_sparse; inject: mode of the R methods
-       file; earlier: file names to create before the run, with known content; heap: the Java
-       heap limit of the run. */
+    /* What one run needs beyond the main fixture. template: params_main or params_sparse;
+       inject and at: mode of the R methods file; earlier: file names to create before the run,
+       with known content; heap: the Java heap limit of the run; edits: replacements in the
+       parameter text, where __RUNDIR__ is the run directory and __TESTFIX__ the fixture
+       directory of the tests; empty: empty files to create in the run directory; series: run
+       RunMinerSeries on the regulon fixture instead of RunMiner. */
+    static final class Spec {
+        final String name;
+        String template = "params_main", inject = "none", heap = "1G";
+        int at = 0;
+        String[] earlier = null;
+        boolean series = false;
+        List<String[]> edits = new ArrayList<String[]>();
+        List<String> empty = new ArrayList<String>();
+
+        Spec(String name) {
+            this.name = name;
+        }
+
+        Spec inject(String mode, int at) {
+            this.inject = mode;
+            this.at = at;
+            return this;
+        }
+
+        Spec edit(String from, String to) {
+            edits.add(new String[]{from, to});
+            return this;
+        }
+
+        Spec emptyFile(String file) {
+            empty.add(file);
+            return this;
+        }
+
+        Spec series() {
+            series = true;
+            return this;
+        }
+
+        /* feature data and the criterion; table: the two null-table files, or null for two
+           empty files, which leave MAK without a feature null table */
+        Spec features(int criterion, boolean table) {
+            edit("FEAT_DATA_PATH =  #", "FEAT_DATA_PATH = __TESTFIX__/feat_main.txt #");
+            edit("CRIT_TYPE_INDEX = 198 ", "CRIT_TYPE_INDEX = " + criterion + " ");
+            edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH =  #TF target map file\nMEANFEAT_PATH = "
+                    + (table ? "__TESTFIX__/null_table_mean.txt" : "__RUNDIR__/no_table_mean.txt") + " #\nSDFEAT_PATH = "
+                    + (table ? "__TESTFIX__/null_table_sd.txt" : "__RUNDIR__/no_table_sd.txt") + " #");
+            if (!table) emptyFile("no_table_mean.txt").emptyFile("no_table_sd.txt");
+            return this;
+        }
+
+        /* a TF map, with the two null-table files or with two empty files */
+        Spec tfMap(boolean table) {
+            edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = __TESTFIX__/tf_map.txt #TF target map file\nMEANTF_PATH = "
+                    + (table ? "__TESTFIX__/null_table_mean.txt" : "__RUNDIR__/no_table_mean.txt") + " #\nSDTF_PATH = "
+                    + (table ? "__TESTFIX__/null_table_sd.txt" : "__RUNDIR__/no_table_sd.txt") + " #");
+            if (!table) emptyFile("no_table_mean.txt").emptyFile("no_table_sd.txt");
+            return this;
+        }
+    }
+
     static Run run(String name, String template, String inject, int at, String[] earlier, String heap) throws Exception {
+        Spec s = new Spec(name).inject(inject, at);
+        s.template = template;
+        s.earlier = earlier;
+        s.heap = heap;
+        return run(s);
+    }
+
+    /* Runs RunMiner, or RunMinerSeries, once. */
+    static Run run(Spec s) throws Exception {
+        final String name = s.name, inject = s.inject, heap = s.heap;
+        final int at = s.at;
+        final String[] earlier = s.earlier;
         Run r = new Run();
         r.name = name;
         r.dir = new File(work, name);
+        // the series writes into a directory named after the regulon, relative to where it runs
+        r.out = s.series ? new File(r.dir, "REGA") : r.dir;
         if (!r.dir.mkdirs()) throw new IllegalStateException("cannot create " + r.dir);
-        String params = read(new File(testDir, "fixture/" + template + ".template.txt"))
+        String params = read(new File(testDir, "fixture/" + s.template + ".template.txt"))
                 .replace("__OUTDIR__", r.dir.getPath())
                 .replace("__FIXDIR__", fixtures.getPath())
                 .replace("__RMETHODS__", new File(testDir, "fixture/inject_miner.R").getPath());
+        for (int i = 0; i < s.edits.size(); i++) {
+            String[] e = s.edits.get(i);
+            if (!params.contains(e[0])) throw new IllegalStateException("parameter template has no '" + e[0] + "'");
+            params = params.replace(e[0], e[1].replace("__RUNDIR__", r.dir.getPath()).replace("__TESTFIX__", new File(testDir, "fixture").getPath()));
+        }
         File paramFile = new File(r.dir, "params.txt");
         write(paramFile, params);
+        for (int i = 0; i < s.empty.size(); i++)
+            write(new File(r.dir, s.empty.get(i)), "");
         if (earlier != null)
             for (int i = 0; i < earlier.length; i++)
                 write(new File(r.dir, earlier[i]), "left by an earlier run: " + earlier[i] + "\n");
@@ -172,11 +262,18 @@ public class Issue11ChildRuns {
         cmd.add("-Xmx" + heap);
         cmd.add("-cp");
         cmd.add(jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
-        cmd.add("DataMining.RunMiner");
+        cmd.add(s.series ? "DataMining.RunMinerSeries" : "DataMining.RunMiner");
         cmd.add("-param");
         cmd.add(paramFile.getPath());
-        cmd.add("-debug");
-        cmd.add("0");
+        if (s.series) {
+            cmd.add("-regulons");
+            cmd.add(new File(testDir, "fixture/regulons.txt").getPath());
+            cmd.add("-dataset");
+            cmd.add(new File(fixtures, "expr_main.txt").getPath());
+        } else {
+            cmd.add("-debug");
+            cmd.add("0");
+        }
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(r.dir);
         Map<String, String> env = pb.environment();
@@ -194,13 +291,14 @@ public class Issue11ChildRuns {
             r.exit = p.exitValue();
         } else {
             p.destroyForcibly();
-            p.waitFor();
+            if (!p.waitFor(KILL_SECONDS, TimeUnit.SECONDS))
+                throw new IllegalStateException("the process of run " + name + " was killed and is still there after " + KILL_SECONDS + " s");
             r.timedOut = true;
             r.exit = -1;
         }
         r.stdout = read(out);
         r.stderr = read(err);
-        String[] names = r.dir.list();
+        String[] names = r.out.isDirectory() ? r.out.list() : new String[0];
         Arrays.sort(names);
         r.files = new ArrayList<String>(Arrays.asList(names));
         System.out.println("RUN " + name + ": inject " + inject + " at " + at + ", exit " + r.exit + (r.timedOut ? " (timed out)" : "")
@@ -221,30 +319,56 @@ public class Issue11ChildRuns {
         return new String[]{m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7)};
     }
 
+    /* The trajectory rows of a failure report: the lines after "trajectory so far" and its
+       column header, up to the stack trace. */
+    static String[] reportRows(String report) {
+        List<String> rows = new ArrayList<String>();
+        String[] lines = report.split("\n", -1);
+        int i = 0;
+        while (i < lines.length && !lines[i].startsWith("trajectory so far: ")) i++;
+        for (i++; i < lines.length && !lines[i].equals("stack trace:"); i++)
+            if (lines[i].length() > 0 && !lines[i].startsWith("number\t")) rows.add(lines[i]);
+        return rows.toArray(new String[0]);
+    }
+
     /* The checks every failed run must meet: exit 1 within the time limit, one line on standard
        error in the fixed format, a report carrying the same line and the trajectory so far, and
        no normal output. blocks is the exact number of blocks the trajectory held when the run
-       failed; a run that fails after its starting block was accepted must show that block.
-       earlier is true for the run that starts with output files left by an earlier run: those
-       must be unchanged. A run that was killed for running too long fails every check. */
+       failed. start is null for a run of the main fixture: the rows of its report must then be
+       the first rows of the valid run's trajectory, byte for byte. For a run on other input
+       start is its starting block, which the first row must show. earlier is true for the run
+       that starts with output files left by an earlier run: those must be unchanged. A run
+       that was killed for running too long fails every one of these checks. */
     static void failedRun(Run r, String what, String linePattern, int blocks, boolean earlier) throws Exception {
+        failedRun(r, what, linePattern, blocks, earlier, null);
+    }
+
+    static void failedRun(Run r, String what, String linePattern, int blocks, boolean earlier, String start) throws Exception {
         boolean done = !r.timedOut;
         check(done && r.exit == 1, what + " exits 1 " + r.seen());
         String[] lines = r.errLines();
         boolean one = done && lines.length == 1 && Pattern.compile(linePattern).matcher(lines[0]).matches();
         check(one, what + " writes one line to standard error in the fixed format [" + (lines.length == 0 ? "nothing" : lines[0]) + "]");
         String report = r.report();
+        String[] f = lines.length == 1 ? fields(lines[0]) : null;
+        String[] rows = report == null ? new String[0] : reportRows(report);
+        boolean sameRows = rows.length == blocks;
+        for (int i = 0; i < blocks && sameRows; i++)
+            sameRows = start == null ? validRows != null && i < validRows.length && rows[i].equals(validRows[i])
+                    : i > 0 || rows[i].contains("\t" + start + "\t");
         boolean reported = done && report != null && lines.length == 1 && report.startsWith(lines[0] + "\n")
                 && report.contains("\ntrajectory so far: " + blocks + " blocks\n")
-                && report.contains("\nstage: ") && report.contains("\nreason: ")
-                && (blocks == 0 || report.contains("\t1,2,3,4/1,2,3\t"));
-        check(reported, what + " writes the failure report " + REPORT + " with the same line, the stage, the reason and a trajectory of "
-                + blocks + (blocks == 1 ? " block [" : " blocks [") + (report == null ? "no report" : report.split("\n").length + " lines") + "]");
+                && f != null && report.contains("\nrun sequence: " + f[1] + "\n")
+                && report.contains("\nstage: " + f[2] + "\n") && report.contains("\nreason: ")
+                && sameRows;
+        check(reported, what + " writes the failure report " + REPORT + " with the same line, the run sequence, the stage, the reason and "
+                + (start == null ? "the first " + blocks + " of the valid run's trajectory rows [" : blocks + " trajectory rows from block " + start + " [")
+                + (report == null ? "no report" : report.split("\n").length + " lines, " + rows.length + " rows") + "]");
         if (earlier) {
             boolean same = done;
             for (int i = 0; i < NORMAL.length && same; i++) {
-                File f = new File(r.dir, NORMAL[i]);
-                same = f.isFile() && read(f).equals("left by an earlier run: " + NORMAL[i] + "\n");
+                File e = new File(r.dir, NORMAL[i]);
+                same = e.isFile() && read(e).equals("left by an earlier run: " + NORMAL[i] + "\n");
             }
             check(same, what + " leaves the output files of the earlier run byte-identical " + r.seen());
         } else {
@@ -275,9 +399,100 @@ public class Issue11ChildRuns {
         for (int i = 0; i < r.files.size() && absent; i++) {
             String f = r.files.get(i);
             if (f.endsWith("top100.txt") || f.endsWith("toplist.txt"))
-                absent = !read(new File(r.dir, f)).contains("\t" + skipped + "\t");
+                absent = !read(new File(r.out, f)).contains("\t" + skipped + "\t");
         }
         check(absent, what + ": the skipped candidate " + skipped + " is in neither ranking nor the trajectory");
+    }
+
+    /* Keeps the three result files of a run, without their first line (it holds the parameter
+       path and the run time), so that two builds can be compared byte for byte. */
+    static void keepBodies(Run r, String dirName) throws Exception {
+        File keep = new File(work, dirName);
+        if (!keep.mkdirs()) throw new IllegalStateException("cannot create " + keep);
+        for (int i = 0; i < r.files.size(); i++) {
+            String n = r.files.get(i);
+            if (n.endsWith("top100.txt") || n.endsWith("toplist.txt")) {
+                String s = read(new File(r.out, n));
+                write(new File(keep, n.replace(".txt", ".body.txt")), s.substring(s.indexOf('\n') + 1));
+            }
+        }
+    }
+
+    /* The data rows of the one result file of a run whose name ends with the given text. */
+    static String[] rows(Run r, String ending) throws Exception {
+        List<String> rows = new ArrayList<String>();
+        for (int i = 0; i < r.files.size(); i++)
+            if (r.files.get(i).endsWith(ending)) {
+                String[] lines = read(new File(r.out, r.files.get(i))).split("\n");
+                for (int k = 1; k < lines.length; k++)
+                    if (lines[k].length() > 0) rows.add(lines[k]);
+            }
+        return rows.toArray(new String[0]);
+    }
+
+    /* The result files of two runs, without their first line, are the same. */
+    static boolean sameBodies(Run a, Run b) throws Exception {
+        String[] endings = {"_pre_top100.txt", "_full_top100.txt", "_toplist.txt"};
+        for (int i = 0; i < endings.length; i++) {
+            String[] x = rows(a, endings[i]);
+            String[] y = rows(b, endings[i]);
+            if (x.length == 0 || !Arrays.equals(x, y)) return false;
+        }
+        return true;
+    }
+
+    /* A run that is expected to complete: exit 0 within the time limit, its four output files,
+       no failure report. Standard error is a separate check. */
+    static void completedRun(Run r, String what) {
+        check(!r.timedOut && r.exit == 0 && r.fourOutputs() && !r.has(REPORT), what + " completes with its four output files " + r.seen());
+        check(!r.timedOut && r.exit == 0 && r.errLines().length == 0, what + " writes nothing to standard error [" + r.errLines().length + " lines"
+                + (r.errLines().length > 0 ? ": " + r.errLines()[0] : "") + "]");
+    }
+
+    /* The feature rows of the fixture, by gene number. */
+    static int[][] featureFixture() throws Exception {
+        String[] lines = read(new File(testDir, "fixture/feat_main.txt")).split("\n");
+        int[][] f = new int[lines.length - 1][];
+        for (int i = 1; i < lines.length; i++) {
+            String[] c = lines[i].split("\t");
+            f[i - 1] = new int[c.length - 1];
+            for (int k = 1; k < c.length; k++) f[i - 1][k - 1] = Integer.parseInt(c[k]);
+        }
+        return f;
+    }
+
+    /* The raw score of the feature criterion for the genes of a block id: the inverted mean
+       pairwise Hamming distance of their feature rows. */
+    static double rawFeatureScore(String blockId, int[][] features) {
+        String[] g = blockId.substring(0, blockId.indexOf('/')).split(",");
+        int pairs = 0;
+        int sum = 0;
+        for (int i = 0; i < g.length; i++)
+            for (int j = i + 1; j < g.length; j++) {
+                int[] a = features[Integer.parseInt(g[i]) - 1];
+                int[] b = features[Integer.parseInt(g[j]) - 1];
+                for (int k = 0; k < a.length; k++)
+                    if (a[k] != b[k]) sum++;
+                pairs++;
+            }
+        return 1.0 / ((double) sum / pairs + 1.0);
+    }
+
+    /* Every block in the trajectory and in the full ranking of a run has, as its full score, the
+       raw feature score of its genes. Returns the number of blocks checked, or -1 if one differs. */
+    static int rawFeatureScores(Run r) throws Exception {
+        int[][] features = featureFixture();
+        int n = 0;
+        String[] endings = {"_toplist.txt", "_full_top100.txt"};
+        for (int e = 0; e < endings.length; e++) {
+            String[] rows = rows(r, endings[e]);
+            for (int i = 0; i < rows.length; i++) {
+                String[] c = rows[i].split("\t");
+                if (c.length < 6 || Math.abs(Double.parseDouble(c[5]) - rawFeatureScore(c[2], features)) > 1e-12) return -1;
+                n++;
+            }
+        }
+        return n;
     }
 
     public static void main(String[] args) {
@@ -320,16 +535,10 @@ public class Issue11ChildRuns {
         sanity(valid.exit == 0 && four, "valid run exits 0 with its four output files " + valid.seen());
         check(valid.errLines().length == 0 && !valid.has(REPORT), "valid run writes nothing to standard error and no failure report " + valid.seen());
         check(valid.stdout.contains("\nundefined candidate scores skipped: 0\n"), "valid run reports that no candidate was skipped");
-        File keep = new File(work, "valid-outputs");
-        if (!keep.mkdirs()) throw new IllegalStateException("cannot create " + keep);
-        for (int i = 0; i < 3; i++) {
-            File f = new File(valid.dir, NORMAL[i]);
-            if (f.isFile()) {
-                String s = read(f);
-                // the first line holds the parameter path and the run time
-                write(new File(keep, NORMAL[i].replace(".txt", ".body.txt")), s.substring(s.indexOf('\n') + 1));
-            }
-        }
+        keepBodies(valid, "valid-outputs");
+        validRows = rows(valid, "_toplist.txt");
+        sanity(validRows.length >= 3 && validRows[0].contains("\t1,2,3,4/1,2,3\t"), "the valid run's trajectory starts on the fixture's block and has at least three blocks ["
+                + validRows.length + " rows]");
 
         System.out.println("== A scoring failure on a candidate ==");
         Run cand = run("score-error-candidate", "params_main", "score-error", 7, null, "1G");
@@ -393,6 +602,7 @@ public class Issue11ChildRuns {
         failedRun(draw, "run with a rejected draw",
                 head + "stage=move selection; reason=java\\.lang\\.IllegalStateException: R returned NA instead of 0 or 1 for rbinom\\(1, 1, [0-9.]+\\); "
                         + "call=none; block=1,2,3,4/1,2,3; R error=none", 1, false);
+        exactLine(draw, "run with a rejected draw", first, "move selection", "none", "1,2,3,4/1,2,3");
 
         System.out.println("== Output files left by an earlier run ==");
         Run earlier = run("earlier-outputs", "params_main", "score-error", 7, NORMAL, "1G");
@@ -402,6 +612,7 @@ public class Issue11ChildRuns {
         failedRun(earlier, "failed run in a directory with earlier output files",
                 head + "stage=candidate pre-criterion; reason=R returned no result; " + call + "; block=" + Pattern.quote(String.valueOf(blockE))
                         + "; " + injected, 1, true);
+        exactLine(earlier, "failed run in a directory with earlier output files", first, "candidate pre-criterion", CALL_PRE, String.valueOf(blockE));
 
         System.out.println("== An Error during the search ==");
         // The seventh score is a vector too large for the small Java heap of this run, so JRI
@@ -437,18 +648,93 @@ public class Issue11ChildRuns {
         Run sparse = run("sparse-last-column", "params_sparse", "sparse", 0, null, "1G");
         boolean reached = sparse.marker("ISSUE11 INJECTION FIRED sparse FEModel.block block 1,2,3,4,5/1,2,8");
         sanity(reached, "the starting block reaches FEModel.block with experiment 8 still selected");
-        Matcher rerr = Pattern.compile("(?m)^Error.*$").matcher(sparse.stdout);
-        String rText = rerr.find() ? rerr.group() : null;
+        // The R methods file of the tests puts every real evaluation between two marker lines
+        // and says there whether R raised an error. The branch below is chosen by that marker,
+        // not by the wording of R's own error output.
+        Matcher ended = Pattern.compile("(?m)^ISSUE11 EVALUATION END 1 (NO R ERROR|R ERROR: (.*?))\\s*$").matcher(sparse.stdout);
+        boolean evaluated = sparse.stdout.contains("\nISSUE11 EVALUATION BEGIN 1 block 1,2,3,4,5/1,2,8 \n") && ended.find();
+        sanity(evaluated, "the first evaluation of the sparse run is the starting block and its outcome was recorded");
+        String rText = evaluated && ended.group(2) != null ? ended.group(2).trim() : null;
         System.out.println("OBSERVED sparse last column in a child run: R " + (rText != null ? "raises: " + rText : "raises nothing")
                 + "; exit " + sparse.exit + (sparse.timedOut ? " (killed after " + TIMEOUT_SECONDS + " s)" : "") + "; normal outputs " + sparse.normalWritten()
                 + "; report " + (sparse.has(REPORT) ? "present" : "absent"));
         if (rText != null) {
             failedRun(sparse, "run whose starting block holds the sparse last column",
                     head + "stage=starting block; reason=R returned no result; " + call
-                            + "; block=1,2,3,4,5/1,2,8; R error=" + Pattern.quote(rText.replace('\t', ' ').trim()), 0, false);
+                            + "; block=1,2,3,4,5/1,2,8; R error=.*" + Pattern.quote(rText) + ".*", 0, false, "1,2,3,4,5/1,2,8");
+            exactLine(sparse, "run whose starting block holds the sparse last column", "S stage 1 (S), round 0", "starting block", CALL_FULL, "1,2,3,4,5/1,2,8");
         } else {
             // R scores a neighbouring column instead (issue 19): the run is expected to complete.
             check(!sparse.timedOut && sparse.exit == 0 && sparse.fourOutputs() && !sparse.has(REPORT), "run whose starting block holds the sparse last column completes " + sparse.seen());
         }
+
+        System.out.println("== featnonull: the feature criterion without a null table (issue 58) ==");
+        // A parameter file cannot name feature data without naming the two feature null tables.
+        // Two empty files satisfy it and leave MAK without a table, so R holds
+        // nullFeatData <- NULL. Nothing is injected: the real Critp.final and R's own pcauchy.
+        Run fnNone = run(new Spec("featnonull-no-table").features(167, false));
+        sanity(fnNone.stdout.contains("\nWARNING no meanFeatNull\n") && fnNone.stdout.contains("\nWARNING no sdFeatNull\n"),
+                "the featnonull run has feature data and no feature null table");
+        completedRun(fnNone, "featnonull run without a feature null table");
+        int scored = fnNone.timedOut || fnNone.exit != 0 ? 0 : rawFeatureScores(fnNone);
+        check(scored > 0, "featnonull run without a feature null table: the full score of every block in the trajectory and the full ranking is the raw feature score of its genes ["
+                + (scored == -1 ? "a score differs" : scored + " blocks") + "]");
+        if (!fnNone.timedOut && fnNone.exit == 0) keepBodies(fnNone, "featnonull-outputs");
+        Run fnTable = run(new Spec("featnonull-with-table").features(167, true));
+        completedRun(fnTable, "featnonull run with a feature null table");
+        check(!fnNone.timedOut && !fnTable.timedOut && fnNone.exit == 0 && fnTable.exit == 0 && sameBodies(fnNone, fnTable),
+                "featnonull gives the same trajectory and rankings with and without a feature null table");
+
+        System.out.println("== feat: the calibrated feature criterion needs its null table (issue 58) ==");
+        Run featTable = run(new Spec("feat-with-table").features(166, true));
+        completedRun(featTable, "feat run with a feature null table");
+        Run featNone = run(new Spec("feat-no-table").features(166, false));
+        String featCall = "pcauchy(" + rawFeatureScore("1,2,3,4/1,2,3", featureFixture()) + ",nullFeatData[1],nullFeatData[2])";
+        failedRun(featNone, "feat run without a feature null table",
+                head + "stage=starting block; reason=R returned no result for the feature criterion; call=pcauchy\\(.*\\); block=1,2,3,4/1,2,3; R error=.*pcauchy\\(.*", 0, false);
+        exactLine(featNone, "feat run without a feature null table", first, "starting block", featCall, "1,2,3,4/1,2,3");
+
+        System.out.println("== A TF map: every criterion reads a TF p-value, which needs the TF null table ==");
+        // No criterion label says that a TF part is scored without a null table. With a TF map
+        // and two empty null-table files the p-value cannot be read. This pins what happens.
+        Run tfTable = run(new Spec("tf-with-table").tfMap(true));
+        completedRun(tfTable, "run with a TF map and a TF null table");
+        Run tfNone = run(new Spec("tf-no-table").tfMap(false));
+        failedRun(tfNone, "run with a TF map and no TF null table",
+                head + "stage=starting block; reason=R returned no result for the TF criterion; call=pcauchy\\(.*,nullTFData\\[1\\],nullTFData\\[2\\]\\); block=1,2,3,4/1,2,3; R error=.*pcauchy\\(.*", 0, false);
+
+        System.out.println("== The plateau step after every shortlisted candidate was skipped (issue 59) ==");
+        Run plateau = run(new Spec("plateau-after-skipped-candidates").inject("score-nan-full-all", 0)
+                .edit("RUN_SEQUENCE = sS ", "RUN_SEQUENCE = sp ").edit("PLATEAU_PERC = 0.2 ", "PLATEAU_PERC = 0.5 "));
+        sanity(plateau.marker("ISSUE11 INJECTION FIRED score-nan-full-all evaluation"), "every full-criterion score of a candidate was NaN in the plateau run");
+        check(!plateau.timedOut && plateau.exit == 0 && plateau.fourOutputs() && !plateau.has(REPORT) && plateau.errLines().length == 0,
+                "run whose plateau step finds no ranked candidate completes with its four output files " + plateau.seen());
+        String[] plateauRows = plateau.timedOut || plateau.exit != 0 ? new String[0] : rows(plateau, "_toplist.txt");
+        check(plateauRows.length == 2 && plateauRows[0].contains("\t1,2,3,4/1,2,3\t") && plateauRows[1].contains("\t1,2,3,4/1,2,3\t") && plateauRows[1].contains("\tp_1\t"),
+                "that run's plateau step adds no gene: the trajectory holds the starting block and the same block for the plateau stage [" + plateauRows.length + " rows]");
+        Matcher skippedAll = Pattern.compile("(?m)^undefined candidate scores skipped: ([0-9]+)$").matcher(plateau.stdout);
+        int skippedCount = skippedAll.find() ? Integer.parseInt(skippedAll.group(1)) : -1;
+        check(!plateau.timedOut && skippedCount > 0, "that run counts its skipped candidates [" + (skippedCount == -1 ? "no count" : String.valueOf(skippedCount)) + "]");
+
+        System.out.println("== A sequence that starts with a random-flood stage (issue 62) ==");
+        // The stage needs a trajectory and there is none. The line must name the stage that failed.
+        Run flood = run(new Spec("random-flood-first").edit("RUN_SEQUENCE = sS ", "RUN_SEQUENCE = r "));
+        failedRun(flood, "run whose sequence starts with a random-flood stage",
+                head + "stage=[^;]*; reason=java\\.lang\\.IndexOutOfBoundsException.*; call=none; block=1,2,3,4/1,2,3; R error=none", 0, false);
+        exactLine(flood, "run whose sequence starts with a random-flood stage", "r stage 1 (r), round 0", "random flood step", "none", "1,2,3,4/1,2,3");
+
+        System.out.println("== A series run (issue 60) ==");
+        // RunMinerSeries runs the search twice for each regulon of six to 94 genes, on one miner.
+        Run series = run(new Spec("series-valid").series());
+        sanity(series.marker("mode none") && !series.timedOut && series.exit == 0 && series.fourOutputs() && !series.has(REPORT),
+                "a valid series run exits 0 with the four output files of its regulon " + series.seen());
+        Run seriesFail = run(new Spec("series-failed-score").series().inject("score-error", 7));
+        String blockS = markerBlock(seriesFail);
+        sanity(seriesFail.marker("ISSUE11 INJECTION FIRED score-error evaluation 7 block") && blockS != null,
+                "the injected R error fired on the 7th evaluation of the series run, block " + blockS);
+        failedRun(seriesFail, "series run with a failed candidate score",
+                head + "stage=candidate pre-criterion; reason=R returned no result; " + call + "; block=" + Pattern.quote(String.valueOf(blockS))
+                        + "; " + injected, 1, false, "1,2,3,4,5,6/1,2,3");
+        exactLine(seriesFail, "series run with a failed candidate score", first, "candidate pre-criterion", CALL_PRE, String.valueOf(blockS));
     }
 }

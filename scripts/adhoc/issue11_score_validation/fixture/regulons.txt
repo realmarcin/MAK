@@ -1,0 +1,3 @@
+factor	targets
+REGA	g01	g02	g03	g04	g05	g06
+REGB	g07	g08

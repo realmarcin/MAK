@@ -1,9 +1,13 @@
-# Date: 2026-12-25, extended 2026-12-26
-# Issue: realmarcin/MAK #11 (score validation and failure propagation), and #48, #49, #50.
-# Purpose: R methods file for the child-process tests. It sources the real Miner.R and then,
-#          depending on the environment, overrides one function so that a failure happens at a
-#          known point of a real RunMiner run. No test hook exists in production code: a test
-#          selects this file through R_METHODS_PATH.
+# Date: 2026-12-25, extended 2026-12-26 (twice)
+# Issue: realmarcin/MAK #11 (score validation and failure propagation), and #48, #49, #50,
+#        #59, #64.
+# Purpose: R methods file for the child-process tests. It sources the real Miner.R and then
+#          wraps Critp.final, and in some modes replaces one more function, so that a failure
+#          happens at a known point of a real run. Critp.final is wrapped in every mode: the
+#          wrapper counts the evaluations and passes them on to the real function unless the
+#          mode says otherwise. The modes draw-na, sparse and startup-error replace a second
+#          function (rbinom, FEModel.block, load). No test hook exists in production code: a
+#          test selects this file through R_METHODS_PATH.
 # Inputs:  environment MAK_ISSUE11_MINER_R (path of the real Miner.R), MAK_ISSUE11_INJECT (the
 #          mode, see below) and MAK_ISSUE11_AT (which evaluation of Critp.final, or which
 #          rbinom draw, is affected).
@@ -16,11 +20,14 @@
 #          Modes that choose the evaluation themselves:
 #            score-error-full    the first full-criterion score of a candidate raises an R error
 #            score-nan-full      the first full-criterion score of a candidate is a vector of NaN
+#            score-nan-full-all  every full-criterion score of a candidate is a vector of NaN
 #            score-error-stage2  the first evaluation that can only belong to the second stage of
 #                                the main fixture raises an R error
 #          Other modes:
 #            none           nothing is overridden
-#            sparse         nothing fails; FEModel.block reports the block it receives
+#            sparse         nothing fails; FEModel.block reports the block it receives, and
+#                           every real evaluation of Critp.final is put between two marker
+#                           lines that say whether R raised an error, and with which message
 #            startup-error  load() does nothing, so the data are missing when MAK reads them
 # Outputs: marker lines on standard output, each starting with ISSUE11, so that a test can
 #          prove the override was loaded and fired.
@@ -66,6 +73,11 @@ Critp.final <- function(Ic, Jc, ...) {
     issue11$fired(Ic, Jc)
     return(list(critvec = numeric(as.numeric(Sys.getenv("MAK_ISSUE11_SIZE", "12000000"))), critvecRaw = numeric(10)))
   }
+  if (isfull && candidate && issue11$mode == "score-nan-full-all") {
+    issue11$fired(Ic, Jc)
+    x <- rep(NaN, 10)
+    return(list(critvec = x, critvecRaw = x))
+  }
   if (!issue11$done && isfull && candidate && issue11$mode %in% c("score-error-full", "score-nan-full")) {
     issue11$done <- TRUE
     issue11$fired(Ic, Jc)
@@ -80,6 +92,17 @@ Critp.final <- function(Ic, Jc, ...) {
     issue11$done <- TRUE
     issue11$fired(Ic, Jc)
     stop("issue 11 injected scoring error")
+  }
+  if (issue11$mode == "sparse") {
+    # The real evaluation, between two markers. The handler only reports: the error goes on to
+    # R's top level unchanged, so MAK sees exactly what it would see without this file. The
+    # markers do not depend on the wording or the language of R's own error output.
+    cat("ISSUE11 EVALUATION BEGIN", issue11$calls, "block", issue11$block(Ic, Jc), "\n")
+    res <- withCallingHandlers(issue11$real(Ic, Jc, ...), error = function(e) {
+      cat("ISSUE11 EVALUATION END", issue11$calls, "R ERROR:", gsub("[\r\n\t]+", " ", conditionMessage(e)), "\n")
+    })
+    cat("ISSUE11 EVALUATION END", issue11$calls, "NO R ERROR\n")
+    return(res)
   }
   issue11$real(Ic, Jc, ...)
 }
