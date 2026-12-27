@@ -1,11 +1,13 @@
 #!/bin/bash
-# Date: 2026-12-26
-# Issue: realmarcin/MAK #56 (the scoring and merge tools must end when a score fails).
+# Date: 2026-12-26, extended 2026-12-27
+# Issue: realmarcin/MAK #56 (the scoring and merge tools must end when a score fails), and
+#        the review findings #90 and #91.
 # Purpose: Run the issue 56 tests against one MAK jar with real JRI, so the same tests can be
 #          run against the shipped jar, a baseline build and a candidate build. It makes the
 #          fixture files, compiles the test sources against the jar, and runs one stage: the
 #          child-process runs of the seven tools that call ComputeCrit.compute outside the
-#          miners, each once valid and once with a failing score (Issue56ToolRuns). Only the
+#          miners, each once valid and once with a failing score, and the direct calls of
+#          the method that ends a tool (Issue56ToolRuns, with its three helper classes). Only the
 #          synthetic fixture is used. The expression matrix, the parameter template and the R
 #          methods file that injects the failure are those of the issue 11 tests.
 #          To show that a valid run is unchanged between two jars, run this script on both and
@@ -76,7 +78,7 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 LOGS="$WORK_DIR/logs"
 mkdir -p "$FIXTURES" "$CLASSES" "$NOSRC" "$LOGS"
-SOURCES=("$HERE/Issue56Launch.java" "$HERE/Issue56EvaluateProbe.java" "$HERE/Issue56ToolRuns.java")
+SOURCES=("$HERE/Issue56Launch.java" "$HERE/Issue56EvaluateProbe.java" "$HERE/Issue56HelperProbe.java" "$HERE/Issue56ToolRuns.java")
 SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/make_fixture_rdata.R" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/inject_miner.R")
 
 echo "== issue56_run_tests.sh =="

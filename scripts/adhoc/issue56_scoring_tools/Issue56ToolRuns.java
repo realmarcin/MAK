@@ -1,5 +1,6 @@
-// Date: 2026-12-26
-// Issue: realmarcin/MAK #56 (the scoring and merge tools must end when a score fails).
+// Date: 2026-12-26, extended 2026-12-27
+// Issue: realmarcin/MAK #56 (the scoring and merge tools must end when a score fails), and
+//        the review findings #90 and #91.
 // Purpose: Child-process tests of the seven tools that call ComputeCrit.compute outside the
 //        miners: ScoreBlocks, BootBlocks, ScoreMergedPairs, ListMergeMembers,
 //        ListMergeMembersPreComputed, TreeMergeMembers and EvaluateAllStarts. Each tool is run
@@ -10,10 +11,24 @@
 //        and every failing run first proves that the injection fired.
 //        A valid run must finish its work, write its results and print no failure line. A
 //        failing run must end by itself with exit status 1, print exactly one failure line, on
-//        standard error, that names the failed block, the reason, the R call and R's error,
-//        leave R ended, and write no result. For two tools a second kind of failure is run as
-//        well: a score too large for a small Java heap, so that reading it throws
-//        OutOfMemoryError, which is neither a MinerFailure nor an Exception.
+//        standard error, that names the failed block, the reason, the exact R call of the
+//        criterion that failed and R's error, print the stack trace once, on standard output,
+//        leave R ended, make no evaluation after the failed one, and write no result. For two
+//        tools a second kind of failure is run as well: a score too large for a small Java
+//        heap, so that reading it throws OutOfMemoryError, which is neither a MinerFailure nor
+//        an Exception.
+//        "Makes no evaluation after the failed one" is read from R when the process ends: the
+//        R methods file counts every evaluation of Critp.final, and Issue56Launch prints the
+//        count at JVM shutdown. It must equal the index of the evaluation that was made to fail.
+//        "Writes no result" means: the process ended by itself; the run directory, listed
+//        recursively, holds only what the test put there and the files of steps that were
+//        complete before the failed score; those files hold byte for byte what a complete run
+//        of the same configuration writes; and the input files have the sha256 of the fixture.
+//        Two more groups of runs test the method that ends a tool (scoreFailed, one copy in
+//        each of the seven classes) directly, through Issue56HelperProbe: it must give one
+//        failure line and the stack trace once on each of its three paths. And one run of the
+//        EvaluateAllStarts probe makes its scoring method fail before the scoring call starts,
+//        after an earlier failed evaluation: the line must not carry the earlier R call.
 //        Three things to know when reading the results:
 //        - Three of the tools (BootBlocks, ScoreMergedPairs, TreeMergeMembers) never call
 //          System.exit, so on a valid run the process finishes its work and then stays alive,
@@ -59,6 +74,19 @@ public class Issue56ToolRuns {
     /* a killed process must be gone within this time, or the tests stop */
     static final int KILL_SECONDS = 20;
     static final String INJECTED = "issue 11 injected scoring error";
+    /* The R calls MAK sends for the three criteria of these tests, exactly as a failure line
+       must give them: FEMCnonull (the criterion of the parameter file), MSECnonull (the second
+       criterion of one ScoreBlocks run) and MSEC_KendallC_FEMC (fixed in ScoreMergedPairs). */
+    static final String NULLS = "nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,";
+    static final String CALL_FEMC = "Critp.final(Ic,Jc," + NULLS + "useNull=c(TRUE,TRUE,FALSE,TRUE,TRUE,TRUE,TRUE,TRUE),ECindex=-1,ERegindex=2,"
+            + "KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=3,BinaryARCind=-1,"
+            + "InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
+    static final String CALL_MSEC = "Critp.final(Ic,Jc," + NULLS + "useNull=c(TRUE,FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE),ECindex=1,ERegindex=-1,"
+            + "KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=3,RegARCind=-1,BinaryARCind=-1,"
+            + "InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
+    static final String CALL_PAIRS = "Critp.final(Ic,Jc," + NULLS + "useNull=c(TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE),ECindex=1,ERegindex=2,"
+            + "KendARCind=3,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=3,RegARCind=3,BinaryARCind=-1,"
+            + "InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String HOOK_ENDED = "ISSUE56 EXIT HOOK engine=present alive=false";
 
     static String jar, jriDir, minerR;
@@ -80,6 +108,8 @@ public class Issue56ToolRuns {
         boolean exits = true;
         /* files of steps that are complete before the score that is made to fail: they may stay */
         String[] stays = new String[0];
+        /* the R call of the score that is made to fail, as the failure line must give it */
+        String call = CALL_FEMC;
 
         Tool(String name, String mainClass, String... args) {
             this.name = name;
@@ -113,6 +143,11 @@ public class Issue56ToolRuns {
             stays = f;
             return this;
         }
+
+        Tool call(String c) {
+            call = c;
+            return this;
+        }
     }
 
     static final class Run {
@@ -124,7 +159,17 @@ public class Issue56ToolRuns {
         /* the tool's own sign that it finished its work was seen on standard output */
         boolean finished;
         String stdout, stderr;
+        /* the parameter file as the test wrote it */
+        String params;
+        /* everything under the run directory after the run, directories with a final slash */
         List<String> files;
+
+        /* The evaluations of Critp.final that R had made when the process ended, or -1 if the
+           process printed no count: it was stopped by the test, or it never started R. */
+        int evaluations() {
+            Matcher m = Pattern.compile("ISSUE56 EXIT HOOK evaluations=([0-9]+)").matcher(stdout);
+            return m.find() ? Integer.parseInt(m.group(1)) : -1;
+        }
 
         boolean marker(String text) {
             return stdout.contains(text);
@@ -217,6 +262,7 @@ public class Issue56ToolRuns {
                 .replace("__FIXDIR__", fixtures.getPath())
                 .replace("__RMETHODS__", new File(fixture11, "inject_miner.R").getPath());
         write(new File(r.dir, "params.txt"), params);
+        r.params = params;
         for (int i = 0; i < t.inputs.length; i++)
             Files.copy(new File(testDir, "fixture/" + t.inputs[i]).toPath(), new File(r.dir, t.inputs[i]).toPath());
         for (int i = 0; i < t.dirs.length; i++)
@@ -272,12 +318,39 @@ public class Issue56ToolRuns {
         r.stdout = read(out);
         r.stderr = read(err);
         r.finished = done.matcher(r.stdout).find() && resultsThere(t, r.dir);
-        String[] names = r.dir.list();
-        Arrays.sort(names);
-        r.files = new ArrayList<String>(Arrays.asList(names));
+        r.files = inventory(r.dir);
         System.out.println("RUN " + name + ": inject " + inject + " at " + at + (heap != null ? ", heap " + heap : "") + ", " + (r.ended ? "exit " + r.exit : "stopped by the test")
                 + ", files " + r.files);
         return r;
+    }
+
+    /* Everything under a directory, recursively, relative to it and sorted. */
+    static List<String> inventory(File dir) throws Exception {
+        List<String> l = new ArrayList<String>();
+        list(dir, "", l);
+        String[] a = l.toArray(new String[0]);
+        Arrays.sort(a);
+        return new ArrayList<String>(Arrays.asList(a));
+    }
+
+    static void list(File dir, String prefix, List<String> into) {
+        File[] entries = dir.listFiles();
+        for (int i = 0; entries != null && i < entries.length; i++) {
+            if (entries[i].isDirectory()) {
+                into.add(prefix + entries[i].getName() + "/");
+                list(entries[i], prefix + entries[i].getName() + "/", into);
+            } else {
+                into.add(prefix + entries[i].getName());
+            }
+        }
+    }
+
+    static String sha256(File f) throws Exception {
+        byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(f.toPath()));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < h.length; i++)
+            sb.append(String.format("%02x", h[i] & 0xff));
+        return sb.toString();
     }
 
     static boolean resultsThere(Tool t, File dir) {
@@ -298,11 +371,12 @@ public class Issue56ToolRuns {
         return n;
     }
 
-    /* The files of a run directory that the test itself put there, and those that a step
-       wrote which was complete before the failed score. */
+    /* What a run directory may hold after a failed score, listed recursively: what the test
+       itself put there, and the files of steps that were complete before the failed score. */
     static List<String> own(Tool t) {
         List<String> l = new ArrayList<String>(Arrays.asList(t.inputs));
-        l.addAll(Arrays.asList(t.dirs));
+        for (int i = 0; i < t.dirs.length; i++)
+            l.add(t.dirs[i] + "/");
         l.addAll(Arrays.asList(t.stays));
         l.addAll(Arrays.asList("params.txt", "stdout.log", "stderr.log"));
         String[] a = l.toArray(new String[0]);
@@ -316,10 +390,18 @@ public class Issue56ToolRuns {
         return m.find() ? m.group(1) : null;
     }
 
+    static String dirName(String label) {
+        return label.replace(' ', '-').replace("(", "").replace(")", "").replace(",", "");
+    }
+
     /* A valid run: nothing injected. Its result files are kept for the comparison of two jars. */
     static Run valid(Tool t) throws Exception {
-        String what = t.name + " valid run";
-        Run r = run(t, t.name + "-valid", "none", 0, null);
+        return valid(t, t.name);
+    }
+
+    static Run valid(Tool t, String label) throws Exception {
+        String what = label + " valid run";
+        Run r = run(t, dirName(label) + "-valid", "none", 0, null);
         sanity(r.marker("ISSUE11 INJECT FILE LOADED mode none") && !r.marker("ISSUE11 INJECTION FIRED"),
                 what + ": the R methods file of the tests was loaded and injected nothing");
         if (t.exits)
@@ -328,7 +410,7 @@ public class Issue56ToolRuns {
             check(r.finished && !r.ended, what + " finishes its work and then does not end, as on master a67312d8; the test stops it " + r.seen());
         StringBuilder counts = new StringBuilder();
         boolean all = true;
-        File kept = new File(work, "valid-outputs/" + t.name);
+        File kept = new File(work, "valid-outputs/" + dirName(label));
         if (!kept.mkdirs()) throw new IllegalStateException("cannot create " + kept);
         for (int i = 0; i < t.results.length; i++) {
             File f = new File(r.dir, t.results[i]);
@@ -371,7 +453,7 @@ public class Issue56ToolRuns {
 
     static void failed(Tool t, String label, String inject, int at, String heap, String reason, String rerror, Run validRun) throws Exception {
         String what = label + " with a failed score";
-        Run r = run(t, label.replace(' ', '-').replace("(", "").replace(")", "") + "-failed-score", inject, at, heap);
+        Run r = run(t, dirName(label) + "-failed-score", inject, at, heap);
         String block = markerBlock(r);
         sanity(r.count(r.stdout, "ISSUE11 INJECTION FIRED " + inject + " evaluation " + at + " block ") == 1
                         && r.count(r.stdout, "ISSUE11 INJECTION FIRED") == 1 && block != null,
@@ -383,10 +465,11 @@ public class Issue56ToolRuns {
         check(errLines.length == 1 && r.count(r.stderr, "MAK FAILED") == 1 && r.count(r.stdout, "MAK FAILED") == 0,
                 what + " prints exactly one failure line, on standard error [" + r.count(r.stderr, "MAK FAILED") + " on standard error, "
                         + r.count(r.stdout, "MAK FAILED") + " on standard output]");
+        // the call is compared exactly: the call of another criterion does not match
         String format = "^MAK FAILED exit=1; sequence=none; stage=scoring in " + Pattern.quote(t.name) + "; reason=" + reason + "; "
-                + "call=Critp\\.final\\(Ic,Jc,.*\\); block=" + Pattern.quote(String.valueOf(block)) + "; R error=" + rerror + "$";
+                + "call=" + Pattern.quote(t.call) + "; block=" + Pattern.quote(String.valueOf(block)) + "; R error=" + rerror + "$";
         check(errLines.length == 1 && Pattern.compile(format).matcher(line).matches(),
-                what + ": the line names the tool, the failed block, the reason, the R call and R's error [" + line + "]");
+                what + ": the line names the tool, the failed block, the reason, the exact R call of its criterion and R's error [" + line + "]");
         // every other line on standard error is one a valid run prints too
         List<String> validErr = Arrays.asList(validRun.stderr.split("\n", -1));
         String[] err = r.stderr.split("\n", -1);
@@ -394,11 +477,35 @@ public class Issue56ToolRuns {
         for (int i = 0; i < err.length; i++)
             if (err[i].length() > 0 && !err[i].startsWith("MAK FAILED") && !validErr.contains(err[i])) other++;
         check(other == 0, what + " prints nothing else on standard error that a valid run does not print [" + other + " other lines]");
-        Matcher hook = Pattern.compile("ISSUE56 EXIT HOOK .*").matcher(r.stdout);
-        check(r.ended && r.count(r.stdout, HOOK_ENDED) == 1 && r.count(r.stdout, "ISSUE56 EXIT HOOK") == 1,
+        // The stack trace of whatever the scoring call threw passes through ComputeCrit.compute.
+        // Standard error is covered by the check before this one.
+        String frame = "\tat DataMining.ComputeCrit.compute(";
+        check(r.count(r.stdout, frame) == 1, what + " prints the stack trace once on standard output [" + r.count(r.stdout, frame) + " on standard output]");
+        Matcher hook = Pattern.compile("ISSUE56 EXIT HOOK engine=.*").matcher(r.stdout);
+        check(r.ended && r.count(r.stdout, HOOK_ENDED) == 1 && r.count(r.stdout, "ISSUE56 EXIT HOOK engine=") == 1,
                 what + " leaves R ended when the process exits [" + (hook.find() ? hook.group() : "no report at exit") + "]");
-        check(r.files.equals(own(t)), what + " writes no result: the run directory holds only what the test put there"
-                + (t.stays.length > 0 ? " and what an earlier, complete step wrote " : " ") + r.seen());
+        int made = r.evaluations();
+        check(r.ended && made == at, what + " makes no evaluation after the failed one: R made as many as the index of the failed one ["
+                + (made < 0 ? "no count at exit" : made + " evaluations made, number " + at + " failed") + "]");
+        List<String> wrong = new ArrayList<String>();
+        if (!r.ended)
+            wrong.add("the process did not end by itself");
+        if (!r.files.equals(own(t)))
+            wrong.add("the run directory holds " + r.files);
+        for (int i = 0; i < t.inputs.length; i++)
+            if (!new File(r.dir, t.inputs[i]).isFile() || !sha256(new File(r.dir, t.inputs[i])).equals(sha256(new File(testDir, "fixture/" + t.inputs[i]))))
+                wrong.add("the input " + t.inputs[i] + " was changed");
+        if (!new File(r.dir, "params.txt").isFile() || !read(new File(r.dir, "params.txt")).equals(r.params))
+            wrong.add("the parameter file was changed");
+        for (int i = 0; i < t.stays.length; i++) {
+            File left = new File(r.dir, t.stays[i]), complete = new File(validRun.dir, t.stays[i]);
+            if (!left.isFile() || !complete.isFile() || !Arrays.equals(Files.readAllBytes(left.toPath()), Files.readAllBytes(complete.toPath())))
+                wrong.add(t.stays[i] + " is not what a complete run writes");
+        }
+        check(wrong.isEmpty(), what + " writes no result: it ends by itself, the run directory holds only what the test put there"
+                + (t.stays.length > 0 ? " and what an earlier, complete step wrote as a complete run writes it," : ",") + " and the inputs are unchanged ["
+                + (wrong.isEmpty() ? r.files.size() + " entries, " + t.inputs.length + " input files with the sha256 of the fixture"
+                + (t.stays.length > 0 ? ", " + t.stays.length + " earlier files identical to those of a complete run" : "") : String.join("; ", wrong)) + "]");
         if (t.results.length == 0) {
             String[] scores = r.lines(r.stdout, "ISSUE56 PROBE SCORE ");
             check(r.ended && scores.length == at - 1 && !r.marker("ISSUE56 PROBE DONE"),
@@ -421,10 +528,14 @@ public class Issue56ToolRuns {
         Tool scoreTwo = new Tool("ScoreBlocks", "DataMining.util.ScoreBlocks", "-bic", "blocks_trajectory.txt", "-param", "params.txt", "-crits",
                 "FEMCnonull,MSECnonull")
                 .inputs("blocks_trajectory.txt")
-                .results(new String[]{"blocks_trajectory_MSECnonull.txt", "blocks_trajectory__MSECnonull_summary.txt"}, new int[]{7, 14})
+                .results(new String[]{"blocks_trajectory_FEMCnonull.txt", "blocks_trajectory_MSECnonull.txt", "blocks_trajectory__MSECnonull_summary.txt"},
+                        new int[]{7, 7, 14})
                 .done("^wrote \\.//blocks_trajectory__MSECnonull_summary\\.txt$", true)
                 .stays("blocks_trajectory_FEMCnonull.txt");
-        failing(scoreTwo, "ScoreBlocks (second criterion)", 10, scoreValid);
+        scoreTwo.call(CALL_MSEC);
+        sanity(!CALL_MSEC.equals(CALL_FEMC), "the R calls of the two criteria of this run differ");
+        Run scoreTwoValid = valid(scoreTwo, "ScoreBlocks (two criteria)");
+        failing(scoreTwo, "ScoreBlocks (second criterion)", 10, scoreTwoValid);
 
         System.out.println("== BootBlocks: two blocks, each scored once and compared with 10000 random blocks ==");
         // Evaluation 10002 is the score of the second input block itself; evaluation 5 is the
@@ -445,7 +556,8 @@ public class Issue56ToolRuns {
                 .inputs("overlap_pairs.txt", "blocks_pairs.txt")
                 .results(new String[]{"overlap_pairs.txt_toplist_mergedeffect_min.txt", "overlap_pairs.txt_toplist_intersect_min.txt",
                         "overlap_pairs.txt_data_mergedeffect_min.txt"}, new int[]{2, 2, 3})
-                .done("^wrote data_mergedeffect overlap_pairs\\.txt_data_mergedeffect_min\\.txt$", false);
+                .done("^wrote data_mergedeffect overlap_pairs\\.txt_data_mergedeffect_min\\.txt$", false)
+                .call(CALL_PAIRS);
         failing(pairs, "ScoreMergedPairs", 2, valid(pairs));
 
         System.out.println("== ListMergeMembers: five blocks merge to three, five scores, the fourth fails ==");
@@ -459,10 +571,15 @@ public class Issue56ToolRuns {
         // rounds score nothing and are complete before the first score, so these lists may stay.
         Tool listDebug = new Tool("ListMergeMembers", "DataMining.ListMergeMembers", "-dir", "blocks_groups.txt", "-crit", "FEMCnonull", "-param", "params.txt",
                 "-out", "merged.txt", "-debug", "y")
-                .inputs("blocks_groups.txt").results(new String[]{"merged.txt"}, new int[]{3}).done("^Done!$", true)
+                .inputs("blocks_groups.txt")
+                .results(new String[]{"merged.txt", "blocks_groups_0.25_0.5_c_liven_reconstructed.txt", "blocks_groups_0.25_0.5_c_liven_mergelist.txt",
+                        "blocks_groups_0.25_0.5_c_liven_round_0_bf.vbl", "blocks_groups_0.25_0.5_c_liven_round_0_af.vbl",
+                        "blocks_groups_0.25_0.5_c_liven_round_1_bf.vbl", "blocks_groups_0.25_0.5_c_liven_round_1_af.vbl"}, new int[]{3, 3, 3, 5, 3, 3, 3})
+                .done("^Done!$", true)
                 .stays("blocks_groups_0.25_0.5_c_liven_round_0_bf.vbl", "blocks_groups_0.25_0.5_c_liven_round_0_af.vbl",
                         "blocks_groups_0.25_0.5_c_liven_round_1_bf.vbl", "blocks_groups_0.25_0.5_c_liven_round_1_af.vbl");
-        failing(listDebug, "ListMergeMembers (round lists)", 4, listValid);
+        Run listDebugValid = valid(listDebug, "ListMergeMembers (round lists)");
+        failing(listDebug, "ListMergeMembers (round lists)", 4, listDebugValid);
 
         System.out.println("== ListMergeMembersPreComputed: the same input, the fourth score fails ==");
         Tool listMergePre = new Tool("ListMergeMembersPreComputed", "DataMining.ListMergeMembersPreComputed", "-dir", "blocks_groups.txt", "-crit", "FEMCnonull",
@@ -483,6 +600,55 @@ public class Issue56ToolRuns {
         Tool evaluate = new Tool("EvaluateAllStarts", "DataMining.Issue56EvaluateProbe", "in", "work", "params.txt")
                 .dirs("in", "work").done("^ISSUE56 PROBE DONE$", true);
         failing(evaluate, "EvaluateAllStarts", 2, valid(evaluate));
+
+        System.out.println("== A failure before the scoring call starts, after an earlier failed evaluation (issue 91) ==");
+        // The probe first makes one evaluation fail and catches it, which leaves that R call on
+        // record, then takes away what the scoring method of EvaluateAllStarts needs, so that it
+        // throws before its scoring call starts. The line must name no R call. This is the one
+        // tool whose scoring method can be called twice in one JVM; in the others a tool object
+        // cannot be built without running the whole tool.
+        Tool evaluateEarlier = new Tool("EvaluateAllStarts", "DataMining.Issue56EvaluateProbe", "in", "work", "params.txt", "earlier-call")
+                .dirs("in", "work").done("^ISSUE56 PROBE DONE$", true);
+        Run earlier = run(evaluateEarlier, "EvaluateAllStarts-earlier-call", "none", 0, null);
+        Matcher caught = Pattern.compile("ISSUE56 PROBE EARLIER FAILURE CAUGHT .*").matcher(earlier.stdout);
+        String caughtLine = caught.find() ? caught.group() : "no such step";
+        check(caughtLine.startsWith("ISSUE56 PROBE EARLIER FAILURE CAUGHT DataMining.MinerFailure scoring=true call=" + CALL_FEMC),
+                "EvaluateAllStarts after an earlier failed evaluation: that evaluation failed, was caught, and left its R call on record ["
+                        + caughtLine.replace("ISSUE56 PROBE EARLIER FAILURE CAUGHT ", "") + "]");
+        String[] earlierLines = earlier.lines(earlier.stderr, "MAK FAILED");
+        check(earlier.ended && earlier.exit == 1 && earlierLines.length == 1 && Pattern.compile("^MAK FAILED exit=1; sequence=none; stage=scoring in EvaluateAllStarts; "
+                        + "reason=java\\.lang\\.NullPointerException.*; call=none; block=1,2,3,4,9/1,2,3; R error=none$").matcher(earlierLines[0]).matches(),
+                "EvaluateAllStarts after an earlier failed evaluation: a failure before the scoring call starts is reported for its own block and with no R call ["
+                        + (earlier.ended ? "exit " + earlier.exit : "stopped by the test") + "; " + (earlierLines.length == 1 ? earlierLines[0] : earlierLines.length + " failure lines") + "]");
+
+        System.out.println("== The method that ends a tool, called directly on its three paths (issue 91) ==");
+        // other throwable: the failure is built around it. MinerFailure: it is handed on as it
+        // is. A failure that cannot be built: the block is too large to format in the small heap
+        // of that run, so the throwable itself is handed on, with no block and no stage.
+        String[][] helpers = {{"BootBlocks", "DataMining.BootBlocks"}, {"ScoreBlocks", "DataMining.util.ScoreBlocks"},
+                {"ScoreMergedPairs", "DataMining.util.ScoreMergedPairs"}, {"ListMergeMembers", "DataMining.ListMergeMembers"},
+                {"ListMergeMembersPreComputed", "DataMining.ListMergeMembersPreComputed"}, {"TreeMergeMembers", "DataMining.TreeMergeMembers"},
+                {"EvaluateAllStarts", "DataMining.EvaluateAllStarts"}};
+        String[][] paths = {{"another throwable", "plain"}, {"a MinerFailure", "failure"}, {"a failure that cannot be built", "unformattable"}};
+        String thrown = "java\\.lang\\.IllegalStateException: issue 56 helper probe";
+        for (int i = 0; i < helpers.length; i++)
+            for (int j = 0; j < paths.length; j++) {
+                String mode = paths[j][1];
+                Tool helper = new Tool(helpers[i][0], "DataMining.Issue56HelperProbe", helpers[i][1], mode).done("^ISSUE56 HELPER PROBE RETURNED$", true);
+                Run h = run(helper, helpers[i][0] + "-helper-" + mode, "none", 0, mode.equals("unformattable") ? "64m" : null);
+                String expect = "^MAK FAILED exit=1; sequence=none; " + (mode.equals("plain") ? "stage=scoring in " + helpers[i][0] + "; reason=" + thrown + "; call=none; block=1,2,3/4,5"
+                        : mode.equals("failure") ? "stage=scoring in " + helpers[i][0] + "; reason=issue 56 helper probe; call=probe\\.call\\(\\); block=1,2,3/4,5"
+                        : "stage=outside the search; reason=" + thrown + "; call=none; block=none") + "; R error=none$";
+                String[] lines = h.lines(h.stderr, "MAK FAILED");
+                int traces = h.count(h.stdout, "\tat DataMining.Issue56HelperProbe.main(");
+                boolean reached = h.marker("ISSUE56 HELPER PROBE CALLING " + mode) && !h.marker("ISSUE56 HELPER PROBE RETURNED");
+                check(reached && h.ended && h.exit == 1 && lines.length == 1 && Pattern.compile(expect).matcher(lines[0]).matches() && traces == 1
+                                && h.count(h.stderr, "\tat ") == 0,
+                        helpers[i][0] + " helper given " + paths[j][0] + ": exit status 1, one failure line, and the stack trace once, on standard output ["
+                                + (!reached ? (h.marker("ISSUE56 HELPER PROBE NO HELPER") ? "not run: this jar has no scoreFailed in the class" : "the helper was not reached or returned")
+                                : (h.ended ? "exit " + h.exit : "stopped by the test") + ", " + traces + " on standard output, "
+                                + (lines.length == 1 ? lines[0] : lines.length + " failure lines")) + "]");
+            }
     }
 
     /* merged blocks of the tree fixture that score above the cutoff given to the tool */
