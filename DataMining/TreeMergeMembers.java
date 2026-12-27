@@ -272,13 +272,11 @@ public class TreeMergeMembers {
                     crits = ComputeCrit.compute(rmb.irv, vb.genes, vb.exps,
                             rmb.orig_prm, criterion,
                             gene_labels, null, debug);
-                } catch (Exception e) {
-                    System.out.println("criterion compute failed");
-                    e.printStackTrace();
+                } catch (Throwable e) {
+                    scoreFailed(e, vb.genes, vb.exps);
                 }
-                if (crits == null) {
-                    System.out.println("error");
-                    System.exit(1);
+                if (crits == null || crits.length == 0) {
+                    scoreFailed(MinerFailure.score("the scoring call returned no scores", null, vb.genes, vb.exps, null, null), vb.genes, vb.exps);
                 }
                 //double origfull = curBlock.fullcrit;
                 double[] critvals = crits[0];
@@ -313,6 +311,32 @@ public class TreeMergeMembers {
         } else {
             System.out.println("skipping " + key);
         }
+    }
+
+    /**
+     * Ends the tool when a block could not be scored (issue 56): the stack trace on standard
+     * output, one failure line on standard error that names the block, R ended, exit status 1.
+     * No value stands in for the failed score and nothing is written after it. Any Throwable
+     * from the scoring call ends here, not only a MinerFailure. This method does not return.
+     *
+     * @param e     what the scoring call threw
+     * @param genes the block that was being scored
+     * @param exps
+     */
+    private static void scoreFailed(Throwable e, int[] genes, int[] exps) {
+        Throwable failure = e;
+        try {
+            e.printStackTrace(System.out);
+        } catch (Throwable e2) {
+            //the failure line does not depend on the stack trace
+        }
+        try {
+            failure = MinerFailure.from(e, null, "scoring in TreeMergeMembers",
+                    ComputeCrit.scoring() ? ComputeCrit.scoringCall() : null, genes, exps);
+        } catch (Throwable e2) {
+            //exitProcess then reports e itself
+        }
+        MinerFailure.exitProcess(failure);
     }
 
     /**

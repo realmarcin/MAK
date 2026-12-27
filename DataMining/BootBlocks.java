@@ -311,13 +311,12 @@ class BootBlocks extends Program {
             crits = ComputeCrit.compute(rmb.irv, Ic, Jc,
                     rmb.orig_prm, criterion,
                     rmb.expr_matrix.ylabels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null, debug);
-        } catch (Exception e) {
-            System.out.println("criterion compute failed");
-            e.printStackTrace();
+        } catch (Throwable e) {
+            scoreFailed(e, Ic, Jc);
         }
-        if (crits == null || crits.length == 0) {
-            System.out.println("ERROR: crits == null");
-            //System.exit(1);
+        if (crits == null || crits.length == 0 || crits[0] == null || crits[0].length == 0) {
+            //the score read from the input file must never stand in for one that is missing
+            scoreFailed(MinerFailure.score("the scoring call returned no scores", null, Ic, Jc, null, null), Ic, Jc);
         } else {
             //double origfull = curBlock.fullcrit;
             double[] critvals = crits[0];
@@ -331,7 +330,34 @@ class BootBlocks extends Program {
             return critvals;
         }
 
+        //not reached: scoreFailed ends the process
         return null;
+    }
+
+    /**
+     * Ends the tool when a block could not be scored (issue 56): the stack trace on standard
+     * output, one failure line on standard error that names the block, R ended, exit status 1.
+     * No value stands in for the failed score and nothing is written after it. Any Throwable
+     * from the scoring call ends here, not only a MinerFailure. This method does not return.
+     *
+     * @param e     what the scoring call threw
+     * @param genes the block that was being scored
+     * @param exps
+     */
+    private static void scoreFailed(Throwable e, int[] genes, int[] exps) {
+        Throwable failure = e;
+        try {
+            e.printStackTrace(System.out);
+        } catch (Throwable e2) {
+            //the failure line does not depend on the stack trace
+        }
+        try {
+            failure = MinerFailure.from(e, null, "scoring in BootBlocks",
+                    ComputeCrit.scoring() ? ComputeCrit.scoringCall() : null, genes, exps);
+        } catch (Throwable e2) {
+            //exitProcess then reports e itself
+        }
+        MinerFailure.exitProcess(failure);
     }
 
     /**

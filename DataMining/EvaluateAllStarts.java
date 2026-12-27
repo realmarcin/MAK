@@ -203,14 +203,41 @@ public class EvaluateAllStarts {
             crits = ComputeCrit.compute(irv, merged.genes, merged.exps,
                     prm, criterion,
                     irv.gene_labels, null, debug);
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (Throwable e) {
+            scoreFailed(e, merged.genes, merged.exps);
         }
-        if (crits != null) {
-            double[] critvals = Matrix.extractColumn(crits, 1);
-            return ValueBlock.computeFullCrit(critvals, true, passcrits, debug);
-        } else
-            return Double.NaN;
+        if (crits == null || crits.length == 0) {
+            //NaN must never stand in for a score that is missing
+            scoreFailed(MinerFailure.score("the scoring call returned no scores", null, merged.genes, merged.exps, null, null), merged.genes, merged.exps);
+        }
+        double[] critvals = Matrix.extractColumn(crits, 1);
+        return ValueBlock.computeFullCrit(critvals, true, passcrits, debug);
+    }
+
+    /**
+     * Ends the tool when a block could not be scored (issue 56): the stack trace on standard
+     * output, one failure line on standard error that names the block, R ended, exit status 1.
+     * No value stands in for the failed score and nothing is written after it. Any Throwable
+     * from the scoring call ends here, not only a MinerFailure. This method does not return.
+     *
+     * @param e     what the scoring call threw
+     * @param genes the block that was being scored
+     * @param exps
+     */
+    private static void scoreFailed(Throwable e, int[] genes, int[] exps) {
+        Throwable failure = e;
+        try {
+            e.printStackTrace(System.out);
+        } catch (Throwable e2) {
+            //the failure line does not depend on the stack trace
+        }
+        try {
+            failure = MinerFailure.from(e, null, "scoring in EvaluateAllStarts",
+                    ComputeCrit.scoring() ? ComputeCrit.scoringCall() : null, genes, exps);
+        } catch (Throwable e2) {
+            //exitProcess then reports e itself
+        }
+        MinerFailure.exitProcess(failure);
     }
 
     /**
