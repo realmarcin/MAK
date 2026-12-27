@@ -85,6 +85,9 @@ public class RunMinerSeries {
                 try {
                     runOneSeriesWithRandom(yr.significant_int[index], param, rmb.orig_prm.IMAX);
                 } catch (Exception e) {
+                    //a failed run is not a problem with this series: it ends the command
+                    if (e instanceof MinerFailure)
+                        throw (MinerFailure) e;
                     System.out.println("yr");
                     try {
                         System.out.println(yr);
@@ -275,7 +278,12 @@ public class RunMinerSeries {
      */
     public static void main(String[] args) {
         if (args.length == 6 || args.length == 8) {
-            RunMinerSeries rm = new RunMinerSeries(args);
+            try {
+                RunMinerSeries rm = new RunMinerSeries(args);
+            } catch (Throwable t) {
+                //Anything that escapes ends the process: one failure line, R ended, exit code 1.
+                MinerFailure.exitProcess(t);
+            }
         } else {
             System.out.println("syntax: java DataMining.RunMinerSeries\n" +
                     "<-param 'parameter file'>\n" +

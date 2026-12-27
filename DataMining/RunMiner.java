@@ -198,7 +198,12 @@ public class RunMiner extends util.Program {
 
         if (args.length == 2 || args.length == 4) {
             //System.out.println("Code update successful");
-            RunMiner rm = new RunMiner(args);
+            try {
+                RunMiner rm = new RunMiner(args);
+            } catch (Throwable t) {
+                //Anything that escapes ends the process: one failure line, R ended, exit code 1.
+                MinerFailure.exitProcess(t);
+            }
         } else {
             System.out.println("syntax: java DataMining.RunMiner\n" +
                     "<-param 'parameter file' >\n" +
