@@ -1091,6 +1091,8 @@ public class ListMergeMembers {
      */
     private double[][] getCrit(ValueBlock merged) {
         double[][] crits = null;
+        //no call of an earlier evaluation can be reported for a failure before this one starts
+        ComputeCrit.clearRecord();
         try {
             if (criterion == null)
                 System.out.println("criterion is null");
@@ -1110,7 +1112,7 @@ public class ListMergeMembers {
         } catch (Throwable e) {
             scoreFailed(e, merged.genes, merged.exps);
         }
-        if (crits == null || crits.length == 0) {
+        if (crits == null || crits.length == 0 || crits[0] == null || crits[0].length == 0) {
             scoreFailed(MinerFailure.score("the scoring call returned no scores", null, merged.genes, merged.exps, null, null), merged.genes, merged.exps);
         }
 
@@ -1125,10 +1127,11 @@ public class ListMergeMembers {
     }
 
     /**
-     * Ends the tool when a block could not be scored (issue 56): the stack trace on standard
-     * output, one failure line on standard error that names the block, R ended, exit status 1.
-     * No value stands in for the failed score and nothing is written after it. Any Throwable
-     * from the scoring call ends here, not only a MinerFailure. This method does not return.
+     * Ends the tool when a block could not be scored (issue 56): the stack trace once on
+     * standard output, one failure line on standard error that names the block, R ended, exit
+     * status 1. No value stands in for the failed score and nothing is written after it. Any
+     * Throwable from the scoring call ends here, not only a MinerFailure. This method does not
+     * return.
      *
      * @param e     what the scoring call threw
      * @param genes the block that was being scored
@@ -1137,15 +1140,19 @@ public class ListMergeMembers {
     private static void scoreFailed(Throwable e, int[] genes, int[] exps) {
         Throwable failure = e;
         try {
-            e.printStackTrace(System.out);
-        } catch (Throwable e2) {
-            //the failure line does not depend on the stack trace
-        }
-        try {
             failure = MinerFailure.from(e, null, "scoring in ListMergeMembers",
                     ComputeCrit.scoring() ? ComputeCrit.scoringCall() : null, genes, exps);
         } catch (Throwable e2) {
             //exitProcess then reports e itself
+        }
+        //The stack trace is printed once. exitProcess prints it for anything that is not a
+        //MinerFailure, so it is printed here only when a MinerFailure is handed on.
+        if (failure instanceof MinerFailure) {
+            try {
+                e.printStackTrace(System.out);
+            } catch (Throwable e2) {
+                //the failure line does not depend on the stack trace
+            }
         }
         MinerFailure.exitProcess(failure);
     }
