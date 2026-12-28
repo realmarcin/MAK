@@ -1,6 +1,6 @@
 Date: 2026-12-27, extended 2026-12-28
 Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-       and the review findings #94, #95 and #104.
+       and the review findings #94, #95, #104, #105 and #106.
 Purpose: Files for the MakeNull tests. Nothing here is real data.
 Usage: the files are read by issue41_65_run_tests.sh and Issue4165MakeNullRuns, one directory up.
        Each run of MakeNull goes through Issue4165Launch, which calls MakeNull's main method and
@@ -17,7 +17,9 @@ The runs
     Every run asks for gene sizes 3 to 6 and experiment sizes 3 to 6 with four samples for a
     cell, and seed 1234. That gives four by four table cells and 64 samples for a criterion,
     and a run takes about a second. A few runs ask for no sample or one sample for a cell, or
-    for gene sizes from 1. A size range must be at least 3 wide: with a narrower one
+    for gene sizes from 1, and a few use a long output prefix, of up to 223 bytes, in place
+    of "null": the file names of those runs have up to 255 bytes, which is the most a common
+    file system takes. A size range must be at least 3 wide: with a narrower one
     MakeNull's set-up (initSampling) never ends and prints without end. The tests therefore
     stop a run by its output size as well as by its time.
     The criteria are single labels, because MakeNull splits -crits at every underscore:
@@ -31,7 +33,8 @@ inject_makenull.R
     arguments that select the criterion), and makes the evaluations a test chooses fail or
     return a result of another shape: an R error, NaN or Inf in one slot, vectors of the wrong
     length, NULL, a bare vector, a data frame, a dim or class attribute, integer vectors. It
-    can lock Ic, Jc, vals or nullRegData, so that an assign from Java fails, and replace
+    can lock Ic, Jc, vals or nullRegData, so that an assign from Java fails (nullRegData also
+    from a chosen evaluation on, so that a run fails there after a redraw), and replace
     median or IQR, so that a summary fails or returns something that is not one finite plain
     number. Its header lists the environment variables.
     A test chooses evaluations by block or by criterion rather than by number where it can:
@@ -56,4 +59,7 @@ What the tests record without changing it
     chunked run; the other chunked tables are compared between jars only.
     In a chunked run only the first criterion is sampled at the largest gene size, so the
     last column of the tables of every later criterion stays 0.
-    An unchunked run with no sample for a cell writes no table and ends with exit 0.
+    An unchunked run with no sample for a cell writes no table and ends with exit 0
+    (issue 108).
+    A table whose file name is too long for the file system is not written, and the run goes
+    on and ends with exit 0.

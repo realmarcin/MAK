@@ -1,6 +1,6 @@
 # Date: 2026-12-27, extended 2026-12-28
 # Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-#        and the review findings #94, #95 and #104.
+#        and the review findings #94, #95, #104, #105 and #106.
 # Purpose: R methods file for the child-process tests of MakeNull. It sources the real Miner.R
 #          and then wraps Critp.final. The wrapper counts the evaluations, records each one
 #          (the block, both returned vectors, whether R's random seed changed, and the
@@ -19,6 +19,8 @@
 #                                   nanother   the same, recorded under its own name: for a
 #                                              slot that does not enter the combined value
 #                                   inf        the real result with Inf in that slot
+#                                   nanlock    as nan, and nullRegData is locked from then on,
+#                                              so that clearing it for the next block fails
 #                                   length     two vectors of length 9
 #                                   null       NULL
 #                                   vector     a bare numeric vector of length 10
@@ -180,10 +182,15 @@ Critp.final <- function(Ic, Jc, ...) {
     mnt$write(Ic, Jc, "rerror", "", "", same, gsub("[\r\n\t]+", " ", conditionMessage(res)), args)
     stop(res)
   }
-  if (mode %in% c("nan", "nanother", "inf")) {
+  if (mode %in% c("nan", "nanother", "inf", "nanlock")) {
     fired()
     res[[1]][mnt$slot] <- if (mode == "inf") Inf else NaN
     res[[2]][mnt$slot] <- if (mode == "inf") Inf else NaN
+    if (mode == "nanlock") {
+      if (!exists("nullRegData", envir = globalenv(), inherits = FALSE)) assign("nullRegData", NULL, envir = globalenv())
+      lockBinding("nullRegData", globalenv())
+      cat("MAKENULL TEST LOCKED nullRegData at evaluation", mnt$calls, "\n")
+    }
     mnt$write(Ic, Jc, mode, mnt$fmt(res[[1]]), mnt$fmt(res[[2]]), same, "", args)
     return(res)
   }

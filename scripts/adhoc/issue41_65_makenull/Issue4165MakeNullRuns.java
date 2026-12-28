@@ -1,7 +1,7 @@
 /*
  * Date: 2026-12-27, extended 2026-12-28
  * Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
- *        and the review findings #94, #95 and #104.
+ *        and the review findings #94, #95, #104, #105 and #106.
  * Purpose: Child-process tests of DataMining.MakeNull with real JRI on the synthetic fixture.
  *          Each run starts MakeNull as its own process with the R methods file
  *          fixture/inject_makenull.R, which records every evaluation of Critp.final and, where
@@ -149,9 +149,12 @@ public class Issue4165MakeNullRuns {
         /*every file under the run directory when the run ended, by its path from there*/
         List<String> inventory = new ArrayList<String>();
 
+        /*the output prefix: the part of -out after the last slash*/
+        String outPrefix = "null";
+
         String prefix(String crit) {
             //the chunked path writes the tables of a special criterion under the ordinary names
-            return (isSpecial(crit) && !chunked ? "null_expr_" : "null_abs" + abs + "_expr_") + crit + "_";
+            return (isSpecial(crit) && !chunked ? outPrefix + "_expr_" : outPrefix + "_abs" + abs + "_expr_") + crit + "_";
         }
 
         File table(String crit, String kind) {
@@ -159,15 +162,38 @@ public class Issue4165MakeNullRuns {
         }
 
         File vals(String crit) {
-            return new File(dir, "tables/null_" + crit + "_vals.txt");
+            return new File(dir, "tables/" + outPrefix + "_" + crit + "_vals.txt");
         }
 
         File top(String crit) {
-            return new File(dir, "tables_top/" + (isSpecial(crit) && !chunked ? "null_expr_" : "null__abs" + abs + "_expr_") + crit + "_" + SEED + "_top1.txt");
+            return new File(dir, "tables_top/" + (isSpecial(crit) && !chunked ? outPrefix + "_expr_" : outPrefix + "__abs" + abs + "_expr_") + crit + "_" + SEED + "_top1.txt");
         }
 
+        /*where the name rule puts the report of this run*/
         File report() {
-            return new File(dir, "tables_out/" + reportName(abs, crits));
+            return new File(dir, "tables_out/" + reportName(outPrefix, abs, crits, SEED));
+        }
+
+        /*the report the run wrote, whatever its name: the one file in its _out directory whose
+        name holds _redraws_; null when there is none or more than one. The content of a
+        report is read from here, so that a jar that names its report by another rule is
+        judged by what its report says; the name has its own check (reportNamed).*/
+        File wrote() {
+            File found = null;
+            for (String f : filesIn("tables_out"))
+                if (f.contains("_redraws_")) {
+                    if (found != null) return null;
+                    found = new File(dir, f);
+                }
+            return found;
+        }
+
+        /*the files of the run apart from the report it wrote*/
+        List<String> filesBesideReport() {
+            List<String> l = files();
+            File w = wrote();
+            if (w != null) l.remove("tables_out/" + w.getName());
+            return l;
         }
 
         List<String> failureLines() {
@@ -196,7 +222,7 @@ public class Issue4165MakeNullRuns {
         String name, crits;
         boolean chunked, outIsFile;
         int nsamp = NSAMP, gmin = 3, gmax = 6;
-        String abs = "000";
+        String abs = "000", prefix = "null";
         List<String> env = new ArrayList<String>(), args = new ArrayList<String>();
 
         Spec(String name, String crits) {
@@ -257,6 +283,12 @@ public class Issue4165MakeNullRuns {
             return this;
         }
 
+        /*the output prefix, which every file name of the run starts with*/
+        Spec prefix(String p) {
+            prefix = p;
+            return this;
+        }
+
         /*the place of the _out directory is taken by a file, so the report cannot be written*/
         Spec outIsFile() {
             outIsFile = true;
@@ -303,6 +335,7 @@ public class Issue4165MakeNullRuns {
         INPUTS = inputs();
         seedRule();
         seedSpread();
+        nameRule();
 
         OUT.println("== clean runs ==");
         final Run cleanU = run(new Spec("clean-unchunked", "MSER"));
@@ -407,7 +440,7 @@ public class Issue4165MakeNullRuns {
             public String run() throws Exception {
                 if (!again.endedByItself || again.exit != 0) return ending(again);
                 if (!again.files().equals(errU.files())) return again.files() + " against " + errU.files();
-                if (!again.files().contains("tables_out/" + again.report().getName())) return "no report";
+                if (again.wrote() == null) return "no report";
                 for (String f : again.files())
                     if (!read(new File(again.dir, f)).equals(read(new File(errU.dir, f)))) return f + " differs";
                 return read(new File(again.dir, "calls.tsv")).equals(read(new File(errU.dir, "calls.tsv"))) ? null : "the evaluations differ";
@@ -503,13 +536,27 @@ public class Issue4165MakeNullRuns {
         failed(second, SAMPLES + LIMIT + 1, "MakeNull, criterion FEMR, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_FEMR, second.calls.isEmpty() ? "" : last(second).block(), INJECTED);
         reportIs(second, "failed", new String[]{"FEMR\t3\t3\t20\t0\t*" + INJECTED});
+        //the control: on a jar that goes on after a failed score the run has as many evaluations as a clean one
+        final int[] fired = new int[4];
+        for (Call c : second.calls) {
+            boolean femr = c.args.contains(ARGS_FEMR), error = c.what.equals("error");
+            fired[femr ? 2 : 0]++;
+            if (error) fired[femr ? 3 : 1]++;
+        }
+        check(second, "the injection fired: by the recorded arguments every evaluation for FEMR raised the injected error, there was at least one, and no evaluation for MSER did", new Test() {
+            public String run() {
+                return fired[0] > 0 && fired[1] == 0 && fired[2] > 0 && fired[3] == fired[2] ? null
+                        : "MSER " + fired[0] + " evaluations, " + fired[1] + " with the injected error; FEMR " + fired[2] + " evaluations, " + fired[3] + " with the injected error";
+            }
+        });
+        OUT.println("OBSERVED second-criterion-always-fails, by the recorded arguments: evaluations for MSER " + fired[0] + ", with the injected error " + fired[1] +
+                "; evaluations for FEMR " + fired[2] + ", with the injected error " + fired[3]);
         check(second, "the tables, the values file and the ranking file of the first criterion are those of a clean run, and the second criterion left none", new Test() {
             public String run() throws Exception {
                 List<String> expected = new ArrayList<String>();
                 for (String f : cleanTwo.files()) if (f.contains("MSER") && !f.startsWith("tables_out/")) expected.add(f);
                 if (expected.size() != 6) return "the clean run left " + expected;
-                List<String> here = second.files();
-                here.remove("tables_out/" + second.report().getName());
+                List<String> here = second.filesBesideReport();
                 if (!here.equals(expected)) return here.toString();
                 for (String f : expected)
                     if (!read(new File(second.dir, f)).equals(read(new File(cleanTwo.dir, f)))) return f + " differs";
@@ -558,6 +605,50 @@ public class Issue4165MakeNullRuns {
         failed(iqrC, NSAMP, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
                 "R returned no result", "IQR(vals)", null, INJECTED_SUMMARY);
         leaves(iqrC, new String[0], cleanC);
+
+        OUT.println("== an R error that ends the run outside a scoring call, in a cell that had a redraw ==");
+        //the first block is undefined and is drawn again; then the first summary of its cell fails
+        final Run rowU = run(new Spec("summary-fails-in-a-cell-that-had-a-redraw", "MSER").inject("nan", "blocks:1").slot(2).env("MAKENULL_TEST_SUMMARY=median:error"));
+        failed(rowU, SAMPLES + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 1",
+                "R returned no result", "median(vals)", null, INJECTED_SUMMARY);
+        reportIs(rowU, "failed", new String[]{"MSER\t3\t3\t0\t1\t*" + INJECTED_SUMMARY});
+        check(rowU, "beside the report only the values file stays, which is written before the summaries", new Test() {
+            public String run() {
+                return rowU.filesBesideReport().equals(Collections.singletonList("tables/null_MSER_vals.txt")) ? null : rowU.filesBesideReport().toString();
+            }
+        });
+        final Run rowC = run(new Spec("summary-fails-in-a-cell-that-had-a-redraw-chunked", "MSER").chunked().inject("nan", "blocks:1").slot(2).env("MAKENULL_TEST_SUMMARY=IQR:error"));
+        failed(rowC, NSAMP + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 1",
+                "R returned no result", "IQR(vals)", null, INJECTED_SUMMARY);
+        reportIs(rowC, "failed", new String[]{"MSER\t3\t3\t0\t1\t*" + INJECTED_SUMMARY});
+        leaves(rowC, new String[0], cleanC);
+        //the redraw is in another cell than the one whose summary fails: the row of that cell keeps none
+        final Run rowOther = run(new Spec("summary-fails-in-a-cell-that-had-no-redraw", "MSER").inject("nan", "blocks:7").slot(2).env("MAKENULL_TEST_SUMMARY=median:error"));
+        failed(rowOther, SAMPLES + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
+                "R returned no result", "median(vals)", null, INJECTED_SUMMARY);
+        reportIs(rowOther, "failed", new String[]{"MSER\t" + size(at(cleanU, 6)) + "\t0\t1\tnone"});
+        check(rowOther, "the redraw was in another cell than the first, whose summary failed", new Test() {
+            public String run() {
+                return at(cleanU, 6).cell().equals("3x3") ? "the seventh block is in the cell 3x3" : null;
+            }
+        });
+        //the first block is undefined and locks nullRegData; clearing it for the block drawn again fails
+        final Run rowLock = run(new Spec("clearing-the-regression-null-fails-after-a-redraw", "MSER").inject("nanlock", "blocks:1").slot(2));
+        failed(rowLock, 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 1",
+                "R returned no result", "nullRegData <- NULL", "*", "cannot change value of locked binding for 'nullRegData'");
+        reportIs(rowLock, "failed", new String[]{"MSER\t3\t3\t0\t1\t*cannot change value of locked binding for 'nullRegData'"});
+        leaves(rowLock, new String[0], cleanU);
+        check(rowLock, "the block in the failure line is the one drawn again, of the same size, not the block that was rejected", new Test() {
+            public String run() {
+                if (rowLock.failureLines().isEmpty() || rowLock.calls.isEmpty()) return "no failure line or no evaluation";
+                String line = rowLock.failureLines().get(0);
+                int ib = line.lastIndexOf("; block="), ir = line.lastIndexOf("; R error=");
+                if (ib == -1 || ir < ib) return line;
+                String block = line.substring(ib + 8, ir), rejected = rowLock.calls.get(0).block();
+                if (!block.matches("[0-9,]+/[0-9,]+")) return block;
+                return !block.equals(rejected) && block.split("/")[0].split(",").length == 3 && block.split("/")[1].split(",").length == 3 ? null : block + ", rejected " + rejected;
+            }
+        });
 
         final Run iqrTwo = run(new Spec("iqr-returns-two-numbers", "MSER").env("MAKENULL_TEST_SUMMARY=IQR:two"));
         failed(iqrTwo, SAMPLES, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
@@ -667,7 +758,7 @@ public class Issue4165MakeNullRuns {
         leaves(noSamples, new String[0], cleanC);
         final Run noSamplesU = run(new Spec("no-samples-unchunked", "MSER").samples(0));
         OUT.println("OBSERVED an unchunked run with no sample for a cell (-nsamp 0): " + ending(noSamplesU) + ", files " + noSamplesU.files() +
-                ", first line of its report: " + (noSamplesU.report().isFile() ? read(noSamplesU.report()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + noSamplesU.failureLines().size());
+                ", first line of its report: " + (noSamplesU.wrote() != null ? read(noSamplesU.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + noSamplesU.failureLines().size());
         //With one sample for a cell there is no standard deviation. The median pass is complete
         //by then, so its files stay; the failure names the first cell of the mean pass, not the
         //last cell of the pass before it.
@@ -677,8 +768,7 @@ public class Issue4165MakeNullRuns {
         reportIs(oneSample, "failed", new String[0]);
         check(oneSample, "the files of the median pass stay, which were complete: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
             public String run() {
-                List<String> here = oneSample.files();
-                here.remove("tables_out/" + oneSample.report().getName());
+                List<String> here = oneSample.filesBesideReport();
                 List<String> expected = Arrays.asList("tables/null_MSER_vals.txt", "tables/" + oneSample.table("MSER", "0.5IQR").getName(),
                         "tables/" + oneSample.table("MSER", "median").getName(), "tables_top/" + oneSample.top("MSER").getName());
                 return here.equals(expected) ? null : here.toString();
@@ -698,8 +788,7 @@ public class Issue4165MakeNullRuns {
                 "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
         check(oneSampleFeat, "the files of its median pass stay: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
             public String run() {
-                List<String> here = oneSampleFeat.files();
-                here.remove("tables_out/" + oneSampleFeat.report().getName());
+                List<String> here = oneSampleFeat.filesBesideReport();
                 List<String> expected = Arrays.asList("tables/" + oneSampleFeat.table("feat", "0.5IQR").getName(), "tables/" + oneSampleFeat.table("feat", "median").getName(),
                         "tables/null_feat_vals.txt", "tables_top/" + oneSampleFeat.top("feat").getName());
                 return here.equals(expected) ? null : here.toString();
@@ -712,8 +801,9 @@ public class Issue4165MakeNullRuns {
         reportIs(abs, "ok", new String[0]);
         check(abs, "with -abs T the tables carry abs111 in their names and so does the report, so the report of a run with another abs setting is not overwritten", new Test() {
             public String run() {
-                if (!abs.report().getName().equals("null_abs111_redraws_MSER_" + SEED + ".txt")) return abs.report().getName();
-                return abs.table("MSER", "median").getName().equals("null_abs111_expr_MSER_median_" + SEED + ".txt") && abs.table("MSER", "median").isFile() ? null : abs.files().toString();
+                //the file itself, by a name written out here: the only file in the _out directory
+                if (!abs.filesIn("tables_out").equals(Collections.singletonList("tables_out/null_abs111_redraws_MSER_" + SEED + ".txt"))) return abs.filesIn("tables_out").toString();
+                return abs.files().contains("tables/null_abs111_expr_MSER_median_" + SEED + ".txt") ? null : abs.files().toString();
             }
         });
         final String[] thirty = new String[30];
@@ -725,11 +815,87 @@ public class Issue4165MakeNullRuns {
             public String run() {
                 String full = "null_abs000_redraws_" + String.join("-", thirty) + "_" + SEED + ".txt";
                 String name = longName.report().getName();
-                if (full.length() <= 255) return "the full name has " + full.length() + " characters";
+                if (bytes(full) <= 255) return "the full name has " + bytes(full) + " bytes";
                 if (!name.matches("null_abs000_redraws_30criteria-[0-9a-f]{16}_" + SEED + "\\.txt")) return name;
                 return longName.files().contains("tables_out/" + name) && longName.filesIn("tables_out").size() == 1 ? null : longName.filesIn("tables_out").toString();
             }
         });
+        //The prefix can make the name too long as well. Five criteria: the full name is the
+        //prefix and 57 bytes, the name with the digest of the criteria the prefix and 51 bytes,
+        //and the longest table name the prefix and 37 bytes.
+        final String five = "MSER_MSEC_MEAN_MEDRMEAN_MEDCMEAN", fiveList = "MSER-MSEC-MEAN-MEDRMEAN-MEDCMEAN";
+        final Run fits = run(new Spec("report-name-prefix-of-204-bytes", five).prefix(repeat("p", 204)));
+        endsWith(fits, 0);
+        reportIs(fits, "ok", new String[0]);
+        check(fits, "with a prefix of 204 bytes and five criteria the name with the digest of the criteria has 255 bytes and is kept as it was: the whole prefix, the number of criteria and the digest of their list", new Test() {
+            public String run() {
+                String name = repeat("p", 204) + "_abs000_redraws_5criteria-" + sha16(fiveList) + "_" + SEED + ".txt";
+                if (bytes(name) != 255) return "the name has " + bytes(name) + " bytes";
+                return fits.filesIn("tables_out").equals(Collections.singletonList("tables_out/" + name)) ? null : fits.filesIn("tables_out").toString();
+            }
+        });
+        final Run cut = run(new Spec("report-name-prefix-of-205-bytes", five).prefix(repeat("p", 205)));
+        endsWith(cut, 0);
+        reportIs(cut, "ok", new String[0]);
+        noFailureLine(cut);
+        check(cut, "with a prefix of 205 bytes that name would have 256 bytes: the prefix is cut to 204 bytes and the digest is taken over what was left out, the last byte of the prefix, a slash and the list of criteria; the name has 255 bytes", new Test() {
+            public String run() {
+                String name = repeat("p", 204) + "_abs000_redraws_5criteria-" + sha16("p/" + fiveList) + "_" + SEED + ".txt";
+                if (bytes(name) != 255) return "the name has " + bytes(name) + " bytes";
+                return cut.filesIn("tables_out").equals(Collections.singletonList("tables_out/" + name)) ? null : cut.filesIn("tables_out").toString();
+            }
+        });
+        check(cut, "its tables, values files and ranking files are all written and are, file by file, those of the run with the shorter prefix", new Test() {
+            public String run() throws Exception {
+                List<String> here = cut.filesBesideReport(), there = fits.filesBesideReport();
+                if (here.size() != 30 || there.size() != 30) return here.size() + " files against " + there.size();
+                for (int a = 0; a < here.size(); a++) {
+                    if (!here.get(a).equals(there.get(a).replace(repeat("p", 204), repeat("p", 205)))) return here.get(a) + " against " + there.get(a);
+                    if (!read(new File(cut.dir, here.get(a))).equals(read(new File(fits.dir, there.get(a))))) return here.get(a) + " differs";
+                }
+                return null;
+            }
+        });
+        //Two criteria and the longest prefix with which their tables can be written: 222 bytes.
+        final Run longest = run(new Spec("report-name-longest-prefix-of-the-tables", "MSER_FEMR").prefix(repeat("q", 222)));
+        endsWith(longest, 0);
+        reportIs(longest, "ok", new String[0]);
+        noFailureLine(longest);
+        check(longest, "with the longest prefix the tables take (their longest name has 255 bytes) the report is written under a name of 255 bytes, and the tables, values files and ranking files are those of the clean run of the two criteria", new Test() {
+            public String run() throws Exception {
+                String name = repeat("q", 204) + "_abs000_redraws_2criteria-" + sha16(repeat("q", 18) + "/MSER-FEMR") + "_" + SEED + ".txt";
+                if (bytes(name) != 255) return "the name has " + bytes(name) + " bytes";
+                if (!longest.filesIn("tables_out").equals(Collections.singletonList("tables_out/" + name))) return longest.filesIn("tables_out").toString();
+                List<String> here = longest.filesBesideReport(), there = cleanTwo.filesBesideReport();
+                if (here.size() != 12 || there.size() != 12) return here.size() + " files against " + there.size();
+                int most = 0;
+                for (int a = 0; a < here.size(); a++) {
+                    most = Math.max(most, bytes(new File(here.get(a)).getName()));
+                    if (!here.get(a).equals(there.get(a).replace("/null_", "/" + repeat("q", 222) + "_"))) return here.get(a) + " against " + there.get(a);
+                    if (!read(new File(longest.dir, here.get(a))).equals(read(new File(cleanTwo.dir, there.get(a))))) return here.get(a) + " differs";
+                }
+                return most == 255 ? null : "the longest name has " + most + " bytes";
+            }
+        });
+        //A prefix of characters of two bytes after one of one byte: 219 bytes, three criteria. The
+        //204 bytes left for the prefix end inside a character, so the cut is one byte earlier.
+        final String wide = "x" + repeat("\u00e9", 109);
+        final Run wideRun = run(new Spec("report-name-prefix-cut-between-characters", "MSER_FEMR_MSEC").prefix(wide));
+        endsWith(wideRun, 0);
+        reportIs(wideRun, "ok", new String[0]);
+        check(wideRun, "a prefix is cut between two characters, not inside one: of x and 109 characters of two bytes, x and 101 of them stay, and the name has 254 bytes", new Test() {
+            public String run() {
+                String name = "x" + repeat("\u00e9", 101) + "_abs000_redraws_3criteria-" + sha16(repeat("\u00e9", 8) + "/MSER-FEMR-MSEC") + "_" + SEED + ".txt";
+                if (bytes(name) != 254) return "the name has " + bytes(name) + " bytes";
+                return wideRun.filesIn("tables_out").equals(Collections.singletonList("tables_out/" + name)) && wideRun.filesBesideReport().size() == 18 ? null
+                        : wideRun.filesIn("tables_out").size() + " files in the _out directory, " + wideRun.filesBesideReport().size() + " others";
+            }
+        });
+        //With one byte more than the tables take, MakeNull goes on without the tables it could not write.
+        final Run tooLong = run(new Spec("prefix-too-long-for-the-tables", "MSER").prefix(repeat("r", 223)));
+        OUT.println("OBSERVED a prefix of 223 bytes, one more than the median table and the table named 0.5IQR of MSER can take: " + ending(tooLong) +
+                ", files beside the report " + tooLong.filesBesideReport().size() + " (a clean run: " + cleanU.filesBesideReport().size() + "), first line of its report: " +
+                (tooLong.wrote() != null ? read(tooLong.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + tooLong.failureLines().size());
         //twenty undefined scores in a cell, then an R error on the attempt that ends the run
         final Run firstError = run(new Spec("first-r-error-on-the-attempt-that-ends-the-run", "MSER").inject("nan", "calls:1-20").slot(2).injectB("error", "calls:21"));
         failed(firstError, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
@@ -752,6 +918,27 @@ public class Issue4165MakeNullRuns {
                     for (String line : read(tf.table("MAXTF", "median")).split("\n"))
                         for (String v : line.split("\t")) if (v.equals("0.0")) return "a zero in the median table";
                     return null;
+                }
+            });
+            //A TF map that matches no gene label gives 1.0 for every block, which the check above would accept.
+            check(tf, "the TF map was used: the TF value of the ranked block is the one computed here from the TF map and the gene labels and is not 1.0, and the values of the run are not all the same and none is 1.0", new Test() {
+                public String run() throws Exception {
+                    String[] lines = read(tf.top("MAXTF")).split("\n");
+                    if (lines.length < 2) return "no ranked block";
+                    List<String> names = Arrays.asList(lines[0].split("\t"));
+                    String[] f = lines[1].split("\t");
+                    String genes = f[names.indexOf("block_id")].split("/")[0], has = f[names.indexOf("TF_crit")];
+                    double direct = tfValue(ints(genes));
+                    if (!close(direct, Double.parseDouble(has)) || Double.parseDouble(has) == 1.0 || !has.equals(f[names.indexOf("full_crit")]))
+                        return "the ranking file has TF_crit " + has + " and full_crit " + f[names.indexOf("full_crit")] + " for the genes " + genes + ", computed here " + direct;
+                    //the values file of the unchunked run, the median table of the chunked one
+                    java.util.TreeSet<Double> values = new java.util.TreeSet<Double>();
+                    String[] text = read(chunked ? tf.table("MAXTF", "median") : tf.vals("MAXTF")).split("\n");
+                    for (int a = chunked ? 1 : 0; a < text.length; a++) {
+                        String[] v = text[a].trim().split("\t");
+                        for (int b = chunked ? 1 : 0; b < v.length; b++) values.add(Double.parseDouble(v[b]));
+                    }
+                    return values.size() >= 2 && !values.contains(1.0) ? null : "the values are " + values;
                 }
             });
             reportIs(tf, "ok", new String[0]);
@@ -795,8 +982,7 @@ public class Issue4165MakeNullRuns {
             public String run() throws Exception {
                 List<String> here = noReport.files();
                 here.remove("tables_out");
-                List<String> expected = cleanU.files();
-                expected.remove("tables_out/" + cleanU.report().getName());
+                List<String> expected = cleanU.filesBesideReport();
                 if (!here.equals(expected)) return here.toString();
                 for (String f : expected)
                     if (!read(new File(noReport.dir, f)).equals(read(new File(cleanU.dir, f)))) return f + " differs";
@@ -926,8 +1112,9 @@ public class Issue4165MakeNullRuns {
     static void seedSpread() {
         Run rule = new Run();
         rule.name = "seed-rule";
-        final String[] fields = {"the gene size (2 to 50, 5 experiments, sample 0)", "the experiment size (5 genes, 2 to 50, sample 0)", "the sample number (5 genes, 5 experiments, 0 to 48)"};
-        for (int field = 0; field < 3; field++) {
+        final String[] fields = {"the gene size (2 to 50, 5 experiments, sample 0)", "the experiment size (5 genes, 2 to 50, sample 0)", "the sample number (5 genes, 5 experiments, 0 to 48)",
+                "the run seed (" + SEED + " to " + (SEED + 48) + ", 5 genes, 5 experiments, sample 0)", "the criterion label (49 labels whose hash codes follow each other: MSE and one more character, 5 genes, 5 experiments, sample 0)"};
+        for (int field = 0; field < fields.length; field++) {
             final int which = field;
             check(rule, "the redraw streams of samples that differ in " + fields[field] + " alone do not run in step: their first and their tenth draw are spread", new Test() {
                 public String run() throws Exception {
@@ -937,7 +1124,7 @@ public class Issue4165MakeNullRuns {
                     java.util.HashSet<Integer> first96 = new java.util.HashSet<Integer>(), tenth96 = new java.util.HashSet<Integer>(),
                             first32 = new java.util.HashSet<Integer>(), tenth32 = new java.util.HashSet<Integer>();
                     for (int a = 0; a < 49; a++) {
-                        long s = (Long) m.invoke(null, SEED, "MSER", which == 0 ? a + 2 : 5, which == 1 ? a + 2 : 5, which == 2 ? a : 0);
+                        long s = (Long) m.invoke(null, which == 3 ? SEED + a : SEED, which == 4 ? "MSE" + (char) ('0' + a) : "MSER", which == 0 ? a + 2 : 5, which == 1 ? a + 2 : 5, which == 2 ? a : 0);
                         Random r96 = new Random(s), r4000 = new Random(s);
                         first96.add(r96.nextInt(96));
                         first32.add(r4000.nextInt(4000) % 32);
@@ -954,6 +1141,95 @@ public class Issue4165MakeNullRuns {
                     return first96.size() >= 28 && tenth96.size() >= 28 && first32.size() >= 18 && tenth32.size() >= 18 ? null : found;
                 }
             });
+        }
+    }
+
+    /*The name rule of the report over many prefixes, asked of MakeNull itself. The runs with
+    long prefixes show what a file system takes; these checks cover the lengths and the
+    characters between them. A jar from before the rule was one method has nothing to ask
+    and fails here for that reason alone.*/
+    static void nameRule() {
+        Run rule = new Run();
+        rule.name = "report-name-rule";
+        final String[] one = {"MSER"}, five = {"MSER", "MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN"}, thirty = new String[30];
+        Arrays.fill(thirty, "MEDRMEAN");
+        check(rule, "for prefixes of 0 to 300 bytes, one, five and thirty criteria, both abs settings and two seeds the name has at most 255 bytes, is the one the rule written in the tests gives, and is the name of the head reviewed before wherever that fitted", new Test() {
+            public String run() throws Exception {
+                java.lang.reflect.Method m = nameMethod();
+                if (m == null) return NO_NAME_METHOD;
+                int cut = 0, all = 0;
+                for (int n = 0; n <= 300; n++)
+                    for (String[] crits : new String[][]{one, five, thirty})
+                        for (String abs : new String[]{"000", "111"})
+                            for (long seed : new long[]{SEED, Long.MIN_VALUE}) {
+                                String prefix = repeat("p", n), name = (String) m.invoke(null, prefix, abs, crits, seed);
+                                String what = n + " bytes, " + crits.length + " criteria, abs " + abs + ", seed " + seed + ": ";
+                                if (bytes(name) > 255) return what + bytes(name) + " bytes";
+                                if (!name.equals(reportName(prefix, abs, crits, seed))) return what + name;
+                                String before = reportNameBefore(prefix, abs, crits, seed);
+                                if (bytes(before) <= 255 && !name.equals(before)) return what + name + " was " + before;
+                                if (bytes(before) > 255) cut++;
+                                all++;
+                            }
+                //the prefix is cut in some of the cases and kept in others
+                return cut > 500 && all - cut > 500 ? null : cut + " of " + all + " names with a cut prefix";
+            }
+        });
+        check(rule, "a prefix of characters of two, three or four bytes is cut between characters: the name has at most 255 bytes, is valid text, starts with a part of the prefix that ends between two characters, and one more character would not have fitted", new Test() {
+            public String run() throws Exception {
+                java.lang.reflect.Method m = nameMethod();
+                if (m == null) return NO_NAME_METHOD;
+                int cut = 0;
+                for (String unit : new String[]{"\u00e9", "\u4e2d", "\ud83d\ude00"})
+                    for (String lead : new String[]{"", "a", "ab", "abc"})
+                        for (int n = 1; n <= 130; n++) {
+                            String prefix = lead + repeat(unit, n), name = (String) m.invoke(null, prefix, "000", five, SEED);
+                            String what = lead.length() + " and " + n + " characters of " + bytes(unit) + " bytes: ";
+                            if (bytes(name) > 255) return what + bytes(name) + " bytes";
+                            if (!new String(name.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8).equals(name) || name.indexOf('?') != -1) return what + "not valid text";
+                            if (!name.equals(reportName(prefix, "000", five, SEED))) return what + name;
+                            String head = name.substring(0, name.indexOf("_abs000_redraws_"));
+                            if (!prefix.startsWith(head) || (head.length() - lead.length()) % unit.length() != 0 && head.length() >= lead.length()) return what + "the kept part is " + head.length() + " long";
+                            if (head.length() < prefix.length()) {
+                                cut++;
+                                int next = bytes(prefix.substring(head.length(), head.length() + (head.length() < lead.length() ? 1 : unit.length())));
+                                if (bytes(name) + next <= 255) return what + bytes(name) + " bytes, and " + next + " more would have fitted";
+                            }
+                        }
+                return cut > 100 ? null : cut + " names with a cut prefix";
+            }
+        });
+        check(rule, "two runs get different names when they differ in the part of the prefix that is cut off, in the criteria, in the abs setting or in the seed, and a cut name differs from that of a run whose whole prefix is the part that was kept", new Test() {
+            public String run() throws Exception {
+                java.lang.reflect.Method m = nameMethod();
+                if (m == null) return NO_NAME_METHOD;
+                String base = repeat("p", 250);
+                java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
+                names.add((String) m.invoke(null, base + "a", "000", five, SEED));
+                names.add((String) m.invoke(null, base + "b", "000", five, SEED));
+                names.add((String) m.invoke(null, base, "000", five, SEED));
+                names.add((String) m.invoke(null, repeat("p", 204), "000", five, SEED));
+                names.add((String) m.invoke(null, base + "a", "111", five, SEED));
+                names.add((String) m.invoke(null, base + "a", "000", five, SEED + 1));
+                names.add((String) m.invoke(null, base + "a", "000", new String[]{"MSER", "MSEC", "MEAN", "MEDRMEAN", "MEDCMEANnonull"}, SEED));
+                //the same characters, divided otherwise between the prefix and the list of criteria
+                names.add((String) m.invoke(null, base + "-MSER", "000", new String[]{"MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"}, SEED));
+                names.add((String) m.invoke(null, base, "000", new String[]{"MSER-MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"}, SEED));
+                for (String name : names) if (bytes(name) > 255) return bytes(name) + " bytes";
+                return names.size() == 9 ? null : names.size() + " different names of 9";
+            }
+        });
+    }
+
+    static final String NO_NAME_METHOD = "this jar has no MakeNull.reportName(prefix, abs, labels, seed) that could be asked";
+
+    static java.lang.reflect.Method nameMethod() throws Exception {
+        try {
+            java.lang.reflect.Method m = Class.forName("DataMining.MakeNull").getDeclaredMethod("reportName", String.class, String.class, String[].class, long.class);
+            m.setAccessible(true);
+            return m;
+        } catch (NoSuchMethodException e) {
+            return null;
         }
     }
 
@@ -1004,7 +1280,8 @@ public class Issue4165MakeNullRuns {
                 String line = "MakeNull redraw 1 in the cell: criterion " + crit + ", genes " + bad.genes.length + ", experiments " + bad.exps.length +
                         ", sample " + sampleOf(clean, 6) + ": " + (kind.equals("undefined") ? "the component " + component + " is undefined (" + value + ")" : "R returned no result");
                 if (!r.out.contains(line)) return "no line: " + line;
-                return String.join("\n", r.out).contains("MakeNull redraw report\n" + read(r.report()).trim()) ? null : "the report text is not on standard output";
+                if (r.wrote() == null) return "no report";
+                return String.join("\n", r.out).contains("MakeNull redraw report\n" + read(r.wrote()).trim()) ? null : "the report text is not on standard output";
             }
         });
         firstDrawsAreClean(r, clean);
@@ -1062,13 +1339,14 @@ public class Issue4165MakeNullRuns {
         });
     }
 
-    /*The report: the outcome, the column names, and exactly the given rows. A row that ends
-    in * followed by text must end with that text.*/
+    /*The report: the outcome, the column names, and exactly the given rows. A row that has
+    a * holds R's error text there: it starts with "Error" and ends with the text after the *. The report is the one the run wrote,
+    whatever its name; its name is checked apart from its content.*/
     static void reportIs(final Run r, final String outcome, final String[] rows) {
         check(r, "the report says " + outcome + " and holds " + (rows.length == 0 ? "no row" : rows.length + " row" + (rows.length == 1 ? "" : "s") + ": " + String.join(" | ", rows).replace('\t', ' ')), new Test() {
             public String run() throws Exception {
-                if (!r.report().isFile()) return "no report " + r.report().getName() + " among " + r.files();
-                String text = read(r.report());
+                if (r.wrote() == null) return "no report, or more than one, in the _out directory: " + r.filesIn("tables_out");
+                String text = read(r.wrote());
                 if (!text.endsWith("\n")) return "the last line is not ended";
                 String[] lines = text.split("\n");
                 if (lines.length != rows.length + 2) return text;
@@ -1076,10 +1354,21 @@ public class Issue4165MakeNullRuns {
                 for (int a = 0; a < rows.length; a++) {
                     int star = rows[a].indexOf('*');
                     boolean same = star == -1 ? lines[a + 2].equals(rows[a])
-                            : lines[a + 2].startsWith(rows[a].substring(0, star) + "Error in ") && lines[a + 2].endsWith(rows[a].substring(star + 1));
+                            : lines[a + 2].startsWith(rows[a].substring(0, star) + "Error") && lines[a + 2].endsWith(rows[a].substring(star + 1));
                     if (!same) return lines[a + 2];
                 }
                 return null;
+            }
+        });
+        reportNamed(r);
+    }
+
+    /*The name of the report, apart from what it says.*/
+    static void reportNamed(final Run r) {
+        check(r, "the report is the only file in the _out directory and has the name the rule gives: the prefix, the abs setting, the criteria and the seed", new Test() {
+            public String run() {
+                List<String> out = r.filesIn("tables_out");
+                return out.equals(Collections.singletonList("tables_out/" + r.report().getName())) ? null : out.toString();
             }
         });
     }
@@ -1309,8 +1598,8 @@ public class Issue4165MakeNullRuns {
                 : "only the values file stays, which is written before the summaries and equals that of the clean run: no table and no ranking file, and the inputs are unchanged", new Test() {
             public String run() throws Exception {
                 if (!r.endedByItself) return ending(r);
-                List<String> here = r.files();
-                if (!here.remove("tables_out/" + r.report().getName())) return "no report among " + here;
+                if (r.wrote() == null) return "no report among " + r.files();
+                List<String> here = r.filesBesideReport();
                 if (!here.equals(Arrays.asList(files))) return here.toString();
                 for (String f : files)
                     if (!read(new File(r.dir, f)).equals(read(new File(clean.dir, f)))) return f + " differs from the clean run's";
@@ -1412,7 +1701,7 @@ public class Issue4165MakeNullRuns {
                 sb.append("; values file: none");
             }
         }
-        sb.append("; report: " + (r.report().isFile() ? "written" : "none") + "; failure lines: " + r.failureLines().size());
+        sb.append("; report: " + (r.wrote() != null ? r.wrote().getName() : "none") + "; failure lines: " + r.failureLines().size());
         OUT.println(sb);
     }
 
@@ -1449,6 +1738,7 @@ public class Issue4165MakeNullRuns {
         r.crits = spec.crits.split("_");
         r.chunked = spec.chunked;
         r.abs = spec.abs;
+        r.outPrefix = spec.prefix;
         r.dir = new File(WORK, spec.name);
         if (!new File(r.dir, "tables").mkdirs()) throw new IllegalStateException("cannot create " + r.dir);
         if (spec.outIsFile)
@@ -1456,7 +1746,7 @@ public class Issue4165MakeNullRuns {
         List<String> cmd = new ArrayList<String>(Arrays.asList(System.getProperty("java.home") + "/bin/java",
                 "-Djava.library.path=" + JRI_DIR, "-cp", CLASSES + File.pathSeparator + JAR + File.pathSeparator + JRI_DIR + "/JRI.jar", "Issue4165Launch",
                 "-source", TEST_DIR + "/fixture/inject_makenull.R", "-intxt", FIXTURES + "/expr_main.txt", "-inR", FIXTURES + "/expr_main.Rdata",
-                "-out", r.dir + "/tables/null", "-gmin", "" + spec.gmin, "-gmax", "" + spec.gmax, "-emin", "3", "-emax", "6",
+                "-out", r.dir + "/tables/" + spec.prefix, "-gmin", "" + spec.gmin, "-gmax", "" + spec.gmax, "-emin", "3", "-emax", "6",
                 "-nsamp", "" + spec.nsamp, "-seed", "" + SEED));
         //the pipelines pass no -chunked, so the unchunked runs pass none either
         if (spec.chunked) cmd.addAll(Arrays.asList("-chunked", "T"));
@@ -1723,21 +2013,90 @@ public class Issue4165MakeNullRuns {
         return m;
     }
 
-    /*The file name of the report: the prefix, the abs setting, the criteria and the seed; with
-    a list of criteria that would make the name longer than 255 bytes, their number and the
-    first 16 hexadecimal digits of the SHA-256 digest of the list instead.*/
-    static String reportName(String abs, String[] crits) {
+    /*The file name of the report, written here apart from MakeNull: the prefix, the abs setting,
+    the criteria joined by - and the seed. If that has more than 255 bytes of UTF-8, the list
+    of criteria is replaced by their number and the first 16 hexadecimal digits of the SHA-256
+    digest of the list. If that is still too long, the prefix is cut to the longest start,
+    ending between two characters, with which the name has at most 255 bytes, and the digest
+    is taken over what was left out: the rest of the prefix, a slash and the list.*/
+    static String reportName(String prefix, String abs, String[] crits, long seed) {
         String labels = String.join("-", crits);
-        String name = "null_abs" + abs + "_redraws_" + labels + "_" + SEED + ".txt";
-        if (name.length() <= 255) return name;
+        String start = "_abs" + abs + "_redraws_", end = "_" + seed + ".txt";
+        String name = prefix + start + labels + end;
+        if (bytes(name) <= 255) return name;
+        name = prefix + start + crits.length + "criteria-" + sha16(labels) + end;
+        if (bytes(name) <= 255) return name;
+        for (int cut = prefix.length() - 1; cut >= 0; cut--) {
+            //not between the two halves of one character
+            if (cut > 0 && Character.isHighSurrogate(prefix.charAt(cut - 1)) && Character.isLowSurrogate(prefix.charAt(cut))) continue;
+            name = prefix.substring(0, cut) + start + crits.length + "criteria-" + sha16(prefix.substring(cut) + "/" + labels) + end;
+            if (bytes(name) <= 255) return name;
+        }
+        throw new IllegalStateException("no name of 255 bytes for " + prefix);
+    }
+
+    /*the name as the head that was reviewed second (3c57668) made it: the prefix is never cut*/
+    static String reportNameBefore(String prefix, String abs, String[] crits, long seed) {
+        String labels = String.join("-", crits);
+        String name = prefix + "_abs" + abs + "_redraws_" + labels + "_" + seed + ".txt";
+        if (bytes(name) <= 255) return name;
+        return prefix + "_abs" + abs + "_redraws_" + crits.length + "criteria-" + sha16(labels) + "_" + seed + ".txt";
+    }
+
+    /*the first 16 hexadecimal digits of the SHA-256 digest of the UTF-8 bytes of a text*/
+    static String sha16(String text) {
         try {
             StringBuilder hex = new StringBuilder();
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(labels.getBytes(StandardCharsets.UTF_8));
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             for (int a = 0; a < 8; a++) hex.append(String.format("%02x", digest[a]));
-            return "null_abs" + abs + "_redraws_" + crits.length + "criteria-" + hex + "_" + SEED + ".txt";
+            return hex.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /*the length of a text in bytes of UTF-8, which is what a file system counts*/
+    static int bytes(String s) {
+        return s.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    static String repeat(String s, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int a = 0; a < n; a++) sb.append(s);
+        return sb.toString();
+    }
+
+    /*The TF value of a set of genes, computed here from the TF map and the gene labels of the
+    fixture: the mean of each TF column over the genes that the map has, then 1 minus the mean
+    of the smallest of those means and the smallest that is larger. With no gene in the map
+    the value is 1.*/
+    static double tfValue(int[] genes) throws Exception {
+        List<String> labels = new ArrayList<String>();
+        for (String line : read(new File(FIXTURES + "/expr_main_geneids.txt")).split("\n"))
+            if (line.trim().length() > 0) labels.add(line.split("\t")[1].replace("\"", "").trim());
+        Map<String, double[]> map = new TreeMap<String, double[]>();
+        String[] lines = read(new File(FIXTURE11 + "/tf_map.txt")).split("\n");
+        for (int a = 1; a < lines.length; a++) {
+            if (lines[a].trim().length() == 0) continue;
+            String[] f = lines[a].split("\t");
+            double[] row = new double[f.length - 1];
+            for (int b = 1; b < f.length; b++) row[b - 1] = Double.parseDouble(f[b]);
+            map.put(f[0].replace("\"", "").trim(), row);
+        }
+        double[] sum = null;
+        int found = 0;
+        for (int g : genes) {
+            double[] row = map.get(labels.get(g - 1));
+            if (row == null) continue;
+            if (sum == null) sum = new double[row.length];
+            for (int b = 0; b < row.length; b++) sum[b] += row[b];
+            found++;
+        }
+        if (found == 0) return 1;
+        double least = Double.POSITIVE_INFINITY, next = Double.POSITIVE_INFINITY;
+        for (double s : sum) least = Math.min(least, s / found);
+        for (double s : sum) if (s / found > least) next = Math.min(next, s / found);
+        return 1 - (least + (Double.isInfinite(next) ? 0 : next)) / 2;
     }
 
     /*a table: the first line holds the gene sizes, each further line an experiment size and its values*/

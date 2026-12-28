@@ -1,7 +1,7 @@
 #!/bin/bash
 # Date: 2026-12-27, extended 2026-12-28
 # Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-#        and the review findings #94, #95 and #104.
+#        and the review findings #94, #95, #104, #105 and #106.
 # Purpose: Run the MakeNull tests against one MAK jar with real JRI, so the same tests can be
 #          run against the shipped jar, a baseline build and a candidate build. It makes the
 #          fixture files, compiles the test sources against the jar, and runs one stage: the
@@ -120,8 +120,9 @@ cd "$WORK_DIR"
 incomplete=0
 echo "== stage: makenull-runs =="
 # The test classes come first on the class path. The jar under test and JRI.jar are on it
-# because two checks use the jar's own classes: one draws blocks with its sampler, to compare
-# them with the blocks MakeNull drew again, and one asks MakeNull for its seed rule.
+# because some checks use the jar's own classes: one draws blocks with its sampler, to compare
+# them with the blocks MakeNull drew again, and others ask MakeNull for its seed rule and for
+# its rule for the name of the report.
 "${JAVA_BIN}java" \
     -Dmn.jar="$MAK_JAR" -Dmn.jriDir="$JRI_DIR" -Dmn.work="$WORK_DIR/makenull-runs" \
     -Dmn.fixtures="$FIXTURES" -Dmn.testDir="$HERE" -Dmn.fixture11="$FIXTURE11" \
