@@ -1,7 +1,12 @@
 /*
  * Date: 2026-12-27, extended 2026-12-28
  * Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
- *        and the review findings #94, #95, #104, #105, #106 and #110.
+ *        and the review findings #94, #95, #104, #105, #106 and #110. Changed for #77, #108,
+ *        #113 and #114 where those change what a run does: the report has two more lines and
+ *        one more column, a run with fewer than two samples for a cell or without the input
+ *        of its criterion is refused at start-up, and a clean run that cannot write its report
+ *        ends with status 3. The run and the helpers of this file are also used by
+ *        ../issue77_makenull_inputs/Issue77MakeNullInputs.java.
  * Purpose: Child-process tests of DataMining.MakeNull with real JRI on the synthetic fixture.
  *          Each run starts MakeNull as its own process with the R methods file
  *          fixture/inject_makenull.R, which records every evaluation of Critp.final and, where
@@ -79,7 +84,9 @@ public class Issue4165MakeNullRuns {
     static final String INJECTED = "issue 41 and 65 injected scoring error";
     static final String INJECTED_SUMMARY = "issue 41 and 65 injected summary error";
     static final String ENDED = "MAKENULL TEST EXIT HOOK engine=present alive=false";
-    static final String HEADER = "criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tfirst_R_error";
+    static final String HEADER = "criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error";
+    /*what the exit hook of Issue4165Launch prints when R was never started*/
+    static final String NO_ENGINE = "MAKENULL TEST EXIT HOOK engine=absent";
     static final String CALL_MSER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=2,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_FEMR = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=2,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=2,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_MEANNONULL = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=TRUE,MeanARCind=1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=1,useAbs=c(0,0,0),frxnsign=F)";
@@ -158,6 +165,30 @@ public class Issue4165MakeNullRuns {
         String outPrefix = "null";
         /*whether the name of its report has been checked*/
         boolean nameChecked;
+        /*the samples for a cell the run was started with*/
+        int nsamp = NSAMP;
+        /*every file and directory under the run directory just before the process started,
+        after the test had set the run up; a directory ends in a slash*/
+        List<String> before = new ArrayList<String>();
+        /*the same when the run had ended*/
+        List<String> after = new ArrayList<String>();
+
+        /*what the run added to its directory, files and directories, apart from its two logs
+        and the record of the evaluations*/
+        List<String> added() {
+            List<String> l = new ArrayList<String>(after);
+            l.removeAll(before);
+            l.removeAll(Arrays.asList("stdout.log", "stderr.log", "calls.tsv"));
+            return l;
+        }
+
+        /*the files under the run directory whose name ends in .part and that were not there
+        before the run: what the test itself put in the way is not counted*/
+        List<String> parts() {
+            List<String> l = new ArrayList<String>();
+            for (String f : after) if (f.endsWith(".part") && !before.contains(f)) l.add(f);
+            return l;
+        }
 
         String prefix(String crit) {
             //the chunked path writes the tables of a special criterion under the ordinary names
@@ -228,9 +259,15 @@ public class Issue4165MakeNullRuns {
     static class Spec {
         String name, crits;
         boolean chunked, outIsFile;
-        int nsamp = NSAMP, gmin = 3, gmax = 6;
+        int nsamp = NSAMP, gmin = 3, gmax = 6, emin = 3, emax = 6;
         String abs = "000", prefix = "null";
         List<String> env = new ArrayList<String>(), args = new ArrayList<String>();
+        /*options of the standard command to replace or, with a null value, to leave out*/
+        List<String[]> replaced = new ArrayList<String[]>();
+        /*when set: the whole argument list of MakeNull, in place of the standard command*/
+        String[] rawArgs;
+        /*what the test does in the run directory before the process starts*/
+        List<Setup> setups = new ArrayList<Setup>();
 
         Spec(String name, String crits) {
             this.name = name;
@@ -296,11 +333,48 @@ public class Issue4165MakeNullRuns {
             return this;
         }
 
-        /*the place of the _out directory is taken by a file, so the report cannot be written*/
+        /*the place of the _out directory is taken by a file*/
         Spec outIsFile() {
             outIsFile = true;
             return this;
         }
+
+        Spec exps(int min, int max) {
+            emin = min;
+            emax = max;
+            return this;
+        }
+
+        /*Gives an option of the standard command another value, or leaves it out when the
+        value is null. {dir} in a value stands for the run directory.*/
+        Spec replace(String flag, String value) {
+            replaced.add(new String[]{flag, value});
+            return this;
+        }
+
+        /*the whole argument list; {dir} stands for the run directory*/
+        Spec raw(String... all) {
+            rawArgs = all;
+            return this;
+        }
+
+        Spec setup(Setup s) {
+            setups.add(s);
+            return this;
+        }
+
+        /*a directory at a path under the run directory, where the run is to write a file*/
+        Spec directoryAt(final String path) {
+            return setup(new Setup() {
+                public void run(File dir) throws Exception {
+                    if (!new File(dir, path).mkdirs()) throw new IllegalStateException("cannot create " + path);
+                }
+            });
+        }
+    }
+
+    interface Setup {
+        void run(File dir) throws Exception;
     }
 
     interface Test {
@@ -315,13 +389,21 @@ public class Issue4165MakeNullRuns {
         } catch (Throwable e) {
             found = "the check could not be made: " + e;
         }
+        //the name of a check does not depend on where the tests are run
         if (found == null) {
             pass++;
-            OUT.println("PASS " + r.name + ": " + what);
+            OUT.println("PASS " + r.name + ": " + portable(what));
         } else {
             fail++;
-            OUT.println("FAIL " + r.name + ": " + what + " [" + found.replace('\n', ' ').replace('\t', ' ') + "]");
+            OUT.println("FAIL " + r.name + ": " + portable(what) + " [" + portable(found).replace('\n', ' ').replace('\t', ' ') + "]");
         }
+    }
+
+    /*A text with the directories of this test run written as words, so that the lines of two
+    test runs can be compared: the work directory, the two fixture directories and the
+    directory of the tests.*/
+    static String portable(String s) {
+        return s.replace(WORK.getPath(), "WORK").replace(FIXTURES, "FIXTURES").replace(FIXTURE11, "FIXTURE11").replace(TEST_DIR, "TESTS");
     }
 
     public static void main(String[] args) {
@@ -509,7 +591,7 @@ public class Issue4165MakeNullRuns {
         final Run across = run(new Spec("limit-counts-all-samples-of-a-cell", "MSER").inject("error", "calls:1-10,12-21,23"));
         failed(across, 23, "MakeNull, criterion MSER, genes 3, experiments 3, sample 2, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, across.calls.isEmpty() ? "" : last(across).block(), INJECTED);
-        reportIs(across, "failed", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
+        reportIs(across, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
         leaves(across, new String[0], cleanU);
 
         OUT.println("== a score that always fails ends the run ==");
@@ -519,7 +601,7 @@ public class Issue4165MakeNullRuns {
             Run always = run(chunked ? s.chunked() : s);
             failed(always, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                     "R returned no result, and the cell has had its 20 redraws", CALL_MSER, always.calls.isEmpty() ? "" : last(always).block(), INJECTED);
-            reportIs(always, "failed", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
+            reportIs(always, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
             leaves(always, new String[0], cleanU);
             redrawsFollowTheRule(always);
             observeOutcome(always);
@@ -528,7 +610,7 @@ public class Issue4165MakeNullRuns {
             Run nans = run(chunked ? s.chunked() : s);
             failed(nans, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                     "the component expr_MSE is undefined (NaN), and the cell has had its 20 redraws", CALL_MSER, nans.calls.isEmpty() ? "" : last(nans).block(), null);
-            reportIs(nans, "failed", new String[]{"MSER\t3\t3\t0\t20\tnone"});
+            reportIs(nans, "failed", new String[]{"!MSER\t3\t3\t0\t20\tnone"});
             leaves(nans, new String[0], cleanU);
             observeOutcome(nans);
         }
@@ -542,7 +624,7 @@ public class Issue4165MakeNullRuns {
         final Run second = run(new Spec("second-criterion-always-fails", "MSER_FEMR").inject("error", "args:" + ARGS_FEMR));
         failed(second, SAMPLES + LIMIT + 1, "MakeNull, criterion FEMR, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_FEMR, second.calls.isEmpty() ? "" : last(second).block(), INJECTED);
-        reportIs(second, "failed", new String[]{"FEMR\t3\t3\t20\t0\t*" + INJECTED});
+        reportIs(second, "failed", new String[]{"!FEMR\t3\t3\t20\t0\t*" + INJECTED});
         //the control: on a jar that goes on after a failed score the run has as many evaluations as a clean one
         //An evaluation is one of MSER or of FEMR only when every recorded argument is that of the criterion.
         final int[] fired = new int[5];
@@ -649,15 +731,15 @@ public class Issue4165MakeNullRuns {
         final Run rowLock = run(new Spec("clearing-the-regression-null-fails-after-a-redraw", "MSER").inject("nanlock", "blocks:1").slot(2));
         failed(rowLock, 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 1",
                 "R returned no result", "nullRegData <- NULL", "*", "cannot change value of locked binding for 'nullRegData'");
-        reportIs(rowLock, "failed", new String[]{"MSER\t3\t3\t0\t1\t*cannot change value of locked binding for 'nullRegData'"});
+        reportIs(rowLock, "failed", new String[]{"!MSER\t3\t3\t0\t1\t*cannot change value of locked binding for 'nullRegData'"});
         leaves(rowLock, new String[0], cleanU);
         check(rowLock, "the block in the failure line is the one drawn again, of the same size, not the block that was rejected", new Test() {
             public String run() {
                 if (rowLock.failureLines().isEmpty() || rowLock.calls.isEmpty()) return "no failure line or no evaluation";
                 String line = rowLock.failureLines().get(0);
-                int ib = line.lastIndexOf("; block="), ir = line.lastIndexOf("; R error=");
-                if (ib == -1 || ir < ib) return line;
-                String block = line.substring(ib + 8, ir), rejected = rowLock.calls.get(0).block();
+                Map<String, String> f = failureFields(line);
+                if (f == null) return line;
+                String block = f.get("block"), rejected = rowLock.calls.get(0).block();
                 if (!block.matches("[0-9,]+/[0-9,]+")) return block;
                 return !block.equals(rejected) && block.split("/")[0].split(",").length == 3 && block.split("/")[1].split(",").length == 3 ? null : block + ", rejected " + rejected;
             }
@@ -668,13 +750,12 @@ public class Issue4165MakeNullRuns {
                 "R returned 2 values instead of one number", "IQR(vals)", null, null);
         leaves(iqrTwo, new String[]{"tables/null_MSER_vals.txt"}, cleanU);
 
-        //Any other exception ends the run the same way. The feature criterion without feature data
-        //throws a NullPointerException while it scores its first block; nothing in R is involved.
+        //The feature criterion without feature data used to throw a NullPointerException while
+        //it scored its first block, which showed that any other exception ends the run the
+        //same way. That input is now refused at start-up (issue 77), and no other input is
+        //known that raises such an exception after start-up.
         final Run noFeat = run(new Spec("exception-while-scoring", "feat"));
-        failed(noFeat, 0, "MakeNull, criterion feat, genes 3, experiments 6, sample 0, redraws in the cell 0",
-                "java.lang.NullPointerException*", null, at(cleanU, 12).block(), null);
-        reportIs(noFeat, "failed", new String[0]);
-        leaves(noFeat, new String[0], cleanU);
+        refused(noFeat, "the criterion feat needs a feature matrix, and there is no -infeat", "absent");
 
         OUT.println("== undefined components: the test follows the mask and the weighting of the value ==");
         //The chunked path runs the MEAN labels with nonull. R is asked for the mean, the mask of
@@ -689,7 +770,7 @@ public class Issue4165MakeNullRuns {
         final Run meanAlways = run(new Spec("nan-always-chunked-MEANnonull", "MEANnonull").chunked().inject("nan", "all").slot(1));
         failed(meanAlways, LIMIT + 1, "MakeNull, criterion MEANnonull, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "the component expr_MEAN is undefined (NaN), and the cell has had its 20 redraws", CALL_MEANNONULL, meanAlways.calls.isEmpty() ? "" : last(meanAlways).block(), null);
-        reportIs(meanAlways, "failed", new String[]{"MEANnonull\t3\t3\t0\t20\tnone"});
+        reportIs(meanAlways, "failed", new String[]{"!MEANnonull\t3\t3\t0\t20\tnone"});
 
         //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
         //combined by the plain sum; the NaN is in the slot of another component.
@@ -764,49 +845,25 @@ public class Issue4165MakeNullRuns {
                 }
 
         OUT.println("== no sample, and one sample, for a cell ==");
-        //with no sample the chunked path asks R for the median of nothing
+        //Fewer than two samples for a cell are refused at start-up, on both paths (issue 108).
+        //Before, with no sample the chunked path asked R for the median of nothing and the
+        //unchunked path wrote no table and ended with exit 0; with one sample the run ended in
+        //the mean pass, because one value has no standard deviation.
         final Run noSamples = run(new Spec("no-samples-chunked", "MSER").chunked().samples(0));
-        failed(noSamples, 0, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
-                "R returned NULL instead of one number", "median(vals)", null, null);
-        leaves(noSamples, new String[0], cleanC);
+        refused(noSamples, "-nsamp 0: a cell needs at least 2 samples", "absent");
         final Run noSamplesU = run(new Spec("no-samples-unchunked", "MSER").samples(0));
+        refused(noSamplesU, "-nsamp 0: a cell needs at least 2 samples", "absent");
         OUT.println("OBSERVED an unchunked run with no sample for a cell (-nsamp 0): " + ending(noSamplesU) + ", files " + noSamplesU.files() +
                 ", first line of its report: " + (noSamplesU.wrote() != null ? read(noSamplesU.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + noSamplesU.failureLines().size());
-        //With one sample for a cell there is no standard deviation. The median pass is complete
-        //by then, so its files stay; the failure names the first cell of the mean pass, not the
-        //last cell of the pass before it.
         final Run oneSample = run(new Spec("one-sample-unchunked", "MSER").samples(1));
-        failed(oneSample, CELLS, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
-                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
-        reportIs(oneSample, "failed", new String[0]);
-        check(oneSample, "the files of the median pass stay, which were complete: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
-            public String run() {
-                List<String> here = oneSample.filesBesideReport();
-                List<String> expected = Arrays.asList("tables/null_MSER_vals.txt", "tables/" + oneSample.table("MSER", "0.5IQR").getName(),
-                        "tables/" + oneSample.table("MSER", "median").getName(), "tables_top/" + oneSample.top("MSER").getName());
-                return here.equals(expected) ? null : here.toString();
-            }
-        });
+        refused(oneSample, "-nsamp 1: a cell needs at least 2 samples", "absent");
         OUT.println("OBSERVED an unchunked run with one sample for a cell (-nsamp 1): " + ending(oneSample) + ", NaN in the table named sd: " + nanIn(oneSample.table("MSER", "sd")) +
                 ", failure lines " + oneSample.failureLines().size());
-        //the same on the chunked path, where the first cell is summarised as soon as it is scored
+        //the same on the chunked path, and for a criterion that R does not score
         final Run oneSampleC = run(new Spec("one-sample-chunked", "MSER").chunked().samples(1));
-        failed(oneSampleC, 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
-                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
-        reportIs(oneSampleC, "failed", new String[0]);
-        leaves(oneSampleC, new String[0], cleanC);
-        //and for a criterion that R does not score, whose summaries have their own code
+        refused(oneSampleC, "-nsamp 1: a cell needs at least 2 samples", "absent");
         final Run oneSampleFeat = run(new Spec("one-sample-unchunked-feat", "feat").samples(1).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
-        failed(oneSampleFeat, 0, "MakeNull, criterion feat, genes 3, experiments 6, sample none, redraws in the cell 0",
-                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
-        check(oneSampleFeat, "the files of its median pass stay: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
-            public String run() {
-                List<String> here = oneSampleFeat.filesBesideReport();
-                List<String> expected = Arrays.asList("tables/" + oneSampleFeat.table("feat", "0.5IQR").getName(), "tables/" + oneSampleFeat.table("feat", "median").getName(),
-                        "tables/null_feat_vals.txt", "tables_top/" + oneSampleFeat.top("feat").getName());
-                return here.equals(expected) ? null : here.toString();
-            }
-        });
+        refused(oneSampleFeat, "-nsamp 1: a cell needs at least 2 samples", "absent");
 
         OUT.println("== the report: its name, and the first R error of a cell ==");
         final Run abs = run(new Spec("report-name-carries-abs", "MSER").absolute());
@@ -904,7 +961,9 @@ public class Issue4165MakeNullRuns {
                         : wideRun.filesIn("tables_out").size() + " files in the _out directory, " + wideRun.filesBesideReport().size() + " others";
             }
         });
-        //With one byte more than the tables take, MakeNull goes on without the tables it could not write.
+        //One byte more than the tables take. MakeNull used to go on without the tables it could
+        //not write; since issue 77 such a prefix is refused at start-up. The two lines record
+        //what the jar under test does; the checks are in the issue 77 tests.
         final Run tooLong = run(new Spec("prefix-too-long-for-the-tables", "MSER").prefix(repeat("r", 223)));
         OUT.println("OBSERVED a prefix of 223 bytes, one more than the median table and the table named 0.5IQR of MSER can take: " + ending(tooLong) +
                 ", files beside the report " + tooLong.filesBesideReport().size() + " (a clean run: " + cleanU.filesBesideReport().size() + "), first line of its report: " +
@@ -918,7 +977,7 @@ public class Issue4165MakeNullRuns {
         final Run firstError = run(new Spec("first-r-error-on-the-attempt-that-ends-the-run", "MSER").inject("nan", "calls:1-20").slot(2).injectB("error", "calls:21"));
         failed(firstError, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, firstError.calls.isEmpty() ? "" : last(firstError).block(), INJECTED);
-        reportIs(firstError, "failed", new String[]{"MSER\t3\t3\t0\t20\t*" + INJECTED});
+        reportIs(firstError, "failed", new String[]{"!MSER\t3\t3\t0\t20\t*" + INJECTED});
 
         OUT.println("== the TF criterion, and the feature criterion from one gene ==");
         for (final boolean chunked : new boolean[]{false, true}) {
@@ -975,22 +1034,36 @@ public class Issue4165MakeNullRuns {
         final Run featOne = run(new Spec("feature-criterion-from-one-gene", "feat").genes(1, 4).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
         failed(featOne, 0, "MakeNull, criterion feat, genes 1, experiments 6, sample 0, redraws in the cell 20",
                 "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
-        reportIs(featOne, "failed", new String[]{"feat\t1\t6\t0\t20\tnone"});
+        reportIs(featOne, "failed", new String[]{"!feat\t1\t6\t0\t20\tnone"});
         leaves(featOne, new String[0], cleanU);
         OUT.println("OBSERVED the feature criterion with gene sizes from 1: " + ending(featOne) + ", the row of its median table: " +
                 (featOne.table("feat", "median").isFile() ? read(featOne.table("feat", "median")).split("\n")[1].replace('\t', ' ') : "no table") + ", failure lines " + featOne.failureLines().size());
 
         OUT.println("== the report cannot be written ==");
-        final Run noReport = run(new Spec("report-cannot-be-written", "MSER").outIsFile());
-        check(noReport, "a run that cannot write its report ends by itself with exit 1, and says so on standard error beside one failure line", new Test() {
+        //A directory sits where the report goes. (A file in the place of the _out directory,
+        //which these two runs used before, is now refused at start-up.) The report is a file
+        //the run owes, so a run with no other failure ends with exit 3, not 1 (issue 77).
+        final String reportInTheWay = "tables_out/" + reportName("null", "000", new String[]{"MSER"}, SEED);
+        final Run noReport = run(new Spec("report-cannot-be-written", "MSER").directoryAt(reportInTheWay));
+        check(noReport, "a run that cannot write its report ends by itself with exit 3, and says so on standard error beside one failure line that names the report", new Test() {
             public String run() {
-                if (!noReport.endedByItself || noReport.exit != 1) return ending(noReport);
+                if (!noReport.endedByItself || noReport.exit != 3) return ending(noReport);
                 int said = 0;
                 for (String s : noReport.err) if (s.startsWith("MakeNull could not write its redraw report: ")) said++;
                 if (said != 1 || noReport.failureLines().size() != 1) return said + " lines about the report, " + noReport.failureLines().size() + " failure lines";
                 String line = noReport.failureLines().get(0);
-                return line.startsWith("MAK FAILED exit=1; sequence=none; stage=MakeNull, criterion none, genes none, experiments none, sample none, redraws in the cell none; reason=java.io.FileNotFoundException: ")
-                        && line.endsWith("; call=none; block=none; R error=none") ? null : line;
+                Map<String, String> f = failureFields(line);
+                return f != null && f.get("exit").equals("3") && f.get("sequence").equals("none")
+                        && f.get("stage").equals("MakeNull, criterion none, genes none, experiments none, sample none, redraws in the cell none")
+                        && f.get("reason").startsWith("could not write the redraw report: java.io.IOException: ") && f.get("reason").contains(reportInTheWay)
+                        && f.get("call").equals("none") && f.get("block").equals("none") && f.get("R error").equals("none") ? null : line;
+            }
+        });
+        check(noReport, "the directory in the way is still there and empty, and no temporary file stays", new Test() {
+            public String run() {
+                File d = new File(noReport.dir, reportInTheWay);
+                if (!d.isDirectory() || d.list().length != 0) return "the directory is gone or not empty";
+                return noReport.parts().isEmpty() ? null : noReport.parts().toString();
             }
         });
         check(noReport, "standard output holds the report once, with the outcome failed, and never with the outcome ok", new Test() {
@@ -1007,7 +1080,6 @@ public class Issue4165MakeNullRuns {
         check(noReport, "its tables were complete before the report was due: they are those of the clean run", new Test() {
             public String run() throws Exception {
                 List<String> here = noReport.files();
-                here.remove("tables_out");
                 List<String> expected = cleanU.filesBesideReport();
                 if (!here.equals(expected)) return here.toString();
                 for (String f : expected)
@@ -1016,7 +1088,7 @@ public class Issue4165MakeNullRuns {
             }
         });
 
-        final Run noReportFailed = run(new Spec("failed-run-whose-report-cannot-be-written", "MSER").inject("error", "all").outIsFile());
+        final Run noReportFailed = run(new Spec("failed-run-whose-report-cannot-be-written", "MSER").inject("error", "all").directoryAt(reportInTheWay));
         failed(noReportFailed, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, noReportFailed.calls.isEmpty() ? "" : last(noReportFailed).block(), INJECTED,
                 "MakeNull could not write its redraw report: ");
@@ -1037,8 +1109,11 @@ public class Issue4165MakeNullRuns {
                 if (inter.calls.size() != LIMIT + 1) return inter.calls.size() + " evaluations";
                 if (inter.failureLines().size() != 1) return inter.failureLines().size() + " failure lines";
                 String line = inter.failureLines().get(0);
-                String start = "MAK FAILED exit=1; sequence=none; stage=MakeNull, criterion inter, genes 3, experiments 6, sample 0, redraws in the cell 20; reason=R returned no result, and the cell has had its 20 redraws; call=" + CALL_INTER + "; block=" + last(inter).block() + "; R error=Error in ";
-                return line.startsWith(start) && !line.endsWith("R error=Error in ") ? null : line;
+                Map<String, String> f = failureFields(line);
+                return f != null && f.get("exit").equals("1") && f.get("sequence").equals("none")
+                        && f.get("stage").equals("MakeNull, criterion inter, genes 3, experiments 6, sample 0, redraws in the cell 20")
+                        && f.get("reason").equals("R returned no result, and the cell has had its 20 redraws") && f.get("call").equals(CALL_INTER)
+                        && f.get("block").equals(last(inter).block()) && f.get("R error").startsWith("Error in ") && f.get("R error").length() > "Error in ".length() ? null : line;
             }
         });
         leaves(inter, new String[0], cleanU);
@@ -1384,28 +1459,105 @@ public class Issue4165MakeNullRuns {
         });
     }
 
-    /*The report: the outcome, the column names, and exactly the given rows. A row that has
-    a * holds R's error text there: it starts with "Error" and ends with the text after the *. The report is the one the run wrote,
-    whatever its name; its name is checked apart from its content.*/
     static void reportIs(final Run r, final String outcome, final String[] rows) {
-        check(r, "the report says " + outcome + " and holds " + (rows.length == 0 ? "no row" : rows.length + " row" + (rows.length == 1 ? "" : "s") + ": " + String.join(" | ", rows).replace('\t', ' ')), new Test() {
+        reportIs(r, outcome, rows, "none");
+    }
+
+    /*The share of the draws of a cell that were dropped, as the report has it: the redraws
+    over the samples for a cell plus the redraws, with four decimal places.*/
+    static String share(int redraws, int nsamp) {
+        return String.format(java.util.Locale.ROOT, "%.4f", (double) redraws / (double) (nsamp + redraws));
+    }
+
+    /*The report: the outcome, the samples for a cell, the criteria that were passed by, the
+    column names, and exactly the given rows. A row is given without its share of dropped
+    draws, which is worked out here from its two counts and the samples of the run and is
+    expected before the last column. A row given with ! in front is that of the cell in which
+    a failed run stopped sampling, where the report says incomplete (issue 122). A row that has a * holds R's error text there: it starts
+    with "Error" and ends with the text after the *. The report is the one the run wrote,
+    whatever its name; its name is checked apart from its content.*/
+    static void reportIs(final Run r, final String outcome, final String[] given, final String passedBy) {
+        final String[] rows = new String[given.length];
+        for (int a = 0; a < given.length; a++) {
+            //a row given with ! in front is the cell in which a failed run stopped sampling:
+            //it was not completed, and the report has the word incomplete in place of a share
+            boolean stopped = given[a].startsWith("!");
+            String[] f = given[a].substring(stopped ? 1 : 0).split("\t", 6);
+            rows[a] = f[0] + "\t" + f[1] + "\t" + f[2] + "\t" + f[3] + "\t" + f[4] + "\t" + (stopped ? "incomplete" : share(Integer.parseInt(f[3]) + Integer.parseInt(f[4]), r.nsamp)) + "\t" + f[5];
+        }
+        check(r, "the report says " + outcome + ", " + r.nsamp + " samples for a cell and " + (passedBy.equals("none") ? "no criterion passed by" : "passed by: " + passedBy) + ", and holds " +
+                (rows.length == 0 ? "no row" : rows.length + " row" + (rows.length == 1 ? "" : "s") + ": " + String.join(" | ", rows).replace('\t', ' ')), new Test() {
             public String run() throws Exception {
                 if (r.wrote() == null) return "no report, or more than one, in the _out directory: " + r.filesIn("tables_out");
                 String text = read(r.wrote());
                 if (!text.endsWith("\n")) return "the last line is not ended";
                 String[] lines = text.split("\n");
-                if (lines.length != rows.length + 2) return text;
-                if (!lines[0].equals("outcome\t" + outcome) || !lines[1].equals(HEADER)) return text;
+                if (lines.length != rows.length + 4) return text;
+                if (!lines[0].equals("outcome\t" + outcome) || !lines[1].equals("samples_per_cell\t" + r.nsamp) ||
+                        !lines[2].equals("criteria_passed_by\t" + passedBy) || !lines[3].equals(HEADER)) return text;
                 for (int a = 0; a < rows.length; a++) {
                     int star = rows[a].indexOf('*');
-                    boolean same = star == -1 ? lines[a + 2].equals(rows[a])
-                            : lines[a + 2].startsWith(rows[a].substring(0, star) + "Error") && lines[a + 2].endsWith(rows[a].substring(star + 1));
-                    if (!same) return lines[a + 2];
+                    boolean same = star == -1 ? lines[a + 4].equals(rows[a])
+                            : lines[a + 4].startsWith(rows[a].substring(0, star) + "Error") && lines[a + 4].endsWith(rows[a].substring(star + 1));
+                    if (!same) return lines[a + 4];
                 }
                 return null;
             }
         });
         reportNamed(r);
+    }
+
+    /*A run that a check at start-up refuses: it ends by itself with exit 2 before any block is
+    scored, with one failure line whose stage is the start-up and whose reason is the given
+    text (a reason that ends in * is the start of the reason), and it writes nothing: no
+    report, no other file, and no directory. engine says what the exit hook must report:
+    "absent" when R was not started before the check, "ended" when it was.*/
+    static void refused(final Run r, final String reason, final String engine) {
+        check(r, "the run ends by itself with exit 2", new Test() {
+            public String run() {
+                return r.endedByItself && r.exit == 2 ? null : ending(r);
+            }
+        });
+        check(r, "exactly one failure line on standard error, with the start-up as its stage and the reason: " + reason, new Test() {
+            public String run() {
+                if (r.failureLines().size() != 1) return r.failureLines().size() + " failure lines";
+                String line = r.failureLines().get(0);
+                Map<String, String> f = failureFields(line);
+                if (f == null || !f.get("exit").equals("2") || !f.get("sequence").equals("none") || !f.get("stage").equals("MakeNull, start-up")) return line;
+                if (!f.get("call").equals("none") || !f.get("block").equals("none") || !f.get("R error").equals("none")) return line;
+                String has = f.get("reason");
+                return (reason.endsWith("*") ? has.startsWith(reason.substring(0, reason.length() - 1)) : has.equals(reason)) ? null : line;
+            }
+        });
+        check(r, "standard error holds nothing else that a clean run does not print", new Test() {
+            public String run() {
+                for (String s : r.err) if (!s.startsWith("WARNING: ") && !s.startsWith("MAK FAILED") && s.length() > 0) return s;
+                return null;
+            }
+        });
+        check(r, "no block is scored", new Test() {
+            public String run() {
+                return r.calls.isEmpty() ? null : r.calls.size() + " evaluations";
+            }
+        });
+        check(r, "nothing is written: no report, no other file and no directory beside what the test had set up, and the inputs are unchanged", new Test() {
+            public String run() throws Exception {
+                if (!r.endedByItself) return ending(r);
+                if (!r.added().isEmpty()) return r.added().toString();
+                Map<String, String> now = inputs();
+                return now.equals(INPUTS) ? null : "an input file changed: " + now + " against " + INPUTS;
+            }
+        });
+        check(r, engine.equals("absent") ? "R was not started" : "R is ended when the process exits", new Test() {
+            public String run() {
+                String want = engine.equals("absent") ? NO_ENGINE : ENDED;
+                int n = 0;
+                for (String s : r.out) if (s.equals(want)) n++;
+                if (n == 1) return null;
+                for (String s : r.out) if (s.startsWith("MAKENULL TEST EXIT HOOK")) return s;
+                return "no line from the exit hook";
+            }
+        });
     }
 
     /*The name of the report, apart from what it says.*/
@@ -1558,6 +1710,45 @@ public class Issue4165MakeNullRuns {
         failed(r, evaluations, stage, reason, call, block, rerror, null);
     }
 
+    /*The names of the fields a later version may add to the end of the failure line. They are
+    read from the end of the line, so the R error keeps its own text.*/
+    static final String[] LATER_FIELDS = {"report", "start"};
+
+    /*The fields of a failure line, by name: exit, sequence, stage, reason, call, block and
+    R error, and any of LATER_FIELDS that follows them. Every check reads the line through
+    this method, so a field added to the end of the line changes no check. The block and the
+    R error are looked for from the end, because a reason can hold any text. null when the
+    line is not a failure line.*/
+    static Map<String, String> failureFields(String line) {
+        String head = "MAK FAILED exit=";
+        if (line == null || !line.startsWith(head)) return null;
+        Map<String, String> f = new LinkedHashMap<String, String>();
+        String rest = line;
+        boolean cut = true;
+        while (cut) {
+            cut = false;
+            for (String key : LATER_FIELDS) {
+                int at = rest.lastIndexOf("; " + key + "=");
+                if (at != -1 && rest.indexOf("; ", at + 2) == -1 && rest.indexOf("; R error=") < at) {
+                    f.put(key, rest.substring(at + key.length() + 3));
+                    rest = rest.substring(0, at);
+                    cut = true;
+                }
+            }
+        }
+        int is = rest.indexOf("; sequence="), it = rest.indexOf("; stage=", is + 1), ir = rest.indexOf("; reason=", it + 1);
+        int ic = rest.indexOf("; call=", ir + 1), ib = rest.lastIndexOf("; block="), ie = rest.lastIndexOf("; R error=");
+        if (is == -1 || it < is || ir < it || ic < ir || ib < ic || ie < ib) return null;
+        f.put("exit", rest.substring(head.length(), is));
+        f.put("sequence", rest.substring(is + 11, it));
+        f.put("stage", rest.substring(it + 8, ir));
+        f.put("reason", rest.substring(ir + 9, ic));
+        f.put("call", rest.substring(ic + 7, ib));
+        f.put("block", rest.substring(ib + 8, ie));
+        f.put("R error", rest.substring(ie + 10));
+        return f;
+    }
+
     /*A run that fails: it ends by itself with exit 1 after the given number of evaluations,
     with one failure line in the fixed format. A reason that ends in * is the start of the
     reason, and a block given as * is any block. rerror null means the field reads none; otherwise the field starts with "Error"
@@ -1565,14 +1756,20 @@ public class Issue4165MakeNullRuns {
     error may hold, or null.*/
     static void failed(final Run r, final int evaluations, final String stage, final String reason, final String call,
                        final String block, final String rerror, final String alsoOnStderr) {
+        failed(1, r, evaluations, stage, reason, call, block, rerror, alsoOnStderr);
+    }
+
+    /*The same for a failure with another exit status: 3 for a file that could not be written.*/
+    static void failed(final int code, final Run r, final int evaluations, final String stage, final String reason, final String call,
+                       final String block, final String rerror, final String alsoOnStderr) {
         check(r, "the run ends by itself, inside the time allowed", new Test() {
             public String run() {
                 return r.endedByItself ? null : ending(r);
             }
         });
-        check(r, "exit status 1", new Test() {
+        check(r, "exit status " + code, new Test() {
             public String run() {
-                return r.endedByItself && r.exit == 1 ? null : ending(r);
+                return r.endedByItself && r.exit == code ? null : ending(r);
             }
         });
         check(r, "it ends after exactly " + evaluations + " evaluation" + (evaluations == 1 ? "" : "s"), new Test() {
@@ -1589,11 +1786,9 @@ public class Issue4165MakeNullRuns {
             public String run() {
                 if (r.failureLines().isEmpty()) return "no line";
                 String line = r.failureLines().get(0);
-                String head = "MAK FAILED exit=1; sequence=none; stage=" + stage + "; reason=";
-                if (!line.startsWith(head)) return line;
-                int ic = line.indexOf("; call=", head.length()), ib = line.lastIndexOf("; block="), ir = line.lastIndexOf("; R error=");
-                if (ic == -1 || ib < ic || ir < ib) return line;
-                String hasReason = line.substring(head.length(), ic), hasCall = line.substring(ic + 7, ib), hasBlock = line.substring(ib + 8, ir), hasError = line.substring(ir + 10);
+                Map<String, String> f = failureFields(line);
+                if (f == null || !f.get("exit").equals("" + code) || !f.get("sequence").equals("none") || !f.get("stage").equals(stage)) return line;
+                String hasReason = f.get("reason"), hasCall = f.get("call"), hasBlock = f.get("block"), hasError = f.get("R error");
                 boolean ok = reason.endsWith("*") ? hasReason.startsWith(reason.substring(0, reason.length() - 1)) : hasReason.equals(reason);
                 ok = ok && hasCall.equals(call == null ? "none" : call);
                 //a block given as * is any block: the test has no record of the blocks of a criterion that R does not score
@@ -1785,19 +1980,37 @@ public class Issue4165MakeNullRuns {
         r.chunked = spec.chunked;
         r.abs = spec.abs;
         r.outPrefix = spec.prefix;
+        r.nsamp = spec.nsamp;
         r.dir = new File(WORK, spec.name);
         if (!new File(r.dir, "tables").mkdirs()) throw new IllegalStateException("cannot create " + r.dir);
         if (spec.outIsFile)
             Files.write(new File(r.dir, "tables_out").toPath(), "in the way of the _out directory\n".getBytes(StandardCharsets.UTF_8));
+        for (Setup s : spec.setups) s.run(r.dir);
+        everything(r.dir, "", r.before);
+        Collections.sort(r.before);
         List<String> cmd = new ArrayList<String>(Arrays.asList(System.getProperty("java.home") + "/bin/java",
                 "-Djava.library.path=" + JRI_DIR, "-cp", CLASSES + File.pathSeparator + JAR + File.pathSeparator + JRI_DIR + "/JRI.jar", "Issue4165Launch",
                 "-source", TEST_DIR + "/fixture/inject_makenull.R", "-intxt", FIXTURES + "/expr_main.txt", "-inR", FIXTURES + "/expr_main.Rdata",
-                "-out", r.dir + "/tables/" + spec.prefix, "-gmin", "" + spec.gmin, "-gmax", "" + spec.gmax, "-emin", "3", "-emax", "6",
+                "-out", r.dir + "/tables/" + spec.prefix, "-gmin", "" + spec.gmin, "-gmax", "" + spec.gmax, "-emin", "" + spec.emin, "-emax", "" + spec.emax,
                 "-nsamp", "" + spec.nsamp, "-seed", "" + SEED));
         //the pipelines pass no -chunked, so the unchunked runs pass none either
         if (spec.chunked) cmd.addAll(Arrays.asList("-chunked", "T"));
         cmd.addAll(Arrays.asList("-crits", spec.crits));
         cmd.addAll(spec.args);
+        int first = cmd.indexOf("Issue4165Launch") + 1;
+        for (String[] p : spec.replaced) {
+            int at = cmd.subList(first, cmd.size()).indexOf(p[0]);
+            if (at == -1) throw new IllegalStateException("no option " + p[0] + " to replace");
+            if (p[1] == null) {
+                cmd.remove(first + at);
+                cmd.remove(first + at);
+            } else
+                cmd.set(first + at + 1, p[1].replace("{dir}", r.dir.getPath()));
+        }
+        if (spec.rawArgs != null) {
+            cmd = new ArrayList<String>(cmd.subList(0, first));
+            for (String a : spec.rawArgs) cmd.add(a.replace("{dir}", r.dir.getPath()));
+        }
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(r.dir);
         pb.environment().remove("CLASSPATH");
@@ -1829,6 +2042,8 @@ public class Issue4165MakeNullRuns {
         r.err = Files.readAllLines(err.toPath(), StandardCharsets.ISO_8859_1);
         inventory(r.dir, "", r.inventory);
         Collections.sort(r.inventory);
+        everything(r.dir, "", r.after);
+        Collections.sort(r.after);
         File log = new File(r.dir, "calls.tsv");
         if (log.isFile())
             for (String line : Files.readAllLines(log.toPath(), StandardCharsets.ISO_8859_1)) r.calls.add(call(line));
@@ -1842,6 +2057,17 @@ public class Issue4165MakeNullRuns {
         for (int a = 0; fs != null && a < fs.length; a++) {
             if (fs[a].isDirectory()) inventory(fs[a], prefix + fs[a].getName() + "/", into);
             else into.add(prefix + fs[a].getName());
+        }
+    }
+
+    /*every file and every directory under dir, by its path from there; a directory ends in a slash*/
+    static void everything(File dir, String prefix, List<String> into) {
+        File[] fs = dir.listFiles();
+        for (int a = 0; fs != null && a < fs.length; a++) {
+            if (fs[a].isDirectory()) {
+                into.add(prefix + fs[a].getName() + "/");
+                everything(fs[a], prefix + fs[a].getName() + "/", into);
+            } else into.add(prefix + fs[a].getName());
         }
     }
 
@@ -2091,6 +2317,13 @@ public class Issue4165MakeNullRuns {
     }
 
     /*the first 16 hexadecimal digits of the SHA-256 digest of the UTF-8 bytes of a text*/
+    /*n hexadecimal digits of the SHA-256 digest of the UTF-8 bytes of text, from its start*/
+    static String sha(String text, int n) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))) sb.append(String.format("%02x", b));
+        return sb.substring(0, n);
+    }
+
     static String sha16(String text) {
         try {
             StringBuilder hex = new StringBuilder();
