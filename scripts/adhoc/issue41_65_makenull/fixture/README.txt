@@ -53,14 +53,16 @@ direct_stats.R
     computes what the mean and SD code of MakeNull computes, for the chunked check below.
 
 What the tests record without changing it
-    All of this is so on every jar.
+    This is so on every jar.
     The chunked path computes a cell from the values of all cells so far, and it writes the
     median and the IQR into the tables named mean and sd, and the mean and SD into the tables
     named median and 0.5IQR. One check computes exactly that directly in R for a clean
     chunked run; the other chunked tables are compared between jars only.
     In a chunked run only the first criterion is sampled at the largest gene size, so the
     last column of the tables of every later criterion stays 0.
-    An unchunked run with no sample for a cell writes no table and ends with exit 0
-    (issue 108).
-    A table whose file name is too long for the file system is not written, and the run goes
-    on and ends with exit 0 (issue 77).
+
+What changed with issue 77
+    Two things these tests used to record are now refused at start-up, and the tests expect
+    that: fewer than two samples for a cell (issue 108), and a prefix that makes the name of
+    a table too long for the file system (issue 77). The tests of those issues are in
+    ../../issue77_makenull_inputs.
