@@ -686,6 +686,25 @@ public class Issue4165MakeNullRuns {
         });
         OUT.println("OBSERVED an unchunked run with one sample for a cell (-nsamp 1): " + ending(oneSample) + ", NaN in the table named sd: " + nanIn(oneSample.table("MSER", "sd")) +
                 ", failure lines " + oneSample.failureLines().size());
+        //the same on the chunked path, where the first cell is summarised as soon as it is scored
+        final Run oneSampleC = run(new Spec("one-sample-chunked", "MSER").chunked().samples(1));
+        failed(oneSampleC, 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
+                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
+        reportIs(oneSampleC, "failed", new String[0]);
+        leaves(oneSampleC, new String[0], cleanC);
+        //and for a criterion that R does not score, whose summaries have their own code
+        final Run oneSampleFeat = run(new Spec("one-sample-unchunked-feat", "feat").samples(1).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
+        failed(oneSampleFeat, 0, "MakeNull, criterion feat, genes 3, experiments 6, sample none, redraws in the cell 0",
+                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
+        check(oneSampleFeat, "the files of its median pass stay: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
+            public String run() {
+                List<String> here = oneSampleFeat.files();
+                here.remove("tables_out/" + oneSampleFeat.report().getName());
+                List<String> expected = Arrays.asList("tables/" + oneSampleFeat.table("feat", "0.5IQR").getName(), "tables/" + oneSampleFeat.table("feat", "median").getName(),
+                        "tables/null_feat_vals.txt", "tables_top/" + oneSampleFeat.top("feat").getName());
+                return here.equals(expected) ? null : here.toString();
+            }
+        });
 
         OUT.println("== the report: its name, and the first R error of a cell ==");
         final Run abs = run(new Spec("report-name-carries-abs", "MSER").absolute());
@@ -858,7 +877,7 @@ public class Issue4165MakeNullRuns {
     static void seedRule() {
         Run rule = new Run();
         rule.name = "seed-rule";
-        check(rule, "MakeNull seeds the redraw stream of a sample by the documented rule; at the sizes the pipelines use (2 to 50, 100 samples) no two samples of a criterion share a seed in the 48 bits java.util.Random uses; and the streams of the 100 samples of a cell do not start alike", new Test() {
+        check(rule, "MakeNull seeds the redraw stream of a sample by the documented rule; at the sizes the pipelines use (2 to 50, 100 samples) and at the ends of the range (0, 1, 65534 and 65535 in each field) no two samples of a criterion share a seed in the 48 bits java.util.Random uses; and the streams of the 100 samples of a cell do not start alike", new Test() {
             public String run() throws Exception {
                 java.lang.reflect.Method m = Class.forName("DataMining.MakeNull").getDeclaredMethod("redrawSeed", long.class, String.class, int.class, int.class, int.class);
                 m.setAccessible(true);
@@ -871,6 +890,18 @@ public class Issue4165MakeNullRuns {
                             if (s != ruleSeed(SEED, "MSER", genes, exps, ns)) return "genes " + genes + ", experiments " + exps + ", sample " + ns + ": " + s;
                             if (!seen.add(s & mask)) return "genes " + genes + ", experiments " + exps + ", sample " + ns + " shares its seed with an earlier sample";
                         }
+                //the ends of the range for which the rule promises distinct seeds
+                int[] ends = {0, 1, 65534, 65535};
+                int more = 0;
+                for (int genes : ends)
+                    for (int exps : ends)
+                        for (int ns : ends) {
+                            long s = (Long) m.invoke(null, SEED, "MSER", genes, exps, ns);
+                            if (s != ruleSeed(SEED, "MSER", genes, exps, ns)) return "genes " + genes + ", experiments " + exps + ", sample " + ns + ": " + s;
+                            if (!seen.add(s & mask)) return "genes " + genes + ", experiments " + exps + ", sample " + ns + " shares its seed with another sample";
+                            more++;
+                        }
+                if (seen.size() != 49 * 49 * 100 + more) return seen.size() + " seeds";
                 //the first numbers of java.util.Random are nearly the same for seeds that differ in the lowest bits only
                 java.util.HashSet<Integer> hundredths = new java.util.HashSet<Integer>(), sixteenths = new java.util.HashSet<Integer>();
                 for (int ns = 0; ns < 100; ns++) {
@@ -882,7 +913,7 @@ public class Issue4165MakeNullRuns {
                     return "the first numbers of the 100 streams of one cell fall into " + hundredths.size() + " of 100 intervals and take " + sixteenths.size() + " of 16 values";
                 if (((Long) m.invoke(null, SEED, "FEMR", 3, 3, 0)).equals((Long) m.invoke(null, SEED, "MSER", 3, 3, 0))) return "two criteria share a seed";
                 if (((Long) m.invoke(null, SEED + 1, "MSER", 3, 3, 0)).equals((Long) m.invoke(null, SEED, "MSER", 3, 3, 0))) return "two run seeds give the same seed";
-                return seen.size() == 49 * 49 * 100 ? null : seen.size() + " seeds";
+                return seen.size() == 49 * 49 * 100 + 64 ? null : seen.size() + " seeds";
             }
         });
     }
