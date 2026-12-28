@@ -209,6 +209,17 @@ public class MakeNull extends Program {
     String atCall;
     int[][] atBlock;
 
+    /*The stage field of a failure at start-up, before any criterion is worked on.*/
+    final static String START_UP = "MakeNull, start-up";
+    /*True once every input is checked and the output directories are ready. A run that fails
+    before that writes nothing: no redraw report and no other file.*/
+    boolean started = false;
+    /*The criteria the unchunked path passed by, in the order of the run. A criterion with nonull
+    in its label is scored without a null table, so the run owes none for it.*/
+    ArrayList passedBy = new ArrayList();
+    /*The labels as -crits gave them. AssignCrit shortens some.*/
+    String[] givenLabels;
+
 
     /**
      * @param args
@@ -230,6 +241,10 @@ public class MakeNull extends Program {
             System.out.println("datagenemax " + datagenemax + "\tdataexpmax " + dataexpmax);
             MoreArray.printArray(assignCrit.CRITindex);
 
+            //the last step of start-up. Until here the run has written nothing.
+            prepareOutputDirectories();
+            started = true;
+
             if (chunked)
                 doChunked();
             else
@@ -239,7 +254,7 @@ public class MakeNull extends Program {
             noCell();
             //the report is printed once, with the outcome it was written with
             String report = reportText("ok");
-            printReport(report, writeReport(report));
+            printReport(report, writeFinalReport(report));
 
             System.out.println("finished");
             System.exit(0);
@@ -251,8 +266,10 @@ public class MakeNull extends Program {
     /**
      * Ends a failed run: the redraw report with the outcome "failed", then the one exit path of
      * MAK (MinerFailure.exitProcess), which prints the failure line on standard error, ends R
-     * and exits with status 1. The criterion, the cell, the sample number and the redraw count
-     * of the cell are in the stage field of that line. If the report cannot be written, that is
+     * and exits with the status of the failure: 2 for a bad input, 3 for a file that could not
+     * be written, 1 for everything else. The criterion, the cell, the sample number and the
+     * redraw count of the cell are in the stage field of that line. A run that failed at
+     * start-up has written nothing and gets no report. If the report cannot be written, that is
      * said on standard error and the run ends in the same way. This method does not return.
      *
      * @param t what ended the run
@@ -270,16 +287,19 @@ public class MakeNull extends Program {
         } catch (Throwable e2) {
             //the failure line does not depend on the report
         }
-        //the report is printed once, after it was written or could not be
+        //A run that failed at start-up writes nothing, so it has no report.
+        //Otherwise the report is printed once, after it was written or could not be.
         String report = null, written = null;
-        try {
-            report = reportText("failed");
-            written = writeReport(report);
-        } catch (Throwable e2) {
+        if (started) {
             try {
-                System.err.println("MakeNull could not write its redraw report: " + MinerFailure.describe(e2));
-            } catch (Throwable e3) {
-                //the failure line does not depend on this one
+                report = reportText("failed");
+                written = writeReport(report);
+            } catch (Throwable e2) {
+                try {
+                    System.err.println("MakeNull could not write its redraw report: " + MinerFailure.describe(e2));
+                } catch (Throwable e3) {
+                    //the failure line does not depend on this one
+                }
             }
         }
         try {
@@ -375,12 +395,19 @@ public class MakeNull extends Program {
     }
 
     /**
-     * The redraw report of the run: the outcome on the first line, the column names on the
-     * second, then one row for each table cell that had a redraw, with the criterion, the gene
-     * size, the experiment size, the redraws after a block failure, the redraws after an
-     * undefined score and the first R error text of the cell: that of a block of the cell that
-     * R raised an error for, or that of the failure that ended the run in the cell
-     * (recordFailureError). A run with no redraw has the two first lines.
+     * The redraw report of the run. Four lines head it: the outcome; the number of samples for
+     * a cell; the criteria that were passed by because their label holds nonull, separated by
+     * commas, or none; and the column names. Then one row for each table cell that had a
+     * redraw, with the criterion, the gene size, the experiment size, the redraws after a block
+     * failure, the redraws after an undefined score, the share of the draws of the cell that
+     * were dropped, and the first R error text of the cell: that of a block of the cell that R
+     * raised an error for, or that of the failure that ended the run in the cell
+     * (recordFailureError). A run with no redraw has the four first lines.
+     * <p/>
+     * The share is the redraws of the row over the samples for a cell plus those redraws: every
+     * redraw is one dropped draw, and a cell is complete when it has its samples. It has four
+     * decimal places. In a failed run, the cell that ended it was not completed; its row holds
+     * the share for the redraws it had.
      *
      * @param outcome ok or failed
      * @return
@@ -388,13 +415,20 @@ public class MakeNull extends Program {
     private String reportText(String outcome) {
         StringBuffer text = new StringBuffer();
         text.append("outcome\t" + outcome + "\n");
-        text.append("criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tfirst_R_error\n");
+        text.append("samples_per_cell\t" + num_samples + "\n");
+        String passed = "";
+        for (int a = 0; a < passedBy.size(); a++)
+            passed += (a == 0 ? "" : ",") + passedBy.get(a);
+        text.append("criteria_passed_by\t" + (passedBy.size() == 0 ? "none" : passed) + "\n");
+        text.append("criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error\n");
         for (int a = 0; a < redrawCells.size(); a++) {
             String cell = (String) redrawCells.get(a);
             int[] counts = (int[]) redrawCounts.get(cell);
             String rerror = (String) redrawFirstError.get(cell);
+            int dropped = counts[BLOCK_FAILURE] + counts[UNDEFINED];
+            String share = String.format(Locale.ROOT, "%.4f", (double) dropped / (double) (num_samples + dropped));
             text.append(cell.substring(cell.indexOf("\t") + 1) + "\t" + counts[BLOCK_FAILURE] + "\t" + counts[UNDEFINED] +
-                    "\t" + (rerror == null ? "none" : rerror) + "\n");
+                    "\t" + share + "\t" + (rerror == null ? "none" : rerror) + "\n");
         }
         return text.toString();
     }
@@ -477,7 +511,8 @@ public class MakeNull extends Program {
 
     /**
      * Writes the report into the _out directory beside the output directory, not among the
-     * tables.
+     * tables. It is written to a temporary file and then renamed, like every file of a run,
+     * so a report under its final name is complete.
      *
      * @param text
      * @return the path of the file
@@ -487,13 +522,268 @@ public class MakeNull extends Program {
         if (output_path == null)
             throw new java.io.IOException("the output path is not known");
         String f = output_path + stdoutpath + reportName();
-        java.io.FileWriter out = new java.io.FileWriter(f);
-        try {
-            out.write(text);
-        } finally {
-            out.close();
-        }
+        StrictFile.write(text, f, tempPath(f));
         return f;
+    }
+
+    /**
+     * Writes the report of a run that had no failure. The report is a file the run owes, so a
+     * report that cannot be written ends the run with the status of a failed write.
+     *
+     * @param text
+     * @return the path of the file
+     */
+    private String writeFinalReport(String text) {
+        try {
+            return writeReport(text);
+        } catch (Exception e) {
+            throw new MinerFailure(MinerFailure.EXIT_OUTPUT_FAILED, null,
+                    "could not write the redraw report: " + MinerFailure.describe(e), null, null, null, e);
+        }
+    }
+
+    /**
+     * A failure at start-up that the input caused: a missing, unreadable or invalid argument
+     * or file, or an output directory that cannot be used. It ends the run with status 2.
+     *
+     * @param reason names the option or the file
+     * @param cause  or null
+     * @return
+     */
+    private static MinerFailure badInput(String reason, Throwable cause) {
+        return new MinerFailure(MinerFailure.EXIT_BAD_INPUT, START_UP, reason, null, null, null, cause);
+    }
+
+    /**
+     * Writes a file the run owes: to its temporary file (tempPath), checked, then renamed
+     * (StrictFile). A file that cannot be written ends the run with status 3 and a
+     * line that names it; no part of it stays under its final name.
+     *
+     * @param what the kind of file, for the failure line
+     * @param path
+     * @param text
+     */
+    private void writeOwed(String what, String path, String text) {
+        try {
+            StrictFile.write(text, path, tempPath(path));
+        } catch (Exception e) {
+            throw new MinerFailure(MinerFailure.EXIT_OUTPUT_FAILED, null,
+                    "could not write " + what + " " + path + ": " + MinerFailure.describe(e), null, null, null, e);
+        }
+    }
+
+    /**
+     * The temporary file of a file the run writes: in the same directory, named by 32
+     * hexadecimal digits of the SHA-256 digest of the final file name, and .part.
+     * <p/>
+     * The name must be one that InterPolateNulls does not take. It reads the directory of the
+     * tables and takes every file whose name, in upper case, holds a table label such as
+     * EXPR_MSER_MEDIAN; it does not look at the ending. A temporary file that kept the name of
+     * its table, left behind by a run that was killed, would be added into the table and
+     * counted as one more seed. A name of hexadecimal digits and .part holds no label, no
+     * "median" and no "0.5IQR", in any case of the letters. It is the same for one final name
+     * every time, so what a killed run left is replaced by the next run with that name, and
+     * it fits wherever a file name of 37 bytes fits.
+     *
+     * @param path the final path
+     * @return
+     */
+    final static String tempPath(String path) {
+        File f = new File(path);
+        String name = StrictFile.digest(f.getName(), 16) + StrictFile.PART;
+        String parent = f.getParent();
+        return parent == null ? name : new File(parent, name).getPath();
+    }
+
+    /**
+     * @param i the position of a criterion in the run
+     * @return true if the run passes it by: the unchunked path builds no null table for a
+     *         criterion with nonull in its label, in upper or lower case, because such a
+     *         criterion is scored without one. The chunked path passes none by.
+     */
+    private boolean isPassedBy(int i) {
+        return !chunked && SELECT_CRIT_LABELS[i].toLowerCase().indexOf("nonull") != -1;
+    }
+
+    /**
+     * @param master the index of a criterion in MINER_STATIC.CRIT_LABELS, counted from 1
+     * @return true for the criteria that are sampled over the gene sizes only: feature,
+     *         interaction and TF
+     */
+    private static boolean isSpecialIndex(int master) {
+        return master == 166 || master == 167 || master == 41 || master == 40 || master == -10;
+    }
+
+    /**
+     * @param label   criterion
+     * @param kind    median, 0.5IQR, mean or sd
+     * @param special true for the tables of a special criterion on the unchunked path, whose
+     *                names carry no abs setting
+     * @return the path of a table
+     */
+    private String tablePath(String label, String kind, boolean special) {
+        return output_path + "/" + output_file_prefix + (special ? "_" : "_abs" + MoreArray.toString(this.use_abs, "") + "_") +
+                MINER_STATIC.EXPR_LABEL + "_" + label + "_" + kind + "_" + seed + ".txt";
+    }
+
+    /**
+     * @param label
+     * @param special as for tablePath
+     * @return the path of the ranking file of a criterion
+     */
+    private String rankingPath(String label, boolean special) {
+        return output_path + toppath + output_file_prefix + "_" + (special ? "" : "_abs" + MoreArray.toString(this.use_abs, "") + "_") +
+                MINER_STATIC.EXPR_LABEL + "_" + label + "_" + seed + "_top" + MAX_TOPLIST_LEN + ".txt";
+    }
+
+    /**
+     * @param label
+     * @return the path of the values file of a criterion, which the unchunked path writes
+     */
+    private String valuesPath(String label) {
+        return outf + "_" + label + "_vals.txt";
+    }
+
+    /**
+     * Refuses at start-up a prefix that makes the name of a file the run owes longer than a
+     * file system takes. Every such name is known before the first block is scored: the
+     * values file, the four tables and the ranking file of each criterion that is not passed
+     * by. Refusing here costs no computed table, and no run ends with some of its files.
+     */
+    private void checkOutputNames() {
+        String[] kinds = {"median", "0.5IQR", "mean", "sd"};
+        for (int i = 0; i < SELECT_CRIT_LABELS.length; i++) {
+            if (isPassedBy(i))
+                continue;
+            String label = SELECT_CRIT_LABELS[i];
+            boolean special = !chunked && isSpecialIndex(assignCrit.CRITindex[i]);
+            ArrayList paths = new ArrayList();
+            if (!chunked)
+                paths.add(valuesPath(label));
+            for (int k = 0; k < kinds.length; k++)
+                paths.add(tablePath(label, kinds[k], special));
+            paths.add(rankingPath(label, special));
+            for (int p = 0; p < paths.size(); p++) {
+                String name = new File((String) paths.get(p)).getName();
+                int bytes = StrictFile.nameBytes(name);
+                if (bytes > MAX_FILE_NAME)
+                    throw badInput("-out " + outf + ": the file name " + name + ", which the criterion " + label +
+                            " needs, has " + bytes + " bytes, and a file name can have " + MAX_FILE_NAME, null);
+            }
+        }
+    }
+
+    /**
+     * Creates the output directory, the directory of the ranking files and the directory of
+     * the report where they are missing, and checks that each is a directory that can be
+     * written. This is the last step of start-up, so a run with a bad input creates none.
+     */
+    private void prepareOutputDirectories() {
+        String[] axdirs = {"", toppath, stdoutpath};
+        //first what can be seen without creating anything: something else at the place of a
+        //directory, or a directory that is there and cannot be written
+        for (int i = 0; i < axdirs.length; i++) {
+            File dir = new File(output_path + axdirs[i]);
+            if (dir.exists() && !dir.isDirectory())
+                throw badInput("-out " + outf + ": the output directory " + dir.getPath() + " is not a directory", null);
+            if (dir.isDirectory() && !dir.canWrite())
+                throw badInput("-out " + outf + ": the output directory " + dir.getPath() + " cannot be written", null);
+        }
+        for (int i = 0; i < axdirs.length; i++) {
+            File dir = new File(output_path + axdirs[i]);
+            if (!dir.exists())
+                dir.mkdir();
+            if (!dir.isDirectory())
+                throw badInput("-out " + outf + ": the output directory " + dir.getPath() + " cannot be created", null);
+            if (!dir.canWrite())
+                throw badInput("-out " + outf + ": the output directory " + dir.getPath() + " cannot be written", null);
+        }
+    }
+
+    /**
+     * The text of a table as DelimFile.write(String[][], file, xlabels, ylabels, "\t", null,
+     * null) writes it, byte for byte: the column labels after a tab, then each row after its
+     * label.
+     *
+     * @param a
+     * @param xlabels
+     * @param ylabels
+     * @return
+     */
+    private static String tableText(String[][] a, String[] xlabels, String[] ylabels) {
+        StringBuffer out = new StringBuffer();
+        if (xlabels != null) {
+            out.append("\t");
+            for (int j = 0; j < xlabels.length; j++)
+                out.append(xlabels[j] + (j < xlabels.length - 1 ? "\t" : "\n"));
+        }
+        for (int i = 0; i < a.length; i++) {
+            if (ylabels != null)
+                out.append(ylabels[i] + "\t");
+            for (int j = 0; j < a[i].length; j++)
+                out.append(a[i][j] + (j < a[i].length - 1 ? "\t" : "\n"));
+        }
+        return out.toString();
+    }
+
+    /**
+     * The text of the table of a special criterion as DelimFile.write(String[], file, xlabels,
+     * null, "\t", null, null) writes it, byte for byte: the column labels after a tab, then
+     * the values on one line.
+     *
+     * @param a
+     * @param xlabels
+     * @return
+     */
+    private static String tableText(String[] a, String[] xlabels) {
+        StringBuffer out = new StringBuffer();
+        if (xlabels != null) {
+            out.append("\t");
+            for (int j = 0; j < xlabels.length; j++)
+                out.append(xlabels[j] + (j < xlabels.length - 1 ? "\t" : "\n"));
+        }
+        for (int i = 0; i < a.length; i++)
+            out.append(a[i] + (i < a.length - 1 ? "\t" : "\n"));
+        return out.toString();
+    }
+
+    /**
+     * The text of a values file as DelimFile.write(ArrayList[][], file, "\t") writes it, byte
+     * for byte: one line for each cell, with its two positions and its values.
+     *
+     * @param a
+     * @return
+     */
+    private static String valuesText(ArrayList[][] a) {
+        String newline = System.getProperty("line.separator");
+        StringBuffer out = new StringBuffer();
+        for (int i = 0; i < a.length; i++) {
+            for (int j = 0; j < a[0].length; j++) {
+                double[] cur = MoreArray.ArrayListtoDouble(a[i][j]);
+                if (cur.length > 0)
+                    out.append(i + "\t" + j + "\t" + MoreArray.toString(cur, "\t") + newline);
+                else
+                    out.append(i + "\t" + j + newline);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * The text of the values file of a special criterion as DelimFile.write(ArrayList[], file,
+     * "\t") writes it, byte for byte: every value followed by a tab, sample by sample, on one
+     * line that is not ended.
+     *
+     * @param a
+     * @return
+     */
+    private static String valuesText(ArrayList[] a) {
+        StringBuffer out = new StringBuffer();
+        for (int j = 0; j < a[0].size(); j++) {
+            for (int i = 0; i < a.length; i++)
+                out.append(a[i].get(j) + "\t");
+        }
+        return out.toString();
     }
 
     /**
@@ -645,7 +935,7 @@ public class MakeNull extends Program {
             atCriterion = curCRITlabel;
             noCell();
 
-            if (curCRITlabel.toLowerCase().indexOf("nonull") == -1) {
+            if (!isPassedBy(CRIT_IND)) {
                 //if (curCRITlabel.indexOf("LARS") == -1) {
                 System.out.println("CRIT_MASTER_IND " + CRIT_IND + "\t" + CRIT_MASTER_IND + "\t" + curCRITlabel);
                 System.out.println("curCRITlabel :" + curCRITlabel + ":\t" +
@@ -657,6 +947,10 @@ public class MakeNull extends Program {
                     doSummaryStatSpecial();
                 else
                     doSummaryStat();
+            } else {
+                //no null table is owed for this criterion; the report names it
+                passedBy.add(curCRITlabel);
+                System.out.println("passed by, no null table is owed: " + curCRITlabel);
             }
             //} else
             //    System.out.println("omitting LARS criteria");
@@ -700,7 +994,11 @@ public class MakeNull extends Program {
     private void init(String[] args) {
         MoreArray.printArray(args);
 
-        options = MapArgOptions.maptoMap(args, valid_args);
+        try {
+            options = MapArgOptions.maptoMap(args, valid_args);
+        } catch (RuntimeException e) {
+            throw badInput("the arguments cannot be read; the last option may have no value: " + MinerFailure.describe(e), e);
+        }
 
         if (options.get("-source") != null) {
             Rcodepath = (String) options.get("-source");
@@ -721,38 +1019,25 @@ public class MakeNull extends Program {
             outf = (String) options.get("-out");
         }
         if (options.get("-gmin") != null) {
-            genemin = Integer.parseInt((String) options.get("-gmin"));
+            genemin = wholeNumber("-gmin");
         }
         if (options.get("-gmax") != null) {
-            genemax = Integer.parseInt((String) options.get("-gmax"));
+            genemax = wholeNumber("-gmax");
         }
         if (options.get("-emin") != null) {
-            expmin = Integer.parseInt((String) options.get("-emin"));
+            expmin = wholeNumber("-emin");
         }
         if (options.get("-emax") != null) {
-            expmax = Integer.parseInt((String) options.get("-emax"));
+            expmax = wholeNumber("-emax");
         }
         if (options.get("-nsamp") != null) {
-            num_samples = Integer.parseInt((String) options.get("-nsamp"));
+            num_samples = wholeNumber("-nsamp");
             int i = (int) ((double) num_samples / 10.0);
             if (i > 0)
                 MAX_TOPLIST_LEN = i;
         }
-        if (options.get("-inTF") != null) {
-            TFtargetmap = InitRandVar.loadTFranks((String) options.get("-inTF"));
-            System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
-            //System.out.println("TFtargetmap.ylabels " + MoreArray.toString(TFtargetmap.ylabels, ","));
-        }
-        if (options.get("-genes") != null) {
-            String[][] sarray = TabFile.readtoArray((String) options.get("-genes"));
-            int col = 2;
-
-            System.out.println("gene_labels " + col + "\t" + MoreArray.toString(sarray[1]));
-            gene_labels = MoreArray.replaceAll(MoreArray.extractColumnStr(sarray, col), "\"", "");
-            System.out.println("gene_labels " + gene_labels.length + "\t" + MoreArray.toString(gene_labels, ","));
-        }
         if (options.get("-seed") != null) {
-            seed = Integer.parseInt((String) options.get("-seed"));
+            seed = wholeNumber("-seed");
         }
         if (options.get("-abs") != null) {
             String s = (String) options.get("-abs");
@@ -763,10 +1048,17 @@ public class MakeNull extends Program {
             } else if (s.equalsIgnoreCase("F") || s.equalsIgnoreCase("false") ||
                     s.equalsIgnoreCase("n") || s.equalsIgnoreCase("no")) {
                 use_abs = MoreArray.initArray(3, 0);
-            } else if (s != null) {
-                if (s.indexOf(",") != -1) {
-                    use_abs = MoreArray.ArrayListtoInt(MoreArray.convtoArrayList(s.split(",")));
-                }
+            } else {
+                //Anything else is a list of exactly three values of 0 or 1. A list of another
+                //length, or with another value, used to be taken as it was, and a single
+                //value used to leave the default in place without a message.
+                String[] parts = s.split(",", -1);
+                boolean three = parts.length == 3;
+                for (int a = 0; three && a < parts.length; a++)
+                    three = parts[a].equals("0") || parts[a].equals("1");
+                if (!three)
+                    throw badInput("-abs " + s + ": it takes T, F or three values of 0 or 1 separated by commas, such as 0,1,0", null);
+                use_abs = new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2])};
                 System.out.println("use_abs ar " + MoreArray.toString(use_abs));
             }
         }
@@ -812,27 +1104,116 @@ public class MakeNull extends Program {
             }
         }
 
-        //create dirs if necessary
-        String[] axdirs = {"", toppath, stdoutpath};
+        //From here on: the checks of the input, in three steps. First what the arguments alone
+        //show, then that every input file is there, then the files themselves. Nothing is
+        //written before the last check has passed (prepareOutputDirectories); a failure ends
+        //the run with status 2 and a line that names the option or the file.
+        if (Rcodepath == null)
+            throw badInput("-source is missing: the R methods file", null);
+        if (inputtxt == null)
+            throw badInput("-intxt is missing: the expression matrix as text", null);
+        if (inputR == null)
+            throw badInput("-inR is missing: the expression matrix as an R data file", null);
+        if (outf == null)
+            throw badInput("-out is missing: the output directory and prefix", null);
+
+        //with fewer than two samples a cell has no standard deviation, and with none no value
+        if (num_samples < 2)
+            throw badInput("-nsamp " + num_samples + ": a cell needs at least 2 samples", null);
+
+        if (genemin < 1 || expmin < 1)
+            throw badInput("-gmin " + genemin + " -emin " + expmin + ": the smallest size is 1", null);
+        //a range of 1 or 2 gives a sampling step of 0, with which initSampling never ends
+        if (genemax - genemin < 3)
+            throw badInput("-gmin " + genemin + " -gmax " + genemax + ": the gene sizes must span at least 3", null);
+        if (expmax - expmin < 3)
+            throw badInput("-emin " + expmin + " -emax " + expmax + ": the experiment sizes must span at least 3", null);
+
+        System.out.println("SELECT_CRIT_LABELS");
+        MoreArray.printArray(SELECT_CRIT_LABELS);
+        if (SELECT_CRIT_LABELS == null || SELECT_CRIT_LABELS.length == 0)
+            throw badInput("-crits is missing: there is no criterion to build a null table for", null);
+        givenLabels = (String[]) SELECT_CRIT_LABELS.clone();
+        assignCrit = new AssignCrit(SELECT_CRIT_LABELS);
+        //AssignCrit gives a label it does not know the index 0, with which the run used to go
+        //on and write tables of zeros under that label
+        for (int i = 0; i < assignCrit.CRITindex.length; i++) {
+            if (assignCrit.CRITindex[i] == 0)
+                throw badInput("-crits " + options.get("-crits") + ": " +
+                        (givenLabels[i].length() == 0 ? "an empty criterion label" : "the criterion label " + givenLabels[i] + " is not known"), null);
+        }
+        //A criterion that is scored needs its input. Without a TF map the TF part stayed at
+        //zero, and without the gene labels the TF helper ended the process with status 0.
+        boolean needsTF = false;
+        for (int i = 0; i < assignCrit.CRITindex.length; i++) {
+            if (isPassedBy(i))
+                continue;
+            if (assignCrit.CRITTF[i] == 1) {
+                needsTF = true;
+                if (options.get("-inTF") == null)
+                    throw badInput("the criterion " + givenLabels[i] + " needs a TF map, and there is no -inTF", null);
+                if (options.get("-genes") == null)
+                    throw badInput("the criterion " + givenLabels[i] + " needs the gene labels, and there is no -genes", null);
+            }
+            if ((assignCrit.CRITindex[i] == 166 || assignCrit.CRITindex[i] == 167) && inputfeat == null)
+                throw badInput("the criterion " + givenLabels[i] + " needs a feature matrix, and there is no -infeat", null);
+        }
+
         int lastind = outf.lastIndexOf("/");
         output_path = outf.substring(0, lastind != -1 ? lastind : outf.length());
         output_file_prefix = outf.substring(lastind + 1);
-        for (int i = 0; i < axdirs.length; i++) {
-            File test = new File(output_path + axdirs[i]);
-            if (!test.exists() && !test.isDirectory()) {
-                test.mkdir();
-            }
-        }
+        checkOutputNames();
 
         System.out.println("init g " + genemin + "\t" + genemax);
         System.out.println("init e " + expmin + "\t" + expmax);
 
-        if (inputtxt != null) {
-            input_data = new SimpleMatrix(inputtxt);
+        inputFile("-source");
+        inputFile("-intxt");
+        inputFile("-inR");
+        inputFile("-infeat");
+        inputFile("-inTF");
+        inputFile("-genes");
+
+        if (options.get("-inTF") != null) {
+            String path = (String) options.get("-inTF");
+            try {
+                TFtargetmap = InitRandVar.loadTFranks(path);
+                System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
+            } catch (RuntimeException e) {
+                throw badInput("-inTF " + path + ": the file cannot be read as a TF map: " + MinerFailure.describe(e), e);
+            }
+            //System.out.println("TFtargetmap.ylabels " + MoreArray.toString(TFtargetmap.ylabels, ","));
+        }
+        if (options.get("-genes") != null) {
+            String path = (String) options.get("-genes");
+            try {
+                String[][] sarray = TabFile.readtoArray(path);
+                int col = 2;
+
+                System.out.println("gene_labels " + col + "\t" + MoreArray.toString(sarray[1]));
+                gene_labels = MoreArray.replaceAll(MoreArray.extractColumnStr(sarray, col), "\"", "");
+                System.out.println("gene_labels " + gene_labels.length + "\t" + MoreArray.toString(gene_labels, ","));
+            } catch (RuntimeException e) {
+                throw badInput("-genes " + path + ": the file cannot be read as gene labels: " + MinerFailure.describe(e), e);
+            }
         }
 
+        try {
+            input_data = new SimpleMatrix(inputtxt);
+        } catch (RuntimeException e) {
+            throw badInput("-intxt " + inputtxt + ": the file cannot be read as a matrix: " + MinerFailure.describe(e), e);
+        }
+        if (input_data.data == null || input_data.data.length == 0 || input_data.data[0] == null || input_data.data[0].length == 0)
+            throw badInput("-intxt " + inputtxt + ": the file holds no matrix", null);
+
         if (inputfeat != null) {
-            feat_data = new SimpleMatrixInt(inputfeat);
+            try {
+                feat_data = new SimpleMatrixInt(inputfeat);
+            } catch (RuntimeException e) {
+                throw badInput("-infeat " + inputfeat + ": the file cannot be read as a matrix: " + MinerFailure.describe(e), e);
+            }
+            if (feat_data.data == null || feat_data.data.length == 0 || feat_data.data[0] == null)
+                throw badInput("-infeat " + inputfeat + ": the file holds no matrix", null);
 
             System.out.println("read feat_data " + feat_data.data.length + "\t" + feat_data.data[0].length);
         }
@@ -851,7 +1232,8 @@ public class MakeNull extends Program {
 
         if (feat_data != null && datagenemax != feat_data.data.length) {
             System.out.println("expression and feature data gene axis do not match.");
-            System.exit(0);
+            throw badInput("-infeat " + inputfeat + ": the feature matrix has " + feat_data.data.length +
+                    " genes and the expression matrix of -intxt has " + datagenemax, null);
         }
 
         /*if (inter_data != null && datagenemax != inter_data.data.length) {
@@ -861,11 +1243,25 @@ public class MakeNull extends Program {
 
         if (genemax > datagenemax) {
             System.out.println("genemax > datagenemax " + genemax + " > " + datagenemax);
-            System.exit(0);
+            throw badInput("-gmax " + genemax + ": the expression matrix of -intxt has " + datagenemax + " genes", null);
         }
         if (expmax > dataexpmax) {
             System.out.println("expmax > dataexpmax " + expmax + " > " + dataexpmax);
-            System.exit(0);
+            throw badInput("-emax " + expmax + ": the expression matrix of -intxt has " + dataexpmax + " experiments", null);
+        }
+
+        //The TF helper looks up the label of every gene of a block. A missing label made it
+        //end the process with status 0; with a label for every gene it cannot get there.
+        if (needsTF) {
+            if (TFtargetmap == null || TFtargetmap.ylabels == null)
+                throw badInput("-inTF " + options.get("-inTF") + ": the TF map has no gene labels", null);
+            if (gene_labels == null || gene_labels.length < datagenemax)
+                throw badInput("-genes " + options.get("-genes") + ": it has " + (gene_labels == null ? 0 : gene_labels.length) +
+                        " gene labels and the expression matrix of -intxt has " + datagenemax + " genes", null);
+            for (int i = 0; i < datagenemax; i++) {
+                if (gene_labels[i] == null)
+                    throw badInput("-genes " + options.get("-genes") + ": gene " + (i + 1) + " has no label", null);
+            }
         }
 
         /*TODO disable this feature */
@@ -886,15 +1282,41 @@ public class MakeNull extends Program {
             SELECT_CRIT_LABELS = MoreArray.ArrayListtoString(ar);
         }*/
 
-        System.out.println("SELECT_CRIT_LABELS");
-        MoreArray.printArray(SELECT_CRIT_LABELS);
-        assignCrit = new AssignCrit(SELECT_CRIT_LABELS);
-
-
         neednull = new boolean[7];
         for (int i = 0; i < neednull.length; i++) {
             neednull[i] = false;
         }
+    }
+
+    /**
+     * @param option an option that was given and takes a whole number
+     * @return its value
+     */
+    private int wholeNumber(String option) {
+        String value = (String) options.get(option);
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw badInput(option + " " + value + ": it takes a whole number", e);
+        }
+    }
+
+    /**
+     * An input file that was given must be a regular file that can be read.
+     *
+     * @param option
+     */
+    private void inputFile(String option) {
+        String path = (String) options.get(option);
+        if (path == null)
+            return;
+        File f = new File(path);
+        if (!f.exists())
+            throw badInput(option + " " + path + ": there is no such file", null);
+        if (!f.isFile())
+            throw badInput(option + " " + path + ": it is not a regular file", null);
+        if (!f.canRead())
+            throw badInput(option + " " + path + ": the file cannot be read", null);
     }
 
     /**
@@ -918,17 +1340,29 @@ public class MakeNull extends Program {
      *
      */
     private void doSummaryStat() {
+        //a criterion with no value for any cell cannot have its tables: the run ends
         ArrayList retexp1 = meanAndSDExpCrit(true);
         if (retexp1 != null)
             output(retexp1, "median", "0.5IQR");
         else
-            System.out.println("ERROR no output for " + ("median" + "_0.5IQR"));
+            throw noValues("median and 0.5IQR");
 
         ArrayList retexp2 = meanAndSDExpCrit(false);
         if (retexp2 != null)
             output(retexp2, "mean", "sd");
         else
-            System.out.println("ERROR no output for " + ("mean" + "_sd"));
+            throw noValues("mean and sd");
+    }
+
+    /**
+     * @param tables the pair of tables that cannot be built
+     * @return the failure for a criterion that has no value for any cell. With at least two
+     *         samples for a cell, and every sample scored or the run ended, this is not
+     *         expected; it used to print a message and go on without the tables.
+     */
+    private MinerFailure noValues(String tables) {
+        return MinerFailure.score("no cell of the criterion has a value, so its tables named " + tables + " cannot be built",
+                null, null, null, null, null);
     }
 
     /**
@@ -958,13 +1392,13 @@ public class MakeNull extends Program {
         if (retexp1 != null)
             outputSpecial(retexp1, "median", "0.5IQR");
         else
-            System.out.println("ERROR no output for " + ("median" + "_0.5IQR"));
+            throw noValues("median and 0.5IQR");
 
         ArrayList retexp2 = meanAndSDExpCritSpecial(false);
         if (retexp2 != null)
             outputSpecial(retexp2, "mean", "sd");
         else
-            System.out.println("ERROR no output for " + ("mean" + "_sd"));
+            throw noValues("mean and sd");
     }
 
 
@@ -1192,27 +1626,21 @@ public class MakeNull extends Program {
      */
 
     private void output(ArrayList retexp, String mlabel, String vlabel) {
+        //every file is one the run owes: a write that fails ends the run (writeOwed)
         double[][] meanExpcrit = (double[][]) retexp.get(0);
-        String f1 = output_path + "/" + output_file_prefix + "_abs" + MoreArray.toString(this.use_abs, "") + "_" +
-                MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + mlabel + "_" + seed + ".txt";
-        TabFile.write(MoreArray.toString(meanExpcrit, "", ""), f1, genesteps_ind_str, expsteps_ind_str);
+        String f1 = tablePath(curCRITlabel, mlabel, false);
+        writeOwed("the table", f1, tableText(MoreArray.toString(meanExpcrit, "", ""), genesteps_ind_str, expsteps_ind_str));
         System.out.println("output " + f1);
 
         double[][] sdExpcrit = (double[][]) retexp.get(1);
-        String f3 = output_path + "/" + output_file_prefix + "_abs" + MoreArray.toString(this.use_abs, "") + "_" +
-                MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + vlabel + "_" + seed + ".txt";
-        TabFile.write(MoreArray.toString(sdExpcrit, "", ""), f3, genesteps_ind_str, expsteps_ind_str);
+        String f3 = tablePath(curCRITlabel, vlabel, false);
+        writeOwed("the table", f3, tableText(MoreArray.toString(sdExpcrit, "", ""), genesteps_ind_str, expsteps_ind_str));
         System.out.println("output " + f3);
 
-        try {
-            String f4 = output_path + toppath + output_file_prefix + "_" + "_abs" + MoreArray.toString(this.use_abs, "") + "_" +
-                    MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + seed + "_top" + MAX_TOPLIST_LEN + ".txt";
-            System.out.println("output " + f4);
-            String sftop100 = topNlist.toString(MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
-            util.TextFile.write(sftop100, f4);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        String f4 = rankingPath(curCRITlabel, false);
+        System.out.println("output " + f4);
+        String sftop100 = topNlist.toString(MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
+        writeOwed("the ranking file", f4, sftop100);
     }
 
     /**
@@ -1220,27 +1648,21 @@ public class MakeNull extends Program {
      */
 
     private void outputSpecial(ArrayList retexp, String mlabel, String vlabel) {
+        //every file is one the run owes: a write that fails ends the run (writeOwed)
         double[] meanExpcrit = (double[]) retexp.get(0);
-        String f1 = output_path + "/" + output_file_prefix + "_" +
-                MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + mlabel + "_" + seed + ".txt";
-        TabFile.write(MoreArray.toStringArray(meanExpcrit), f1, genesteps_ind_str, null);
+        String f1 = tablePath(curCRITlabel, mlabel, true);
+        writeOwed("the table", f1, tableText(MoreArray.toStringArray(meanExpcrit), genesteps_ind_str));
         System.out.println("output special " + f1);
 
         double[] sdExpcrit = (double[]) retexp.get(1);
-        String f3 = output_path + "/" + output_file_prefix + "_" +
-                MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + vlabel + "_" + seed + ".txt";
-        TabFile.write(MoreArray.toStringArray(sdExpcrit), f3, genesteps_ind_str, null);
+        String f3 = tablePath(curCRITlabel, vlabel, true);
+        writeOwed("the table", f3, tableText(MoreArray.toStringArray(sdExpcrit), genesteps_ind_str));
         System.out.println("output special " + f3);
 
-        try {
-            String f4 = output_path + toppath + output_file_prefix + "_" +
-                    MINER_STATIC.EXPR_LABEL + "_" + curCRITlabel + "_" + seed + "_top" + MAX_TOPLIST_LEN + ".txt";
-            System.out.println("output special " + f4 + "\t" + topNlist.size());
-            String sftop100 = topNlist.toString(MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
-            util.TextFile.write(sftop100, f4);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        String f4 = rankingPath(curCRITlabel, true);
+        System.out.println("output special " + f4 + "\t" + topNlist.size());
+        String sftop100 = topNlist.toString(MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
+        writeOwed("the ranking file", f4, sftop100);
     }
 
     /**
@@ -2160,9 +2582,9 @@ public class MakeNull extends Program {
         ArrayList ret = new ArrayList();
 
         if (passed > 0) {
-            String f = outf + "_" + curCRITlabel + "_vals.txt";
+            String f = valuesPath(curCRITlabel);
             System.out.println("meanAndSDExpCrit attempting to write value file " + f);
-            TabFile.write(critvals, f, "\t");
+            writeOwed("the values file", f, valuesText(critvals));
 
             double[][] mean = new double[expsteps_ind.length][genesteps_ind.length];
             double[][] sd = new double[expsteps_ind.length][genesteps_ind.length];
@@ -2335,9 +2757,9 @@ public class MakeNull extends Program {
         ArrayList ret = new ArrayList();
         if (passed > 0) {
             //if (storeVals) {
-            String f = outf + "_" + curCRITlabel + "_vals.txt";
+            String f = valuesPath(curCRITlabel);
             System.out.println("meanAndSDExpCritSpecial attempting to write value file " + f);
-            TabFile.write(critvals, f, "\t");
+            writeOwed("the values file", f, valuesText(critvals));
             //}
 
             double[] mean = new double[genesteps_ind.length];
@@ -2398,7 +2820,7 @@ public class MakeNull extends Program {
         System.out.println("RunMinerBack standard: Rengine created, waiting for R");
         if (!Rengine.waitForR()) {
             System.out.println("RunMinerBack standard: Cannot load R");
-            System.exit(1);
+            throw new MinerFailure(MinerFailure.EXIT_RUN_FAILED, START_UP, "R cannot be loaded", null, null, null, null);
         } else {
             System.out.println("RunMinerBack standard: R started");
         }
@@ -2420,20 +2842,39 @@ public class MakeNull extends Program {
         System.out.println("R: " + s01aaa);
         System.out.println(Rexpr = Rengine.eval(s01aaa));*/
 
+        //R returns nothing for a call that raised an error: the two files and the data object
+        //are inputs, so a failure here is a bad input
         String s02 = "source(\"" + Rcodepath + "\")";
         System.out.println("R: " + s02);
         System.out.println(Rexpr = Rengine.eval(s02));
+        if (Rexpr == null)
+            throw badInput("-source " + Rcodepath + ": R could not read the file: " + lastRError(), null);
 
         String s04 = "load(\"" + inputR + "\")";
         System.out.println("R: " + s04);
         System.out.println(Rexpr = Rengine.eval(s04));
+        if (Rexpr == null)
+            throw badInput("-inR " + inputR + ": R could not load the file: " + lastRError(), null);
 
+        //The test used to compare the printed form of the result with the text data.frame,
+        //which it never equals, so a data frame was not refused.
         String s04test = "class(expr_data)";
-        String testresult = (Rexpr = Rengine.eval(s04test)).toString();
-        if (testresult.equals("data.frame")) {
-            System.out.println("data object is a data.frame, should be matrix.");
-            System.exit(0);
+        Rexpr = Rengine.eval(s04test);
+        if (Rexpr == null)
+            throw badInput("-inR " + inputR + ": it holds no object named expr_data: " + lastRError(), null);
+        String[] classes = Rexpr.asStringArray();
+        String classtext = "";
+        for (int a = 0; classes != null && a < classes.length; a++) {
+            classtext += (a == 0 ? "" : ",") + classes[a];
+            if ("data.frame".equals(classes[a])) {
+                System.out.println("data object is a data.frame, should be matrix.");
+                throw badInput("-inR " + inputR + ": expr_data is a data frame, and a matrix is needed", null);
+            }
         }
+        Rexpr = Rengine.eval("as.integer(is.matrix(expr_data))");
+        int[] ismatrix = Rexpr == null ? null : Rexpr.asIntArray();
+        if (ismatrix == null || ismatrix.length != 1 || ismatrix[0] != 1)
+            throw badInput("-inR " + inputR + ": expr_data is not a matrix (class " + classtext + ")", null);
 
         /*String s9 = "library(polspline)";
         System.out.println("R: " + s9);
@@ -2487,12 +2928,15 @@ public class MakeNull extends Program {
                     "<-nsamp num_samples>\n" +
                     "<-genes OPTIONAL gene labels>\n" +
                     "<-seed OPTIONAL random seed>\n" +
-                    "<-abs OPTIONAL binary abs/noabs 1/0 default 0=noabs>\n" +
+                    "<-abs OPTIONAL T, F or three values of 0 or 1 such as 0,1,0; default F>\n" +
                     "<-chunked T/F>\n" +
                     "<-frxnsign T/F>\n" +
                     "<-crits MAK bicluster coherence criterion>\n" +
                     "<-debug OPTIONAL>"
             );
+            //a wrong number of arguments is a bad input: the usage text, then the failing status
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_BAD_INPUT, START_UP,
+                    "MakeNull takes 22 to 36 arguments and was given " + args.length, null, null, null, null));
         }
     }
 }
