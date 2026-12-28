@@ -1,12 +1,14 @@
 package util;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 
 /**
@@ -33,6 +35,15 @@ import java.security.MessageDigest;
  * names would then take it. The caller knows what reads its directory, so it can give the
  * temporary file itself, with a name no such reader matches. A caller that gives none gets
  * partName, which keeps the final name and ends it in .part.
+ * <p/>
+ * One temporary name is for one writer at a time: two processes that write through the same
+ * temporary file at once can each find the other's bytes there, or no file to rename.
+ * <p/>
+ * Links. The temporary path is never followed: a symbolic link there, like anything else
+ * that is neither absent nor a regular file, is refused and left as it is, so nothing is
+ * written into a file elsewhere. A symbolic link at the final path is replaced by the file,
+ * as a regular file there is; the file it pointed to is not touched. When a write returns,
+ * the final path is a regular file and not a link.
  */
 public final class StrictFile {
 
@@ -58,8 +69,8 @@ public final class StrictFile {
     /**
      * Writes text to path: to the temporary file first, then renamed. When this returns, path
      * is a regular file that holds the whole text. When it throws, path is as it was before
-     * the call (absent, or the older file) and the temporary file is removed; if it could not
-     * be removed, the message says that too.
+     * the call (absent, or the older file) and the temporary file this call wrote is removed;
+     * if it could not be removed, the message says that too.
      *
      * @param text
      * @param path
@@ -69,17 +80,13 @@ public final class StrictFile {
      *                     names the step and the file
      */
     public final static void write(String text, String path, String part) throws IOException {
-        File temp = null;
+        //writePart removes what it wrote when it fails; a failed check or rename is covered here
+        File temp = writePart(text, path, part);
         try {
-            temp = writePart(text, path, part);
             checkTarget(path);
             rename(temp, path);
         } catch (IOException e) {
-            //writePart removes what it wrote; this covers a failed check or rename
-            File left = temp != null ? temp : null;
-            if (left != null && left.isFile() && !left.delete())
-                throw new IOException(e.getMessage() + "; delete " + left.getPath() + ": the temporary file could not be removed", e);
-            throw e;
+            throw afterRemoving(temp, e);
         }
     }
 
@@ -103,21 +110,36 @@ public final class StrictFile {
      * @param path the final path; nothing is written there
      * @param part the temporary file
      * @return the temporary file, complete
-     * @throws IOException when it could not be opened, written, closed or checked; what was
-     *                     written is then removed
+     * @throws IOException when something that is not a regular file is at the temporary path
+     *                     (it is left as it is), when the temporary path is the final path,
+     *                     or when the file could not be opened, written, closed or checked.
+     *                     A file that was opened here is then removed; one that could not
+     *                     be opened is left; a removal that fails is named in the message
      */
     public final static File writePart(String text, String path, String part) throws IOException {
         File temp = new File(part);
+        Path p = temp.toPath();
         if (text == null)
             throw new IOException("write " + part + ": there is no text for " + path);
-        if (temp.isDirectory())
+        //what is at the temporary path is looked at without following a link
+        if (Files.isSymbolicLink(p))
+            throw new IOException("open " + part + ": a symbolic link is in the way of the temporary file");
+        if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("open " + part + ": a directory is in the way of the temporary file");
+        if (Files.exists(p, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("open " + part + ": something that is not a regular file is in the way of the temporary file");
+        if (sameFile(temp, new File(path)))
+            throw new IOException("open " + part + ": the temporary file is the final file " + path);
         byte[] data = text.getBytes();
-        FileOutputStream out = null;
-        boolean done = false;
+        java.io.OutputStream out = null;
+        //only a file that was opened here is removed after a failure
+        boolean opened = false;
         try {
             try {
-                out = new FileOutputStream(temp);
+                //the open does not follow a link either, should one appear after the test above
+                out = Files.newOutputStream(p, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                        StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                opened = true;
             } catch (IOException e) {
                 throw failed("open", part, e);
             }
@@ -127,29 +149,65 @@ public final class StrictFile {
             } catch (IOException e) {
                 throw failed("write", part, e);
             }
-            FileOutputStream closing = out;
+            java.io.OutputStream closing = out;
             out = null;
             try {
                 closing.close();
             } catch (IOException e) {
                 throw failed("close", part, e);
             }
-            if (!temp.isFile() || temp.length() != data.length)
+            if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) || temp.length() != data.length)
                 throw new IOException("check " + part + ": the temporary file holds " +
-                        (temp.isFile() ? "" + temp.length() : "no") + " bytes of the " + data.length + " written");
-            done = true;
-        } finally {
+                        (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) ? "" + temp.length() : "no") + " bytes of the " + data.length + " written");
+        } catch (IOException e) {
             if (out != null) {
                 try {
                     out.close();
-                } catch (IOException e) {
+                } catch (IOException e2) {
                     //the first failure is the one that is thrown
                 }
             }
-            if (!done)
-                remove(temp);
+            throw opened ? afterRemoving(temp, e) : e;
         }
         return temp;
+    }
+
+    /**
+     * @param a
+     * @param b
+     * @return true if the two paths name one file: the same path once links in its
+     *         directories are resolved, or two names of one file that is there
+     */
+    private final static boolean sameFile(File a, File b) {
+        try {
+            if (a.getCanonicalFile().equals(b.getCanonicalFile()))
+                return true;
+        } catch (IOException e) {
+            //the paths are compared as files below
+        }
+        try {
+            return Files.isSameFile(a.toPath(), b.toPath());
+        } catch (IOException e) {
+            //one of them is not there, so they are not one file
+            return false;
+        }
+    }
+
+    /**
+     * Removes a temporary file that this class wrote, after a failure.
+     *
+     * @param temp
+     * @param e    the failure
+     * @return e, or, when the temporary file could not be removed, a failure whose message
+     *         says that too, after the message of e
+     */
+    private final static IOException afterRemoving(File temp, IOException e) {
+        try {
+            delete(temp);
+            return e;
+        } catch (IOException e2) {
+            return new IOException(e.getMessage() + "; " + e2.getMessage(), e);
+        }
     }
 
     /**
@@ -167,7 +225,9 @@ public final class StrictFile {
     /**
      * Renames a temporary file to its final path, in one step where the file system can. A
      * directory at the final path is refused here as well as in checkTarget, also an empty
-     * one, which a move that replaces would take the place of.
+     * one, which a move that replaces would take the place of. A symbolic link at the final
+     * path is replaced, not followed. Afterwards the final path is a regular file and not a
+     * link.
      *
      * @param part
      * @param path
@@ -189,7 +249,7 @@ public final class StrictFile {
         } catch (IOException e) {
             throw failed("rename", what, e);
         }
-        if (!target.isFile())
+        if (!Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS))
             throw new IOException("rename " + what + ": the target is not a regular file afterwards");
     }
 
@@ -200,13 +260,18 @@ public final class StrictFile {
      * @throws IOException when it is there and could not be deleted
      */
     public final static void delete(File part) throws IOException {
-        if (part.isFile() && !part.delete())
-            throw new IOException("delete " + part.getPath() + ": the temporary file could not be removed");
+        try {
+            //a link is not followed: what is at the path is what is removed
+            Files.deleteIfExists(part.toPath());
+        } catch (IOException e) {
+            throw new IOException("delete " + part.getPath() + ": the temporary file could not be removed: " + e, e);
+        }
     }
 
     /**
-     * Removes a temporary file, if it is one, after a failure that is already being reported.
-     * It does not throw.
+     * Removes a temporary file for a caller that is already reporting another failure and
+     * does not want to hear of this one. It does not throw. write and writePart do not use
+     * it: they name a removal that failed in their message.
      *
      * @param part
      */

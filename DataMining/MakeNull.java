@@ -406,8 +406,10 @@ public class MakeNull extends Program {
      * <p/>
      * The share is the redraws of the row over the samples for a cell plus those redraws: every
      * redraw is one dropped draw, and a cell is complete when it has its samples. It has four
-     * decimal places. In a failed run, the cell that ended it was not completed; its row holds
-     * the share for the redraws it had.
+     * decimal places. In a failed run, the cell in which sampling stopped was not completed
+     * and has the word incomplete in place of a share; its redraw counts, and the sample
+     * number and the redraws in the failure line, say how far it got. Every other row is a
+     * completed cell and has its number.
      *
      * @param outcome ok or failed
      * @return
@@ -427,6 +429,11 @@ public class MakeNull extends Program {
             String rerror = (String) redrawFirstError.get(cell);
             int dropped = counts[BLOCK_FAILURE] + counts[UNDEFINED];
             String share = String.format(Locale.ROOT, "%.4f", (double) dropped / (double) (num_samples + dropped));
+            //The cell in which a failed run stopped sampling has fewer samples than a cell
+            //is to have, possibly none, so it has no share. A failure in a summary or a
+            //write comes after sampling, when the run is at no sample.
+            if (outcome.equals("failed") && atGenes != -1 && atSample != -1 && cell.equals(cellKey(atGenes, atExps)))
+                share = "incomplete";
             text.append(cell.substring(cell.indexOf("\t") + 1) + "\t" + counts[BLOCK_FAILURE] + "\t" + counts[UNDEFINED] +
                     "\t" + share + "\t" + (rerror == null ? "none" : rerror) + "\n");
         }
@@ -543,6 +550,15 @@ public class MakeNull extends Program {
     }
 
     /**
+     * @return R's last error message after a colon, to end a reason with, or nothing when R
+     *         gave no message
+     */
+    private String rSays() {
+        String rerror = lastRError();
+        return rerror == null ? "" : ": " + rerror;
+    }
+
+    /**
      * A failure at start-up that the input caused: a missing, unreadable or invalid argument
      * or file, or an output directory that cannot be used. It ends the run with status 2.
      *
@@ -573,24 +589,40 @@ public class MakeNull extends Program {
     }
 
     /**
-     * The temporary file of a file the run writes: in the same directory, named by 32
-     * hexadecimal digits of the SHA-256 digest of the final file name, and .part.
+     * @param path the final path of a file this run writes
+     * @return its temporary file, for the seed and the abs setting of this run
+     */
+    private String tempPath(String path) {
+        return tempPath(path, seed, MoreArray.toString(this.use_abs, ""));
+    }
+
+    /**
+     * The temporary file of a file a run writes: in the same directory, named by 32
+     * hexadecimal digits of a SHA-256 digest, and .part. The digest is taken over the final
+     * file name, a slash, the seed, a slash and the abs setting as the table names have it.
+     * <p/>
+     * The seed and the abs setting are in it because the values file has neither in its
+     * name: two runs with the same -out and another seed or abs setting write the same
+     * values file, and with a temporary name from the file name alone they would write
+     * through one temporary file at the same time.
      * <p/>
      * The name must be one that InterPolateNulls does not take. It reads the directory of the
      * tables and takes every file whose name, in upper case, holds a table label such as
      * EXPR_MSER_MEDIAN; it does not look at the ending. A temporary file that kept the name of
      * its table, left behind by a run that was killed, would be added into the table and
      * counted as one more seed. A name of hexadecimal digits and .part holds no label, no
-     * "median" and no "0.5IQR", in any case of the letters. It is the same for one final name
-     * every time, so what a killed run left is replaced by the next run with that name, and
-     * it fits wherever a file name of 37 bytes fits.
+     * "median" and no "0.5IQR", in any case of the letters. It is the same for one run every
+     * time, so what a killed run left is replaced when the run is made again, and it fits
+     * wherever a file name of 37 bytes fits.
      *
      * @param path the final path
+     * @param seed the seed of the run
+     * @param abs  the abs setting of the run, its three values with nothing between them
      * @return
      */
-    final static String tempPath(String path) {
+    final static String tempPath(String path, long seed, String abs) {
         File f = new File(path);
-        String name = StrictFile.digest(f.getName(), 16) + StrictFile.PART;
+        String name = StrictFile.digest(f.getName() + "/" + seed + "/" + abs, 16) + StrictFile.PART;
         String parent = f.getParent();
         return parent == null ? name : new File(parent, name).getPath();
     }
@@ -2848,20 +2880,20 @@ public class MakeNull extends Program {
         System.out.println("R: " + s02);
         System.out.println(Rexpr = Rengine.eval(s02));
         if (Rexpr == null)
-            throw badInput("-source " + Rcodepath + ": R could not read the file: " + lastRError(), null);
+            throw badInput("-source " + Rcodepath + ": R could not read the file" + rSays(), null);
 
         String s04 = "load(\"" + inputR + "\")";
         System.out.println("R: " + s04);
         System.out.println(Rexpr = Rengine.eval(s04));
         if (Rexpr == null)
-            throw badInput("-inR " + inputR + ": R could not load the file: " + lastRError(), null);
+            throw badInput("-inR " + inputR + ": R could not load the file" + rSays(), null);
 
         //The test used to compare the printed form of the result with the text data.frame,
         //which it never equals, so a data frame was not refused.
         String s04test = "class(expr_data)";
         Rexpr = Rengine.eval(s04test);
         if (Rexpr == null)
-            throw badInput("-inR " + inputR + ": it holds no object named expr_data: " + lastRError(), null);
+            throw badInput("-inR " + inputR + ": it holds no object named expr_data" + rSays(), null);
         String[] classes = Rexpr.asStringArray();
         String classtext = "";
         for (int a = 0; classes != null && a < classes.length; a++) {
