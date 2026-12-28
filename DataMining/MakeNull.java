@@ -265,6 +265,11 @@ public class MakeNull extends Program {
         } catch (Throwable e2) {
             //exitProcess then reports t itself
         }
+        try {
+            recordFailureError(failure);
+        } catch (Throwable e2) {
+            //the failure line does not depend on the report
+        }
         //the report is printed once, after it was written or could not be
         String report = null, written = null;
         try {
@@ -293,6 +298,28 @@ public class MakeNull extends Program {
             }
         }
         MinerFailure.exitProcess(failure);
+    }
+
+    /**
+     * The R error of the failure that ends the run, for the report. A failure outside a scoring
+     * attempt (a failed nullRegData <- NULL, a failed summary) is not seen by scoreSample, so
+     * its R error is recorded here: for the cell the run is in, when that cell has a row in the
+     * report, which it has after a redraw, and no R error yet. A cell with no redraw gets no
+     * row, and a failure between two cells belongs to none; the failure line has the R error
+     * in every case.
+     *
+     * @param failure what ends the run
+     */
+    private void recordFailureError(Throwable failure) {
+        if (!(failure instanceof MinerFailure) || atGenes == -1)
+            return;
+        String rerror = ((MinerFailure) failure).rerror;
+        if (rerror == null)
+            return;
+        rerror = rerror.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
+        String cell = cellKey(atGenes, atExps);
+        if (rerror.length() > 0 && redrawCounts.get(cell) != null && redrawFirstError.get(cell) == null)
+            redrawFirstError.put(cell, rerror);
     }
 
     /**
@@ -351,8 +378,9 @@ public class MakeNull extends Program {
      * The redraw report of the run: the outcome on the first line, the column names on the
      * second, then one row for each table cell that had a redraw, with the criterion, the gene
      * size, the experiment size, the redraws after a block failure, the redraws after an
-     * undefined score and the first R error text of the cell. A run with no redraw has the
-     * two first lines.
+     * undefined score and the first R error text of the cell: that of a block of the cell that
+     * R raised an error for, or that of the failure that ended the run in the cell
+     * (recordFailureError). A run with no redraw has the two first lines.
      *
      * @param outcome ok or failed
      * @return
@@ -372,31 +400,79 @@ public class MakeNull extends Program {
     }
 
     /**
-     * The file name of the report. It carries what tells the tables of one run from those of
-     * another: the output prefix, the abs setting as the table names have it, the criteria and
-     * the seed. A name longer than MAX_FILE_NAME bytes would be refused by the file system
-     * after the tables are complete, so the list of criteria is then replaced by their number
-     * and the first 16 hexadecimal digits of the SHA-256 digest of the list. The name holds no
-     * table label.
+     * The file name of the report of this run.
      *
      * @return
      * @throws Exception when the digest cannot be computed
      */
     private String reportName() throws Exception {
-        String labels = "";
-        for (int a = 0; SELECT_CRIT_LABELS != null && a < SELECT_CRIT_LABELS.length; a++)
-            labels += (a == 0 ? "" : "-") + SELECT_CRIT_LABELS[a];
-        String start = output_file_prefix + "_abs" + MoreArray.toString(this.use_abs, "") + "_redraws_";
+        return reportName(output_file_prefix, MoreArray.toString(this.use_abs, ""), SELECT_CRIT_LABELS, seed);
+    }
+
+    /**
+     * The file name of the report. It carries what tells the tables of one run from those of
+     * another: the output prefix, the abs setting as the table names have it, the criteria
+     * joined by "-" and the seed:
+     * <p/>
+     * prefix_abs&lt;abs&gt;_redraws_&lt;criteria&gt;_&lt;seed&gt;.txt
+     * <p/>
+     * A name longer than MAX_FILE_NAME bytes of UTF-8 would be refused by the file system after
+     * the tables are complete, so the name is shortened in two steps, and a name that fits is
+     * never changed by a later step. First the list of criteria is replaced by their number,
+     * "criteria-" and the first 16 hexadecimal digits of the SHA-256 digest of the list. If
+     * that name is still too long, the prefix is cut as well, to the most whole characters
+     * with which the name has at most MAX_FILE_NAME bytes, and the digest is then taken over
+     * everything that was left out: the part of the prefix that was cut off, a "/", which no
+     * prefix holds, and the list of criteria. The name is therefore within the limit for every
+     * prefix, and two runs that differ in the prefix, the abs setting, the criteria or the seed
+     * get different names unless two digests agree. The name holds no table label.
+     *
+     * @param prefix the output prefix: the part of -out after the last "/"
+     * @param abs    the abs setting, as in the table names
+     * @param labels the criterion labels of the run
+     * @param seed
+     * @return
+     * @throws Exception when the digest cannot be computed
+     */
+    final static String reportName(String prefix, String abs, String[] labels, long seed) throws Exception {
+        prefix = "" + prefix;
+        String list = "";
+        for (int a = 0; labels != null && a < labels.length; a++)
+            list += (a == 0 ? "" : "-") + labels[a];
+        String start = "_abs" + abs + "_redraws_";
         String end = "_" + seed + ".txt";
-        String name = start + labels + end;
-        if (name.getBytes("UTF-8").length > MAX_FILE_NAME) {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(labels.getBytes("UTF-8"));
-            String hex = "";
-            for (int a = 0; a < 8; a++)
-                hex += Integer.toHexString(0x100 + (digest[a] & 0xff)).substring(1);
-            name = start + SELECT_CRIT_LABELS.length + "criteria-" + hex + end;
+        String name = prefix + start + list + end;
+        if (name.getBytes("UTF-8").length <= MAX_FILE_NAME)
+            return name;
+        String count = (labels == null ? 0 : labels.length) + "criteria-";
+        name = prefix + start + count + digest16(list) + end;
+        if (name.getBytes("UTF-8").length <= MAX_FILE_NAME)
+            return name;
+        //the bytes left for the prefix beside the fixed parts and the 16 digits
+        int room = MAX_FILE_NAME - (start + count + end).getBytes("UTF-8").length - 16;
+        int cut = 0, bytes = 0;
+        while (cut < prefix.length()) {
+            int c = prefix.codePointAt(cut);
+            int n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            if (bytes + n > room)
+                break;
+            bytes += n;
+            cut += Character.charCount(c);
         }
-        return name;
+        return prefix.substring(0, cut) + start + count + digest16(prefix.substring(cut) + "/" + list) + end;
+    }
+
+    /**
+     * @param text
+     * @return the first 16 hexadecimal digits of the SHA-256 digest of the UTF-8 bytes of text
+     * @throws Exception when the digest cannot be computed
+     */
+    private final static String digest16(String text) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes("UTF-8"));
+        String hex = "";
+        for (int a = 0; a < 8; a++)
+            hex += Integer.toHexString(0x100 + (digest[a] & 0xff)).substring(1);
+        return hex;
     }
 
     /**
@@ -1358,6 +1434,9 @@ public class MakeNull extends Program {
             counts[attemptKind]++;
             System.out.println("MakeNull redraw " + (had + 1) + " in the cell: criterion " + atCriterion + ", genes " + genes +
                     ", experiments " + exps + ", sample " + ns + ": " + attemptReason);
+            //the rejected block and its call do not belong to a failure of the redraw itself
+            atBlock = null;
+            atCall = null;
             block = redrawBlock(genes, exps, ns);
         }
     }
