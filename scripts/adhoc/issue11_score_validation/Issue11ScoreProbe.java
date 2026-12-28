@@ -1,6 +1,6 @@
-// Date: 2026-12-25, extended 2026-12-26 (twice)
+// Date: 2026-12-25, extended 2026-12-26 (three times)
 // Issue: realmarcin/MAK #11 (score validation and failure propagation), with part of #4, and
-//        #47, #49, #50, #58, #59, #61, #62, #63, #64, #78, #79, #80, #81, #82.
+//        #47, #49, #50, #58, #59, #61, #62, #63, #64, #78, #79, #80, #81, #82, #83.
 // Purpose: Site-level regression probe with real JRI. It starts R through MAK's own start-up on
 //        the synthetic fixture, then calls the real ComputeCrit.compute and the real runCrit,
 //        getTopList and doPlateau of Miner and MinerFast (private methods by reflection) while
@@ -78,6 +78,7 @@ public class Issue11ScoreProbe {
         need("{ issue11_original <- Critp.final; issue11_calls <- 0L; TRUE }");
 
         wholeRuns();
+        describeNothing();
 
         final Miner miner = new Miner(back);
         miner.initStoreVarforRun();
@@ -993,23 +994,29 @@ public class Issue11ScoreProbe {
             int[] g2 = {1, 2, 3, 4};
             ComputeCrit.compute(irv, g2, e, irv.prm, plain, labels(14), null, false);
             String before = Issue11Checks.callsFor(g2, e);
-            need("{ pcauchy <- function(...) 0.25; TRUE }");
+            // The helper must also have done its work (issue 83): a helper that did nothing would
+            // leave the record alone too. pcauchy is replaced by a function that counts its calls
+            // and returns 0.25; the three genes have the same features, so the raw value is 1.
+            need("{ issue11_pcauchy <- 0L; pcauchy <- function(...) { issue11_pcauchy <<- issue11_pcauchy + 1L; 0.25 }; TRUE }");
             Throwable helperThrown = null;
+            double[][] helped = null;
+            int helperAsked = -1;
             try {
                 java.util.ArrayList data = new java.util.ArrayList();
                 data.add(new double[10]);
                 data.add(new double[10]);
                 Method helper = ComputeCrit.class.getMethod("computeFeatWithNull", InitRandVar.class, java.util.ArrayList.class, int[].class, int[].class, int[][].class, boolean.class);
-                invoke(helper, null, irv, data, new int[]{5, 6, 7}, new int[]{1, 2}, features, false);
+                helped = (double[][]) invoke(helper, null, irv, data, new int[]{5, 6, 7}, new int[]{1, 2}, features, false);
             } catch (Throwable t) {
                 helperThrown = t;
             } finally {
+                helperAsked = need("issue11_pcauchy").asIntArray()[0];
                 need("{ rm(pcauchy); TRUE }");
             }
             String after = Issue11Checks.callsFor(g2, e);
-            check(helperThrown == null && before != null && before.equals(after) && !after.contains("pcauchy("),
-                    "a direct call of the feature helper adds nothing to the record of the block scored before ["
-                            + (helperThrown != null ? String.valueOf(helperThrown) : "pcauchy in the record: " + (after != null && after.contains("pcauchy("))) + "]");
+            check(helperThrown == null && helperValues(helped) && helperAsked == 1 && before != null && before.equals(after) && !after.contains("pcauchy("),
+                    "a direct call of the feature helper returns the feature value from one call of pcauchy and adds nothing to the record of the block scored before ["
+                            + (helperThrown != null ? String.valueOf(helperThrown) : helperShown(helped, helperAsked) + ", pcauchy in the record: " + (after != null && after.contains("pcauchy("))) + "]");
 
             // The same after an evaluation that failed and whose failure the caller caught itself,
             // as the scoring tools do (issue 79). No miner has described the failure, so the
@@ -1023,28 +1030,64 @@ public class Issue11ScoreProbe {
                 failedScore = t;
             }
             String beforeFailed = Issue11Checks.callsFor(g3, e);
-            need("{ pcauchy <- function(...) 0.25; TRUE }");
+            need("{ issue11_pcauchy <- 0L; pcauchy <- function(...) { issue11_pcauchy <<- issue11_pcauchy + 1L; 0.25 }; TRUE }");
             Throwable helperThrown2 = null;
+            double[][] helped2 = null;
+            int helperAsked2 = -1;
             try {
                 java.util.ArrayList data = new java.util.ArrayList();
                 data.add(new double[10]);
                 data.add(new double[10]);
                 Method helper = ComputeCrit.class.getMethod("computeFeatWithNull", InitRandVar.class, java.util.ArrayList.class, int[].class, int[].class, int[][].class, boolean.class);
-                invoke(helper, null, irv, data, new int[]{5, 6, 7}, new int[]{1, 2}, features, false);
+                helped2 = (double[][]) invoke(helper, null, irv, data, new int[]{5, 6, 7}, new int[]{1, 2}, features, false);
             } catch (Throwable t) {
                 helperThrown2 = t;
             } finally {
+                helperAsked2 = need("issue11_pcauchy").asIntArray()[0];
                 need("{ rm(pcauchy); TRUE }");
             }
             String afterFailed = Issue11Checks.callsFor(g3, e);
-            check(Issue11Checks.isFailure(failedScore) && helperThrown2 == null && beforeFailed != null && beforeFailed.startsWith("Critp.final(Ic,Jc,")
+            check(Issue11Checks.isFailure(failedScore) && helperThrown2 == null && helperValues(helped2) && helperAsked2 == 1
+                            && beforeFailed != null && beforeFailed.startsWith("Critp.final(Ic,Jc,")
                             && beforeFailed.equals(afterFailed) && !afterFailed.contains("pcauchy("),
-                    "after a failed evaluation that the caller caught, a direct call of the feature helper adds nothing to the record of the failed block ["
-                            + (helperThrown2 != null ? String.valueOf(helperThrown2) : "pcauchy in the record: " + (afterFailed != null && afterFailed.contains("pcauchy("))) + "]");
+                    "after a failed evaluation that the caller caught, a direct call of the feature helper returns the feature value from one call of pcauchy and adds nothing to the record of the failed block ["
+                            + (helperThrown2 != null ? String.valueOf(helperThrown2) : helperShown(helped2, helperAsked2) + ", pcauchy in the record: " + (afterFailed != null && afterFailed.contains("pcauchy("))) + "]");
         } finally {
             irv.onv = realNulls;
             need("{ Critp.final <- issue11_original; TRUE }");
         }
+    }
+
+    /* What the direct call of the feature helper must return: the p-value from the replaced
+       pcauchy in the first vector and the raw value in the second, both in the feature slot. */
+    static boolean helperValues(double[][] got) {
+        return got != null && got.length == 2 && got[0] != null && got[1] != null && got[0].length == 10 && got[1].length == 10
+                && got[0][ValueBlock_STATIC.feat_IND] == 0.25 && got[1][ValueBlock_STATIC.feat_IND] == 1.0;
+    }
+
+    static String helperShown(double[][] got, int asked) {
+        return (got == null || got.length != 2 || got[0] == null || got[1] == null ? "no values"
+                : "p-value " + got[0][ValueBlock_STATIC.feat_IND] + ", raw value " + got[1][ValueBlock_STATIC.feat_IND]) + ", pcauchy calls " + asked;
+    }
+
+    /* ---- the description of a missing throwable (issue 83) ---- */
+    // MinerFailure.describe is public and is given whatever a caller caught. With no throwable
+    // it must return a fixed text, and a failure made from none must still give its line.
+    static void describeNothing() {
+        System.out.println("== The description of a missing throwable ==");
+        String got;
+        String line;
+        try {
+            Class failure = Class.forName(Issue11Checks.FAILURE_CLASS);
+            got = String.valueOf(invoke(failure.getMethod("describe", Throwable.class), null, (Object) null));
+            line = Issue11Checks.line((Throwable) invoke(failure.getMethod("from", Throwable.class, String.class, String.class, String.class, int[].class, int[].class),
+                    null, null, null, "probe", null, new int[]{1, 2}, new int[]{3}));
+        } catch (Throwable t) {
+            got = "threw " + t;
+            line = "none";
+        }
+        check("null".equals(got) && line.equals("MAK FAILED exit=1; sequence=none; stage=probe; reason=null; call=none; block=1,2/3; R error=none"),
+                "a missing throwable is described by the fixed text null, and a failure made from it gives its line [" + got + "; " + line + "]");
     }
 
     /* ---- whole runs in this JVM: a miner used again, and a block with no experiments ---- */

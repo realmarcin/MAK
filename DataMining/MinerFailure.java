@@ -203,10 +203,13 @@ public class MinerFailure extends RuntimeException {
 
     /**
      * @param e
-     * @return e as text, or its class name if it cannot describe itself. Used wherever a
-     *         throwable is put into a failure line or a report.
+     * @return e as text, or its class name if it cannot describe itself; the text "null" when
+     *         there is no throwable. Used wherever a throwable is put into a failure line or a
+     *         report.
      */
     public final static String describe(Throwable e) {
+        if (e == null)
+            return "null";
         try {
             return e.toString();
         } catch (Throwable e2) {

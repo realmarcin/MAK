@@ -1,0 +1,7 @@
+#issue56_fixture	Runtime: 0.0  number	block_area	block_id	move_type	pre_criterion	full_crit	expr_mean_crit	expr_mean_crit	expr_reg_crit	expr_kend_crit	expr_cor_crit	expr_euc_crit	expr_spear_crit	PPI_crit	feat_crit	TF_crit	percent_orig_genes	percent_orig_exp	exp_mean	trajectory_position	FEATURE_INDICES	move_class	num_genes	num_exps
+1	12	1,2,3,4/1,2,3	initial	0.95	0.95	0.0	0.95	0.95	0.95	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	0		S_1	4	3	-1
+2	15	1,2,3,4,9/1,2,3	g+	0.95	0.95	0.0	0.95	0.95	0.95	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	1		S_1	5	3	-1
+3	18	1,2,3,4,9,12/1,2,3	g+	0.9	0.9	0.0	0.9	0.9	0.9	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	2		S_1	6	3	-1
+4	24	1,2,3,4,9,12/1,2,3,5	e+	0.9	0.9	0.0	0.9	0.9	0.9	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	3		S_1	6	4	-1
+5	12	5,6,7,8/6,7,8	initial	0.1	0.1	0.0	0.1	0.1	0.1	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	4		S_1	4	3	-1
+6	15	5,6,7,8,10/6,7,8	g+	0.1	0.1	0.0	0.1	0.1	0.1	0.0	0.0	0.0	0.0	0.0	0.0	1.0	1.0	1.5	5		S_1	5	3	-1
