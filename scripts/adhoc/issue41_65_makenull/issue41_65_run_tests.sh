@@ -1,7 +1,7 @@
 #!/bin/bash
 # Date: 2026-12-27, extended 2026-12-28
 # Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-#        and the review findings #94, #95, #104, #105 and #106.
+#        and the review findings #94, #95, #104, #105, #106 and #110.
 # Purpose: Run the MakeNull tests against one MAK jar with real JRI, so the same tests can be
 #          run against the shipped jar, a baseline build and a candidate build. It makes the
 #          fixture files, compiles the test sources against the jar, and runs one stage: the

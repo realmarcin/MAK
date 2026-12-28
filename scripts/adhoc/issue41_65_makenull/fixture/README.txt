@@ -1,6 +1,6 @@
 Date: 2026-12-27, extended 2026-12-28
 Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-       and the review findings #94, #95, #104, #105 and #106.
+       and the review findings #94, #95, #104, #105, #106 and #110.
 Purpose: Files for the MakeNull tests. Nothing here is real data.
 Usage: the files are read by issue41_65_run_tests.sh and Issue4165MakeNullRuns, one directory up.
        Each run of MakeNull goes through Issue4165Launch, which calls MakeNull's main method and
@@ -37,6 +37,7 @@ inject_makenull.R
     from a chosen evaluation on, so that a run fails there after a redraw), and replace
     median or IQR, so that a summary fails or returns something that is not one finite plain
     number. Its header lists the environment variables.
+    A criterion is chosen by the recorded arguments, compared field by field.
     A test chooses evaluations by block or by criterion rather than by number where it can:
     an older jar asks R for the same block several times, so the seventh evaluation is not
     the seventh block there.
@@ -62,4 +63,4 @@ What the tests record without changing it
     An unchunked run with no sample for a cell writes no table and ends with exit 0
     (issue 108).
     A table whose file name is too long for the file system is not written, and the run goes
-    on and ends with exit 0.
+    on and ends with exit 0 (issue 77).

@@ -1,6 +1,6 @@
 # Date: 2026-12-27, extended 2026-12-28
 # Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
-#        and the review findings #94, #95, #104, #105 and #106.
+#        and the review findings #94, #95, #104, #105, #106 and #110.
 # Purpose: R methods file for the child-process tests of MakeNull. It sources the real Miner.R
 #          and then wraps Critp.final. The wrapper counts the evaluations, records each one
 #          (the block, both returned vectors, whether R's random seed changed, and the
@@ -45,10 +45,14 @@
 #                                   blocks:7       every evaluation of the 7th block. Evaluations
 #                                                  that follow each other with the same block
 #                                                  are one block, however often it is asked for.
-#                                   args:ERegindex=2      every evaluation whose arguments, as
-#                                                  recorded, contain this text: one criterion
+#                                   args:ERegindex=2,ARCind=-1   every evaluation whose
+#                                                  recorded arguments hold each of these fields
+#                                                  (name=value, separated by commas; a field is
+#                                                  compared whole, so ERegindex=2 is not
+#                                                  ERegindex=20). All fourteen fields select
+#                                                  one criterion.
 #                                   argsblock:ERegindex=2:7   every evaluation of the 7th block
-#                                                  among the evaluations with these arguments
+#                                                  among the evaluations with these fields
 #            MAKENULL_TEST_SLOT     slot of the vectors, counted from 1
 #            MAKENULL_TEST_INJECT_B, MAKENULL_TEST_WHEN_B   a second rule of the same kind, with
 #                                   the same slot; the first rule wins where both choose
@@ -95,6 +99,8 @@ mnt$write <- function(Ic, Jc, what, v1, v2, same, msg, args) {
 # the scalar arguments that select the criterion, as name=value
 mnt$names <- c("ECindex", "ERegindex", "KendARCind", "Corindex", "Eucindex", "Spearindex", "UseExprMean", "MeanARCind", "ARCind", "RegARCind", "BinaryARCind", "InterI", "Invert", "meanOnly")
 mnt$args <- function(dots) paste(vapply(mnt$names, function(n) paste0(n, "=", if (is.null(dots[[n]])) "missing" else paste(eval(dots[[n]]), collapse = " ")), ""), collapse = ",")
+# whether the recorded arguments hold every field of a rule, each compared whole
+mnt$fields <- function(rule, args) all(strsplit(rule, ",", fixed = TRUE)[[1]] %in% strsplit(args, ",", fixed = TRUE)[[1]])
 # whether a rule chooses this evaluation; st holds what is known about it
 mnt$chosen <- function(w, st) {
   if (w == "all") return(TRUE)
@@ -119,9 +125,9 @@ mnt$chosen <- function(w, st) {
   if (startsWith(w, "blocks:")) return(st$block %in% as.integer(strsplit(sub("^blocks:", "", w), ",")[[1]]))
   if (startsWith(w, "argsblock:")) {
     f <- strsplit(sub("^argsblock:", "", w), ":")[[1]]
-    return(grepl(f[1], st$args, fixed = TRUE) && st$blockby == as.integer(f[2]))
+    return(mnt$fields(f[1], st$args) && st$blockby == as.integer(f[2]))
   }
-  if (startsWith(w, "args:")) return(grepl(sub("^args:", "", w), st$args, fixed = TRUE))
+  if (startsWith(w, "args:")) return(mnt$fields(sub("^args:", "", w), st$args))
   FALSE
 }
 

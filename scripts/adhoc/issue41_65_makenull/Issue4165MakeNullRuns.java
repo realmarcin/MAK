@@ -1,7 +1,7 @@
 /*
  * Date: 2026-12-27, extended 2026-12-28
  * Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
- *        and the review findings #94, #95, #104, #105 and #106.
+ *        and the review findings #94, #95, #104, #105, #106 and #110.
  * Purpose: Child-process tests of DataMining.MakeNull with real JRI on the synthetic fixture.
  *          Each run starts MakeNull as its own process with the R methods file
  *          fixture/inject_makenull.R, which records every evaluation of Critp.final and, where
@@ -83,8 +83,11 @@ public class Issue4165MakeNullRuns {
     static final String CALL_MSER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=2,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_FEMR = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=2,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=2,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_MEANNONULL = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=TRUE,MeanARCind=1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=1,useAbs=c(0,0,0),frxnsign=F)";
-    /*the argument that tells the evaluations of FEMR from those of MSER*/
-    static final String ARGS_FEMR = "ERegindex=2";
+    /*The arguments of the evaluations of MSER and of FEMR as the R methods file records them:
+    every scalar argument that selects the criterion, as name=value. An evaluation belongs to
+    a criterion when its record is this text, field for field.*/
+    static final String ARGS_MSER = "ECindex=1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=2,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=1,meanOnly=0";
+    static final String ARGS_FEMR = "ECindex=-1,ERegindex=2,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=2,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=0";
     static final String CALL_INTER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=TRUE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
 
     /*The slot of the raw criteria, counted from 0, that each criterion of the tests fills.*/
@@ -102,6 +105,8 @@ public class Issue4165MakeNullRuns {
     }
 
     static int pass = 0, fail = 0;
+    /*every run of MakeNull, in the order the runs were made*/
+    static final List<Run> RUNS = new ArrayList<Run>();
     /*sha256 of the input files, taken before the first run*/
     static Map<String, String> INPUTS;
     static final PrintStream OUT = System.out;
@@ -151,6 +156,8 @@ public class Issue4165MakeNullRuns {
 
         /*the output prefix: the part of -out after the last slash*/
         String outPrefix = "null";
+        /*whether the name of its report has been checked*/
+        boolean nameChecked;
 
         String prefix(String crit) {
             //the chunked path writes the tables of a special criterion under the ordinary names
@@ -537,20 +544,26 @@ public class Issue4165MakeNullRuns {
                 "R returned no result, and the cell has had its 20 redraws", CALL_FEMR, second.calls.isEmpty() ? "" : last(second).block(), INJECTED);
         reportIs(second, "failed", new String[]{"FEMR\t3\t3\t20\t0\t*" + INJECTED});
         //the control: on a jar that goes on after a failed score the run has as many evaluations as a clean one
-        final int[] fired = new int[4];
+        //An evaluation is one of MSER or of FEMR only when every recorded argument is that of the criterion.
+        final int[] fired = new int[5];
         for (Call c : second.calls) {
-            boolean femr = c.args.contains(ARGS_FEMR), error = c.what.equals("error");
-            fired[femr ? 2 : 0]++;
-            if (error) fired[femr ? 3 : 1]++;
+            boolean error = c.what.equals("error");
+            if (c.args.equals(ARGS_MSER)) {
+                fired[0]++;
+                if (error) fired[1]++;
+            } else if (c.args.equals(ARGS_FEMR)) {
+                fired[2]++;
+                if (error) fired[3]++;
+            } else fired[4]++;
         }
-        check(second, "the injection fired: by the recorded arguments every evaluation for FEMR raised the injected error, there was at least one, and no evaluation for MSER did", new Test() {
+        check(second, "the injection fired: by the recorded arguments, compared field for field, every evaluation is one of MSER or one of FEMR, every one of FEMR raised the injected error, there was at least one of each, and none of MSER did", new Test() {
             public String run() {
-                return fired[0] > 0 && fired[1] == 0 && fired[2] > 0 && fired[3] == fired[2] ? null
-                        : "MSER " + fired[0] + " evaluations, " + fired[1] + " with the injected error; FEMR " + fired[2] + " evaluations, " + fired[3] + " with the injected error";
+                return fired[0] > 0 && fired[1] == 0 && fired[2] > 0 && fired[3] == fired[2] && fired[4] == 0 ? null
+                        : "MSER " + fired[0] + " evaluations, " + fired[1] + " with the injected error; FEMR " + fired[2] + " evaluations, " + fired[3] + " with the injected error; other arguments " + fired[4];
             }
         });
         OUT.println("OBSERVED second-criterion-always-fails, by the recorded arguments: evaluations for MSER " + fired[0] + ", with the injected error " + fired[1] +
-                "; evaluations for FEMR " + fired[2] + ", with the injected error " + fired[3]);
+                "; evaluations for FEMR " + fired[2] + ", with the injected error " + fired[3] + "; evaluations with other arguments " + fired[4]);
         check(second, "the tables, the values file and the ranking file of the first criterion are those of a clean run, and the second criterion left none", new Test() {
             public String run() throws Exception {
                 List<String> expected = new ArrayList<String>();
@@ -896,6 +909,11 @@ public class Issue4165MakeNullRuns {
         OUT.println("OBSERVED a prefix of 223 bytes, one more than the median table and the table named 0.5IQR of MSER can take: " + ending(tooLong) +
                 ", files beside the report " + tooLong.filesBesideReport().size() + " (a clean run: " + cleanU.filesBesideReport().size() + "), first line of its report: " +
                 (tooLong.wrote() != null ? read(tooLong.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + tooLong.failureLines().size());
+        //The same with two criteria: four of their twelve result files cannot be written.
+        final Run tooLongTwo = run(new Spec("prefix-too-long-for-the-tables-of-two-criteria", "MSER_FEMR").prefix(repeat("r", 223)));
+        OUT.println("OBSERVED a prefix of 223 bytes with the two criteria MSER and FEMR, one more than their median tables and their tables named 0.5IQR can take: " + ending(tooLongTwo) +
+                ", files beside the report " + tooLongTwo.filesBesideReport().size() + " (a clean run: " + cleanTwo.filesBesideReport().size() + "), first line of its report: " +
+                (tooLongTwo.wrote() != null ? read(tooLongTwo.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + tooLongTwo.failureLines().size());
         //twenty undefined scores in a cell, then an R error on the attempt that ends the run
         final Run firstError = run(new Spec("first-r-error-on-the-attempt-that-ends-the-run", "MSER").inject("nan", "calls:1-20").slot(2).injectB("error", "calls:21"));
         failed(firstError, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
@@ -921,7 +939,7 @@ public class Issue4165MakeNullRuns {
                 }
             });
             //A TF map that matches no gene label gives 1.0 for every block, which the check above would accept.
-            check(tf, "the TF map was used: the TF value of the ranked block is the one computed here from the TF map and the gene labels and is not 1.0, and the values of the run are not all the same and none is 1.0", new Test() {
+            check(tf, "the TF map was used: the TF value of the ranked block is the one computed here from the TF map and the gene labels and is not 1.0", new Test() {
                 public String run() throws Exception {
                     String[] lines = read(tf.top("MAXTF")).split("\n");
                     if (lines.length < 2) return "no ranked block";
@@ -931,16 +949,24 @@ public class Issue4165MakeNullRuns {
                     double direct = tfValue(ints(genes));
                     if (!close(direct, Double.parseDouble(has)) || Double.parseDouble(has) == 1.0 || !has.equals(f[names.indexOf("full_crit")]))
                         return "the ranking file has TF_crit " + has + " and full_crit " + f[names.indexOf("full_crit")] + " for the genes " + genes + ", computed here " + direct;
-                    //the values file of the unchunked run, the median table of the chunked one
-                    java.util.TreeSet<Double> values = new java.util.TreeSet<Double>();
-                    String[] text = read(chunked ? tf.table("MAXTF", "median") : tf.vals("MAXTF")).split("\n");
-                    for (int a = chunked ? 1 : 0; a < text.length; a++) {
-                        String[] v = text[a].trim().split("\t");
-                        for (int b = chunked ? 1 : 0; b < v.length; b++) values.add(Double.parseDouble(v[b]));
-                    }
-                    return values.size() >= 2 && !values.contains(1.0) ? null : "the values are " + values;
+                    return null;
                 }
             });
+            //The values of the samples are on disk for the unchunked run only. A chunked table holds
+            //sums over all cells so far (issue 75), so its entries differ even for a constant score.
+            if (!chunked)
+                check(tf, "the values in the values file, one for each sample, are not all the same and none is 1.0", new Test() {
+                    public String run() throws Exception {
+                        java.util.TreeSet<Double> values = new java.util.TreeSet<Double>();
+                        int all = 0;
+                        for (String line : read(tf.vals("MAXTF")).split("\n"))
+                            for (String v : line.trim().split("\t")) {
+                                values.add(Double.parseDouble(v));
+                                all++;
+                            }
+                        return all == CELLS && values.size() >= 2 && !values.contains(1.0) ? null : all + " values: " + values;
+                    }
+                });
             reportIs(tf, "ok", new String[0]);
             noFailureLine(tf);
             keep(tf);
@@ -1048,6 +1074,12 @@ public class Issue4165MakeNullRuns {
                 return expected.equals(found) && expected.size() == CELLS ? null : found + " against " + expected;
             }
         });
+
+        //The name of a report is checked where its content is. The other runs that left a file in
+        //their _out directory get the same check here, so that every report has it.
+        OUT.println("== the name of the report of every other run that wrote one ==");
+        for (Run r : new ArrayList<Run>(RUNS))
+            if (!r.nameChecked && !r.filesIn("tables_out").isEmpty()) reportNamed(r);
 
         Run all = new Run();
         all.name = "all-runs";
@@ -1212,11 +1244,24 @@ public class Issue4165MakeNullRuns {
                 names.add((String) m.invoke(null, base + "a", "111", five, SEED));
                 names.add((String) m.invoke(null, base + "a", "000", five, SEED + 1));
                 names.add((String) m.invoke(null, base + "a", "000", new String[]{"MSER", "MSEC", "MEAN", "MEDRMEAN", "MEDCMEANnonull"}, SEED));
-                //the same characters, divided otherwise between the prefix and the list of criteria
-                names.add((String) m.invoke(null, base + "-MSER", "000", new String[]{"MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"}, SEED));
-                names.add((String) m.invoke(null, base, "000", new String[]{"MSER-MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"}, SEED));
                 for (String name : names) if (bytes(name) > 255) return bytes(name) + " bytes";
-                return names.size() == 9 ? null : names.size() + " different names of 9";
+                return names.size() == 7 ? null : names.size() + " different names of 7";
+            }
+        });
+        check(rule, "the slash keeps the cut part of the prefix and the list of criteria apart: two runs whose cut part and list, written one after the other, are the same characters get different names", new Test() {
+            public String run() throws Exception {
+                java.lang.reflect.Method m = nameMethod();
+                if (m == null) return NO_NAME_METHOD;
+                //both names keep the same 204 bytes of the prefix, and both have five criteria
+                String base = repeat("p", 250), longer = base + "MSER-";
+                String[] list = {"MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"}, listWithStart = {"MSER-MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMR"};
+                if (!(longer.substring(204) + String.join("-", list)).equals(base.substring(204) + String.join("-", listWithStart))) return "the pair is not one that only the slash tells apart";
+                String one = (String) m.invoke(null, longer, "000", list, SEED), other = (String) m.invoke(null, base, "000", listWithStart, SEED);
+                if (!one.startsWith(repeat("p", 204) + "_abs000_redraws_5criteria-") || !other.startsWith(repeat("p", 204) + "_abs000_redraws_5criteria-")) return one + " and " + other;
+                if (!one.equals(repeat("p", 204) + "_abs000_redraws_5criteria-" + sha16(longer.substring(204) + "/" + String.join("-", list)) + "_" + SEED + ".txt")) return one;
+                //without the slash the two digests would be taken over the same text
+                if (!sha16(longer.substring(204) + String.join("-", list)).equals(sha16(base.substring(204) + String.join("-", listWithStart)))) return "the digests without a slash differ";
+                return one.equals(other) ? "both runs get " + one : null;
             }
         });
     }
@@ -1365,6 +1410,7 @@ public class Issue4165MakeNullRuns {
 
     /*The name of the report, apart from what it says.*/
     static void reportNamed(final Run r) {
+        r.nameChecked = true;
         check(r, "the report is the only file in the _out directory and has the name the rule gives: the prefix, the abs setting, the criteria and the seed", new Test() {
             public String run() {
                 List<String> out = r.filesIn("tables_out");
@@ -1787,6 +1833,7 @@ public class Issue4165MakeNullRuns {
         if (log.isFile())
             for (String line : Files.readAllLines(log.toPath(), StandardCharsets.ISO_8859_1)) r.calls.add(call(line));
         OUT.println("RUN " + r.name + ": " + ending(r) + ", evaluations " + r.calls.size() + ", files " + r.files());
+        RUNS.add(r);
         return r;
     }
 
