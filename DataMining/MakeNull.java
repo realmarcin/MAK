@@ -4,7 +4,7 @@ import mathy.SimpleMatrix;
 import mathy.SimpleMatrixInt;
 import mathy.stat;
 import org.rosuda.JRI.REXP;
-import org.rosuda.JRI.RList;
+import org.rosuda.JRI.RVector;
 import org.rosuda.JRI.Rengine;
 import util.*;
 
@@ -173,33 +173,181 @@ public class MakeNull extends Program {
 
     boolean[] neednull;
 
+    /*The most redraws one table cell may need. A cell is one criterion at one gene size and
+    one experiment size. The next redraw a cell needs ends the run.*/
+    final static int MAX_REDRAWS_PER_CELL = 20;
+    /*The two reasons for a redraw: R raised an error for the block, or its score is undefined.*/
+    final static int BLOCK_FAILURE = 0, UNDEFINED = 1;
+
+    /*Draws the replacement blocks. It never uses the main random stream (rand), so the blocks
+    of all other samples are those of a run with no redraw.*/
+    SampleBlocks sbRedraw;
+    /*The random stream for the redraws of the current sample, or null while it has had none.*/
+    Random randRedraw;
+
+    /*The cells that had a redraw, in the order in which they first needed one. A key holds the
+    position of the criterion in the run, its label, the gene size and the experiment size.*/
+    ArrayList redrawCells = new ArrayList();
+    /*For each such cell: the redraws after a block failure and the redraws after an undefined score.*/
+    HashMap redrawCounts = new HashMap();
+    /*For each such cell that had one: the first R error text.*/
+    HashMap redrawFirstError = new HashMap();
+
+    /*Why the last scoring attempt gave no score: the kind, the reason and R's error text.*/
+    int attemptKind;
+    String attemptReason, attemptRError;
+    /*The block that was scored for the last sample, and its raw criteria.*/
+    int[][] scoredBlock;
+    double[] scoredCrits;
+
+    /*What the run is working on, for the failure line: the criterion, the cell, the sample, the
+    R call in progress and the block. null and -1 mean none.*/
+    String atCriterion;
+    int atGenes = -1, atExps = -1, atSample = -1;
+    String atCall;
+    int[][] atBlock;
+
 
     /**
      * @param args
      */
     public MakeNull(String[] args) {
+        //one catch for everything that can end a run, the summary statistics included
+        try {
+            init(args);
 
-        init(args);
+            initRandVar();
 
-        initRandVar();
+            initSampling();
+            System.out.println("debug " + debug);
+            sb = new SampleBlocks(percent_allowed_missing_in_block, percent_allowed_missing_genes,
+                    percent_allowed_missing_exp, datagenemax, dataexpmax, rand, input_data.data, false);//debug);
 
-        initSampling();
-        System.out.println("debug " + debug);
-        sb = new SampleBlocks(percent_allowed_missing_in_block, percent_allowed_missing_genes,
-                percent_allowed_missing_exp, datagenemax, dataexpmax, rand, input_data.data, false);//debug);
+            System.out.println("version " + version);
 
-        System.out.println("version " + version);
+            System.out.println("datagenemax " + datagenemax + "\tdataexpmax " + dataexpmax);
+            MoreArray.printArray(assignCrit.CRITindex);
 
-        System.out.println("datagenemax " + datagenemax + "\tdataexpmax " + dataexpmax);
-        MoreArray.printArray(assignCrit.CRITindex);
+            if (chunked)
+                doChunked();
+            else
+                doUnchunked();
 
-        if (chunked)
-            doChunked();
-        else
-            doUnchunked();
+            atCriterion = null;
+            atGenes = -1;
+            atExps = -1;
+            reportRedraws("ok");
 
-        System.out.println("finished");
-        System.exit(0);
+            System.out.println("finished");
+            System.exit(0);
+        } catch (Throwable t) {
+            runFailed(t);
+        }
+    }
+
+    /**
+     * Ends a failed run: the redraw report with the outcome "failed", then the one exit path of
+     * MAK (MinerFailure.exitProcess), which prints the failure line on standard error, ends R
+     * and exits with status 1. The criterion, the cell, the sample number and the redraw count
+     * of the cell are in the stage field of that line. If the report cannot be written, that is
+     * said on standard error and the run ends in the same way. This method does not return.
+     *
+     * @param t what ended the run
+     */
+    private void runFailed(Throwable t) {
+        Throwable failure = t;
+        try {
+            failure = MinerFailure.from(t, null, failureStage(), atCall,
+                    atBlock == null ? null : atBlock[0], atBlock == null ? null : atBlock[1]);
+        } catch (Throwable e2) {
+            //exitProcess then reports t itself
+        }
+        try {
+            reportRedraws("failed");
+        } catch (Throwable e2) {
+            try {
+                System.err.println("MakeNull could not write its redraw report: " + MinerFailure.describe(e2));
+            } catch (Throwable e3) {
+                //the failure line does not depend on this one
+            }
+        }
+        //The stack trace is printed once. exitProcess prints it for anything that is not a
+        //MinerFailure, so it is printed here only when a MinerFailure is handed on.
+        if (failure instanceof MinerFailure) {
+            try {
+                t.printStackTrace(System.out);
+            } catch (Throwable e2) {
+                //the failure line does not depend on the stack trace
+            }
+        }
+        MinerFailure.exitProcess(failure);
+    }
+
+    /**
+     * @return where the run is, for the stage field of the failure line: the criterion, the
+     *         cell, the sample number (counted from 0, as in the sample labels) and the redraws
+     *         the cell has had. A part that does not apply reads "none".
+     */
+    private String failureStage() {
+        String redraws = "none";
+        if (atGenes != -1) {
+            int[] counts = (int[]) redrawCounts.get(cellKey(atGenes, atExps));
+            redraws = "" + (counts == null ? 0 : counts[BLOCK_FAILURE] + counts[UNDEFINED]);
+        }
+        return "MakeNull, criterion " + (atCriterion == null ? "none" : atCriterion) +
+                ", genes " + (atGenes == -1 ? "none" : "" + atGenes) +
+                ", experiments " + (atExps == -1 ? "none" : "" + atExps) +
+                ", sample " + (atSample == -1 ? "none" : "" + atSample) +
+                ", redraws in the cell " + redraws;
+    }
+
+    /**
+     * @param genes
+     * @param exps
+     * @return the key of a table cell of the current criterion
+     */
+    private String cellKey(int genes, int exps) {
+        return "" + CRIT_IND + "\t" + atCriterion + "\t" + genes + "\t" + exps;
+    }
+
+    /**
+     * The redraw report of the run: the outcome on the first line, the column names on the
+     * second, then one row for each table cell that had a redraw, with the criterion, the gene
+     * size, the experiment size, the redraws after a block failure, the redraws after an
+     * undefined score and the first R error text of the cell. The same text is printed on
+     * standard output. The file goes into the _out directory beside the output directory, not
+     * among the tables, and its name holds no table label. A run with no redraw writes it too.
+     *
+     * @param outcome ok or failed
+     * @throws java.io.IOException when the report cannot be written
+     */
+    private void reportRedraws(String outcome) throws java.io.IOException {
+        StringBuffer text = new StringBuffer();
+        text.append("outcome\t" + outcome + "\n");
+        text.append("criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tfirst_R_error\n");
+        for (int a = 0; a < redrawCells.size(); a++) {
+            String cell = (String) redrawCells.get(a);
+            int[] counts = (int[]) redrawCounts.get(cell);
+            String rerror = (String) redrawFirstError.get(cell);
+            text.append(cell.substring(cell.indexOf("\t") + 1) + "\t" + counts[BLOCK_FAILURE] + "\t" + counts[UNDEFINED] +
+                    "\t" + (rerror == null ? "none" : rerror) + "\n");
+        }
+        System.out.println("MakeNull redraw report");
+        System.out.print(text);
+
+        if (output_path == null)
+            throw new java.io.IOException("the output path is not known");
+        String labels = "";
+        for (int a = 0; SELECT_CRIT_LABELS != null && a < SELECT_CRIT_LABELS.length; a++)
+            labels += (a == 0 ? "" : "-") + SELECT_CRIT_LABELS[a];
+        String f = output_path + stdoutpath + output_file_prefix + "_redraws_" + labels + "_" + seed + ".txt";
+        java.io.FileWriter out = new java.io.FileWriter(f);
+        try {
+            out.write(text.toString());
+        } finally {
+            out.close();
+        }
+        System.out.println("output " + f);
     }
 
     /**
@@ -222,6 +370,7 @@ public class MakeNull extends Program {
             double[][] retIQR = new double[expsteps_ind.length][genesteps_ind.length];
 
             curCRITlabel = SELECT_CRIT_LABELS[CRIT_IND];
+            atCriterion = curCRITlabel;
             System.out.println("CRIT_MASTER_IND " + CRIT_IND + "\t" + CRIT_MASTER_IND + "\t" + curCRITlabel);
             System.out.println("curCRITlabel :" + curCRITlabel + ":\t" +
                     (CRIT_MASTER_IND > 0 ? MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1] : -1));
@@ -330,6 +479,7 @@ public class MakeNull extends Program {
             System.out.println("SELECT_CRIT_LABELS " + MoreArray.toString(SELECT_CRIT_LABELS, ","));
             System.out.println("assignCrit.CRITindex " + MoreArray.toString(assignCrit.CRITindex, ","));
             curCRITlabel = SELECT_CRIT_LABELS[CRIT_IND];
+            atCriterion = curCRITlabel;
 
             if (curCRITlabel.toLowerCase().indexOf("nonull") == -1) {
                 //if (curCRITlabel.indexOf("LARS") == -1) {
@@ -975,87 +1125,15 @@ public class MakeNull extends Program {
                         }*/
             }
 
-            double[] critsraw = null;
-            //get R criteria values, skip if PPI or TF
-            if (CRIT_MASTER_IND != 166 && CRIT_MASTER_IND != 167 &&
-                    CRIT_MASTER_IND != 41 && CRIT_MASTER_IND != 40 &&
-                    CRIT_MASTER_IND != -10) {
-                //System.out.print(".");
-                if (debug)
-                    System.out.println("R: Ic<-c(" + MoreArray.toString(VBPInitial[0], ",") + ")");
-                boolean retjri = Rengine.assign("Ic", VBPInitial[0]);
-                if (debug)
-                    System.out.println("R: Jc<-c(" + MoreArray.toString(VBPInitial[1], ",") + ")");
-                boolean retjri2 = Rengine.assign("Jc", VBPInitial[1]);
-                if (debug)
-                    System.out.println("R: nullRegData <- NULL");
-                Rengine.eval("nullRegData <- NULL");
-
-                int onlymean = 0;
-                int arrayInd = -1;
-                try {
-                    arrayInd = MoreArray.getArrayInd(MINER_STATIC.MEANCritAll, CRIT_MASTER_IND);
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-                if (arrayInd != -1)
-                    onlymean = 1;
-
-                String rcall = ComputeCrit.buildCritCallTotal(neednull, onlymean == 1 ? true : false, onlymean, criterion);
-                //assignCrit.CRITmean[CRIT_IND] == 1, onlymean, criterion);
-                if (debug)
-                    System.out.println("R: " + rcall);
-
-                int tried = 0;
-                while (tried < 5) {
-                    if (tried > 0)
-                        System.out.println("attempt genes " + i + "\texps " + j + "\t" + tried + "\t" + rcall);
-                    Rexpr = Rengine.eval(rcall);
-                    try {
-                        RList rl = Rexpr.asList();
-                        critsraw = (rl.at(1)).asDoubleArray();
-                        break;
-                    } catch (Exception e) {
-                                /*System.out.println("R: " + rcall);
-                             System.out.println("Ic " + Rengine.eval("Ic"));
-                             System.out.println("Jc " + Rengine.eval("Jc"));
-                             System.out.println("Ic len " + Rengine.eval("length(Ic)"));
-                             System.out.println("Jc len " + Rengine.eval("length(Jc)"));
-                             //System.out.println("dim " + Rengine.eval("dim(expr_data[Ic,Jc])"));
-                             System.out.println("colSums " + Rengine.eval("colSums(!is.na(expr_data[Ic,Jc]))/length(Ic)"));
-                             System.out.println("rowSums " + Rengine.eval("rowSums(!is.na(expr_data[Ic,Jc]))/length(Jc)"));
-                             System.out.println("var " + Rengine.eval("var(expr_data[Ic,Jc])"));*/
-                        //MoreArray.printArray(VBPInitial.exp_data);
-                        if (tried == 4) {
-                            debugCritError(rcall, e);
-                        }
-                    }
-                    tried++;
-                }
-
-                if (critsraw == null || MoreArray.hasNaN(critsraw)) {
-                    moreDebugCrit(rcall);
-                }
-            }
-
-            //MoreArray.printArray(critsraw);
-            if (critsraw == null)
-                critsraw = new double[ValueBlock_STATIC.NUM_CRIT];
-            if (assignCrit.CRITTF[CRIT_IND] == 1) {
-                critsraw = critMaxTF(VBPInitial, critsraw);
-            } else if (CRIT_MASTER_IND == 41 || CRIT_MASTER_IND == 40) {
-                critsraw = critInter(VBPInitial, critsraw);
-            } else if (CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167) {
-                critsraw = critFeat(VBPInitial, critsraw);
-            }
+            boolean[] passcrits = Criterion.getExprCritTypes(criterion, true,
+                    assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
+            //the weighted full criterion of this sample: its block is scored, or drawn again until one is
+            double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, true);
+            //after a redraw this is the block that was scored
+            VBPInitial = scoredBlock;
+            double[] critsraw = scoredCrits;
             //System.out.println("CRIT_IND " + CRIT_IND + "\t" + CRITTF[CRIT_IND] + "\tTF crit " + critsraw[5]);
             if (debug) {
-                String s = null;
-                try {
-                    s = MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1];
-                } catch (Exception e) {
-                    //e.printStackTrace();
-                }
                 String label1 = null;
                 try {
                     label1 = MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1];
@@ -1065,11 +1143,6 @@ public class MakeNull extends Program {
                 System.out.println("criterion wo null " + CRIT_IND + "\t" + label1);
                 MoreArray.printArray(critsraw);
             }
-
-            boolean[] passcrits = Criterion.getExprCritTypes(criterion, true,
-                    assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
-            //compute weighted full criterion
-            double fullcrit = ValueBlock.computeFullCrit(critsraw, true, passcrits, debug);
             if (debug) {
                 System.out.println("fullcrit " + MoreArray.toString(critsraw, ",") + "\t=\t" + fullcrit);
                 System.out.println("passcrits " + MoreArray.toString(passcrits, ","));
@@ -1124,9 +1197,360 @@ public class MakeNull extends Program {
         }
     }
 
-    private void debugCritError(String rcall, Exception e) {
-        e.printStackTrace();
-        moreDebugCrit(rcall);
+    /**
+     * Scores one sample of one table cell. A block that R could not score (a block failure) or
+     * whose score is undefined is drawn again and counted, up to MAX_REDRAWS_PER_CELL redraws
+     * for the cell over all its samples; the next redraw the cell needs ends the run. Nothing
+     * stands in for a score, and each attempt evaluates the R call once.
+     * <p/>
+     * A score is undefined when a component the criterion uses is not finite, or when the
+     * combined value is not finite. The components are tested before they are combined,
+     * because the sum without weights skips a NaN.
+     * <p/>
+     * The block that was scored and its raw criteria are left in scoredBlock and scoredCrits.
+     * A redrawn block is not written back to sampleHash, and a block that was not scored never
+     * reaches the ranking list.
+     *
+     * @param first     the block drawn for this sample
+     * @param genes     gene size of the cell
+     * @param exps      experiment size of the cell
+     * @param ns        sample number
+     * @param passcrits the mask the combined value is computed with
+     * @param weigh     whether the combined value is weighted
+     * @return the combined value of the block that was scored; it is finite
+     */
+    private double scoreSample(int[][] first, int genes, int exps, int ns, boolean[] passcrits, boolean weigh) {
+        atGenes = genes;
+        atExps = exps;
+        atSample = ns;
+        randRedraw = null;
+        int[][] block = first;
+        while (true) {
+            atBlock = block;
+            atCall = null;
+            double[] critsraw = scoreAttempt(block);
+            if (critsraw != null) {
+                int bad = undefinedComponent(critsraw);
+                if (bad == -1) {
+                    double fullcrit = ValueBlock.computeFullCrit(critsraw, weigh, passcrits, debug);
+                    if (MinerFailure.finite(fullcrit)) {
+                        scoredBlock = block;
+                        scoredCrits = critsraw;
+                        atSample = -1;
+                        atCall = null;
+                        atBlock = null;
+                        return fullcrit;
+                    }
+                    attemptReason = "the combined value is undefined (" + fullcrit + ")";
+                } else {
+                    attemptReason = "the component " + ValueBlock_STATIC.criteria_labels[bad] +
+                            " is undefined (" + critsraw[bad] + ")";
+                }
+                attemptKind = UNDEFINED;
+                attemptRError = null;
+            }
+            //the diagnostic dump evaluates the call again and prints the data: only with -debug
+            if (debug && atCall != null)
+                moreDebugCrit(atCall);
+
+            String cell = cellKey(genes, exps);
+            int[] counts = (int[]) redrawCounts.get(cell);
+            int had = counts == null ? 0 : counts[BLOCK_FAILURE] + counts[UNDEFINED];
+            if (had >= MAX_REDRAWS_PER_CELL)
+                throw MinerFailure.score(attemptReason + ", and the cell has had its " + MAX_REDRAWS_PER_CELL + " redraws",
+                        atCall, block[0], block[1], attemptRError, null);
+            if (counts == null) {
+                counts = new int[2];
+                redrawCounts.put(cell, counts);
+                redrawCells.add(cell);
+            }
+            counts[attemptKind]++;
+            if (attemptRError != null && redrawFirstError.get(cell) == null)
+                redrawFirstError.put(cell, attemptRError);
+            System.out.println("MakeNull redraw " + (had + 1) + " in the cell: criterion " + atCriterion + ", genes " + genes +
+                    ", experiments " + exps + ", sample " + ns + ": " + attemptReason);
+            block = redrawBlock(genes, exps, ns);
+        }
+    }
+
+    /**
+     * One scoring attempt of one block: one evaluation of the R call, where the criterion has
+     * one, then its interaction, feature or TF part.
+     *
+     * @param block
+     * @return the raw criteria, or null when R raised an error for this block; attemptReason
+     *         and attemptRError then say what happened
+     */
+    private double[] scoreAttempt(int[][] block) {
+        double[] critsraw = null;
+        //get R criteria values, skip if PPI or TF
+        if (CRIT_MASTER_IND != 166 && CRIT_MASTER_IND != 167 &&
+                CRIT_MASTER_IND != 41 && CRIT_MASTER_IND != 40 &&
+                CRIT_MASTER_IND != -10) {
+            assignBlock(block);
+
+            int onlymean = 0;
+            int arrayInd = -1;
+            try {
+                arrayInd = MoreArray.getArrayInd(MINER_STATIC.MEANCritAll, CRIT_MASTER_IND);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            if (arrayInd != -1)
+                onlymean = 1;
+
+            String rcall = ComputeCrit.buildCritCallTotal(neednull,
+                    onlymean == 1 ? true : false, onlymean, criterion);
+            critsraw = evalScore(rcall);
+            //for these criteria a missing vector is a block failure, never a vector of zeros
+            if (critsraw == null)
+                return null;
+        } else {
+            //the starting vector that the interaction, feature or TF part fills
+            critsraw = new double[ValueBlock_STATIC.NUM_CRIT];
+        }
+
+        /*special cases for maxTF, PPI, feature*/
+        if (assignCrit.CRITTF[CRIT_IND] == 1) {
+            critsraw = critMaxTF(block, critsraw);
+        } else if (CRIT_MASTER_IND == 41 || CRIT_MASTER_IND == 40) {
+            critsraw = critInter(block, critsraw);
+        } else if (CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167) {
+            critsraw = critFeat(block, critsraw);
+        }
+        return critsraw;
+    }
+
+    /**
+     * Hands a block to R. A failed assign ends the run: R would still hold the previous block,
+     * so the score would be for the wrong block.
+     *
+     * @param block
+     */
+    private void assignBlock(int[][] block) {
+        if (debug)
+            System.out.println("R: Ic<-c(" + MoreArray.toString(block[0], ",") + ")");
+        if (!Rengine.assign("Ic", block[0]))
+            throw MinerFailure.score("could not assign Ic in R", null, block[0], block[1], null, null);
+        if (debug)
+            System.out.println("R: Jc<-c(" + MoreArray.toString(block[1], ",") + ")");
+        if (!Rengine.assign("Jc", block[1]))
+            throw MinerFailure.score("could not assign Jc in R", null, block[0], block[1], null, null);
+        if (debug)
+            System.out.println("R: nullRegData <- NULL");
+        atCall = "nullRegData <- NULL";
+        if (Rengine.eval("nullRegData <- NULL") == null)
+            throw MinerFailure.score("R returned no result", atCall, block[0], block[1], lastRError(), null);
+        atCall = null;
+    }
+
+    /**
+     * Evaluates one scoring call, once.
+     *
+     * @param rcall
+     * @return the raw criteria, or null when R raised an error, which is a block failure. A
+     *         result that is not a list of two numeric vectors of length NUM_CRIT ends the run.
+     */
+    private double[] evalScore(String rcall) {
+        atCall = rcall;
+        if (debug)
+            System.out.println("R: " + rcall);
+        Rexpr = Rengine.eval(rcall);
+        if (Rexpr == null) {
+            attemptKind = BLOCK_FAILURE;
+            attemptReason = "R returned no result";
+            attemptRError = lastRError();
+            return null;
+        }
+        return rawCriteria(Rexpr, rcall);
+    }
+
+    /**
+     * Reads the raw criteria, the second vector of the result of a scoring call. The result is
+     * well formed when it is a plain list of two plain numeric vectors of length NUM_CRIT;
+     * anything else ends the run. NaN is returned as it is.
+     *
+     * @param result not null
+     * @param rcall  the R call as sent
+     * @return
+     */
+    private double[] rawCriteria(REXP result, String rcall) {
+        String wrong = null;
+        double[] raw = null;
+        if (result.getType() != REXP.XT_VECTOR) {
+            wrong = "R returned " + REXP.xtName(result.getType()) + " instead of a list of two numeric vectors";
+        } else if (result.getAttribute("class") != null || result.getAttribute("dim") != null) {
+            wrong = "R returned a list with a class or with dimensions instead of a plain list of two numeric vectors";
+        } else {
+            RVector parts = result.asVector();
+            if (parts == null || parts.size() != 2)
+                wrong = "R returned a list of " + (parts == null ? 0 : parts.size()) + " elements instead of two numeric vectors";
+            for (int k = 0; wrong == null && k < 2; k++) {
+                REXP part = parts.at(k);
+                String name = k == 0 ? "first" : "second";
+                if (part == null || (part.getType() != REXP.XT_ARRAY_DOUBLE && part.getType() != REXP.XT_ARRAY_INT)) {
+                    wrong = "the " + name + " element of the R result is " +
+                            (part == null ? "missing" : REXP.xtName(part.getType())) + " instead of a numeric vector";
+                } else if (part.getAttribute("class") != null || part.getAttribute("dim") != null) {
+                    wrong = "the " + name + " element of the R result has a class or dimensions instead of being a plain numeric vector";
+                } else {
+                    double[] vals = numericValues(part);
+                    if (vals == null || vals.length != ValueBlock_STATIC.NUM_CRIT)
+                        wrong = "the " + name + " element of the R result has length " +
+                                (vals == null ? 0 : vals.length) + " instead of " + ValueBlock_STATIC.NUM_CRIT;
+                    raw = vals;
+                }
+            }
+        }
+        if (wrong != null)
+            throw MinerFailure.score(wrong, rcall, atBlock == null ? null : atBlock[0],
+                    atBlock == null ? null : atBlock[1], null, null);
+        return raw;
+    }
+
+    /**
+     * @param x an R double or integer vector
+     * @return its values, NA_integer_ as NaN
+     */
+    private static double[] numericValues(REXP x) {
+        if (x.getType() == REXP.XT_ARRAY_DOUBLE)
+            return x.asDoubleArray();
+        int[] ints = x.asIntArray();
+        if (ints == null)
+            return null;
+        double[] vals = new double[ints.length];
+        for (int a = 0; a < ints.length; a++)
+            vals[a] = ints[a] == Integer.MIN_VALUE ? Double.NaN : ints[a];//NA_integer_
+        return vals;
+    }
+
+    /**
+     * R's last error message, asked for only after an evaluation returned nothing.
+     *
+     * @return the message on one line, or null
+     */
+    private String lastRError() {
+        try {
+            REXP msg = Rengine.eval("geterrmessage()");
+            String s = msg == null ? null : msg.asString();
+            if (s == null)
+                return null;
+            s = s.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
+            return s.length() == 0 ? null : s;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The components the current criterion uses are those of the mask for a weighted score:
+     * the expression components 0 to 6, the TF component, and the interaction or the feature
+     * component for the criteria that are only that. The mask is used for this test only.
+     *
+     * @param critsraw
+     * @return the index of the first component the criterion uses that is not finite, or -1
+     */
+    private int undefinedComponent(double[] critsraw) {
+        boolean[] used = Criterion.getExprCritTypes(criterion, true,
+                assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
+        for (int a = 0; a < 7; a++) {
+            if (used[a] && !MinerFailure.finite(critsraw[a]))
+                return a;
+        }
+        if (used[7] && !MinerFailure.finite(critsraw[ValueBlock_STATIC.TF_IND]))
+            return ValueBlock_STATIC.TF_IND;
+        if ((CRIT_MASTER_IND == 40 || CRIT_MASTER_IND == 41) && !MinerFailure.finite(critsraw[ValueBlock_STATIC.interact_IND]))
+            return ValueBlock_STATIC.interact_IND;
+        if ((CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167) && !MinerFailure.finite(critsraw[ValueBlock_STATIC.feat_IND]))
+            return ValueBlock_STATIC.feat_IND;
+        return -1;
+    }
+
+    /**
+     * Draws a replacement block for one sample, from a second sampler that never uses the main
+     * random stream. The stream of a sample is seeded once (redrawSeed) and goes on across the
+     * redraws of that sample: a new seed for each redraw would draw the same block again.
+     *
+     * @param genes
+     * @param exps
+     * @param ns    sample number
+     * @return
+     */
+    private int[][] redrawBlock(int genes, int exps, int ns) {
+        if (randRedraw == null)
+            randRedraw = new Random(redrawSeed(seed, atCriterion, genes, exps, ns));
+        if (sbRedraw == null)
+            sbRedraw = new SampleBlocks(percent_allowed_missing_in_block, percent_allowed_missing_genes,
+                    percent_allowed_missing_exp, datagenemax, dataexpmax, randRedraw, input_data.data, false);
+        sbRedraw.rand = randRedraw;
+        int[][] sample = null;
+        //as for the first draw: a block the sampler could not complete is drawn again, not counted
+        while (sample == null || sample[0] == null || sample[1] == null)
+            sample = sbRedraw.sampleRetInt(genes, exps, false);
+        return sample;
+    }
+
+    /**
+     * The seed of the redraw stream of one sample:
+     * k + m * (genes * 2^32 + exps * 2^16 + sample), in 64-bit arithmetic, where
+     * k = 1000003 * (1000003 * seed + h), m = 0x9E3779B97F4A7C15 and h is String.hashCode() of
+     * the criterion label, which the Java language fixes. It depends on nothing else, so the
+     * same run gives the same redraws.
+     * <p/>
+     * For one run and one criterion k is fixed and m is odd, so while the two sizes and the
+     * sample number are below 65536 no two samples of the criterion share a seed, in any
+     * cell. That also holds for the low 48 bits of the seed, which are all java.util.Random
+     * uses. The multiplication by m spreads neighbouring samples over those bits: the first
+     * numbers of java.util.Random are nearly the same for seeds that differ in the lowest bits
+     * only.
+     *
+     * @param seed  the run seed
+     * @param label the criterion label
+     * @param genes gene size of the cell
+     * @param exps  experiment size of the cell
+     * @param ns    sample number, counted from 0
+     * @return
+     */
+    final static long redrawSeed(long seed, String label, int genes, int exps, int ns) {
+        long k = 1000003L * (1000003L * seed + (label == null ? 0 : label.hashCode()));
+        return k + 0x9E3779B97F4A7C15L * (((long) genes << 32) + ((long) exps << 16) + ns);
+    }
+
+    /**
+     * Hands the values of one table cell to R. A failed assign ends the run.
+     *
+     * @param vals
+     */
+    private void assignVals(double[] vals) {
+        atSample = -1;
+        atBlock = null;
+        atCall = null;
+        if (!Rengine.assign("vals", vals))
+            throw MinerFailure.score("could not assign vals in R", null, null, null, null, null);
+    }
+
+    /**
+     * Evaluates one summary of the values of a table cell. It ends the run unless R returns
+     * exactly one number: nothing stands in for a table value.
+     *
+     * @param rcall median(vals) or IQR(vals)
+     * @return
+     */
+    private double summaryValue(String rcall) {
+        atCall = rcall;
+        if (debug)
+            System.out.println("R: " + rcall);
+        Rexpr = Rengine.eval(rcall);
+        if (Rexpr == null)
+            throw MinerFailure.score("R returned no result", rcall, null, null, lastRError(), null);
+        double[] vals = null;
+        if (Rexpr.getType() == REXP.XT_ARRAY_DOUBLE || Rexpr.getType() == REXP.XT_ARRAY_INT)
+            vals = numericValues(Rexpr);
+        if (vals == null || vals.length != 1)
+            throw MinerFailure.score("R returned " + (vals == null ? REXP.xtName(Rexpr.getType()) : vals.length + " values") +
+                    " instead of one number", rcall, null, null, null, null);
+        atCall = null;
+        return vals[0];
     }
 
     /**
@@ -1182,96 +1606,11 @@ public class MakeNull extends Program {
                         }*/
                     }
 
-                    double[] critsraw = null;
-                    //get R criteria values, skip if PPI or TF
-                    if (CRIT_MASTER_IND != 166 && CRIT_MASTER_IND != 167 &&
-                            CRIT_MASTER_IND != 41 && CRIT_MASTER_IND != 40 &&
-                            CRIT_MASTER_IND != -10) {
-                        //System.out.print(".");
-                        if (debug)
-                            System.out.println("R: Ic<-c(" + MoreArray.toString(VBPInitial[0], ",") + ")");
-                        boolean retjri = Rengine.assign("Ic", VBPInitial[0]);
-                        if (debug)
-                            System.out.println("R: Jc<-c(" + MoreArray.toString(VBPInitial[1], ",") + ")");
-                        boolean retjri2 = Rengine.assign("Jc", VBPInitial[1]);
-                        if (debug)
-                            System.out.println("R: nullRegData <- NULL");
-                        Rengine.eval("nullRegData <- NULL");
-
-                        int onlymean = 0;
-                        int arrayInd = -1;
-                        try {
-                            arrayInd = MoreArray.getArrayInd(MINER_STATIC.MEANCritAll, CRIT_MASTER_IND);
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                        if (arrayInd != -1)
-                            onlymean = 1;
-
-                        String rcall = ComputeCrit.buildCritCallTotal(neednull,
-                                onlymean == 1 ? true : false, onlymean, criterion);
-                        if (debug)
-                            System.out.println("R: " + rcall);
-
-                        int tried = 0;
-                        while (tried < 5) {
-                            if (tried > 0)
-                                System.out.println("attempt genes " + i + "\texps " + j + "\t" + tried + "\t" + rcall);
-                            Rexpr = Rengine.eval(rcall);
-                            try {
-                                RList rl = Rexpr.asList();
-                                if(!MoreArray.hasNaN(critsraw)) {
-                                    critsraw = (rl.at(1)).asDoubleArray();
-                                    break;
-                                }
-                            } catch (Exception e) {
-                                /*System.out.println("R: " + rcall);
-                             System.out.println("Ic " + Rengine.eval("Ic"));
-                             System.out.println("Jc " + Rengine.eval("Jc"));
-                             System.out.println("Ic len " + Rengine.eval("length(Ic)"));
-                             System.out.println("Jc len " + Rengine.eval("length(Jc)"));
-                             //System.out.println("dim " + Rengine.eval("dim(expr_data[Ic,Jc])"));
-                             System.out.println("colSums " + Rengine.eval("colSums(!is.na(expr_data[Ic,Jc]))/length(Ic)"));
-                             System.out.println("rowSums " + Rengine.eval("rowSums(!is.na(expr_data[Ic,Jc]))/length(Jc)"));
-                             System.out.println("var " + Rengine.eval("var(expr_data[Ic,Jc])"));*/
-                                //MoreArray.printArray(VBPInitial.exp_data);
-                                if (tried == 4) {
-                                    debugCritError(rcall, e);
-                                }
-                            }
-                            tried++;
-                        }
-
-                        if (critsraw == null || MoreArray.hasNaN(critsraw)) {
-                            moreDebugCrit(rcall);
-                        }
-                    }
-
-                    //MoreArray.printArray(critsraw);
-                    if (critsraw == null)
-                        critsraw = new double[ValueBlock_STATIC.NUM_CRIT];
-
-                    //System.out.println("assignCrit.CRITTF " + CRIT_IND + "\t" + assignCrit.CRITTF[CRIT_IND]);
-
-                    /*special cases for maxTF, PPI, feature*/
-                    if (assignCrit.CRITTF[CRIT_IND] == 1) {
-                        critsraw = critMaxTF(VBPInitial, critsraw);
-                    } else if (CRIT_MASTER_IND == 41 || CRIT_MASTER_IND == 40) {
-                        critsraw = critInter(VBPInitial, critsraw);
-                    } else if (CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167) {
-                        critsraw = critFeat(VBPInitial, critsraw);
-                    }
-                    //System.out.println("CRIT_IND " + CRIT_IND + "\t" + CRITTF[CRIT_IND] + "\tTF crit " + critsraw[5]);
-
                     String label1 = null;
                     try {
                         label1 = MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1];
                     } catch (Exception e) {
                         //e.printStackTrace();
-                    }
-                    if (debug) {
-                        System.out.println("criterion wo null " + CRIT_IND + "\t" + label1);
-                        MoreArray.printArray(critsraw);
                     }
 
                     boolean[] passcrits = null;
@@ -1292,7 +1631,17 @@ public class MakeNull extends Program {
                     if (debug)
                         System.out.println("computeCrit " + label1 + "\t" + weigh);
 
-                    double fullcrit = ValueBlock.computeFullCrit(critsraw, weigh, passcrits, debug);
+                    //the full criterion of this sample: its block is scored, or drawn again until one is
+                    double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, weigh);
+                    //after a redraw this is the block that was scored. It is not written back to
+                    //sampleHash, which the criteria of the run share.
+                    VBPInitial = scoredBlock;
+                    double[] critsraw = scoredCrits;
+                    //System.out.println("CRIT_IND " + CRIT_IND + "\t" + CRITTF[CRIT_IND] + "\tTF crit " + critsraw[5]);
+                    if (debug) {
+                        System.out.println("criterion wo null " + CRIT_IND + "\t" + label1);
+                        MoreArray.printArray(critsraw);
+                    }
                     if (debug) {
                         System.out.println("fullcrit " + MoreArray.toString(critsraw, ",") + "\t=\t" + fullcrit);
                         System.out.println("passcrits " + MoreArray.toString(passcrits, ","));
@@ -1417,19 +1766,14 @@ public class MakeNull extends Program {
     }
 
     /**
+     * The interaction criterion of one block, from one evaluation in R.
+     *
      * @param VBPInitial
-     * @param critsraw
-     * @return
+     * @param critsraw   the starting vector; not used
+     * @return the raw criteria, or null when R raised an error for this block
      */
     private double[] critInter(int[][] VBPInitial, double[] critsraw) {
-        if (debug) {
-            System.out.println("R: Ic<-c(" + MoreArray.toString(VBPInitial[0], ",") + ")");
-            System.out.println("R: Jc<-c(" + MoreArray.toString(VBPInitial[1], ",") + ")");
-        }
-        boolean retjri = Rengine.assign("Ic", VBPInitial[0]);
-        boolean retjri2 = Rengine.assign("Jc", VBPInitial[1]);
-
-        Rengine.eval("nullRegData <- NULL");
+        assignBlock(VBPInitial);
 
         int onlymean = 0;
         int arrayInd = 0;
@@ -1442,22 +1786,9 @@ public class MakeNull extends Program {
             onlymean = 1;
         String rcall = ComputeCrit.buildCritCallTotal(neednull, false, onlymean, criterion);
 
-        if (debug)
-            System.out.println("R: " + rcall);
-        Rexpr = Rengine.eval(rcall);
-
-        try {
-            RList rl = Rexpr.asList();
-            critsraw = (rl.at(1)).asDoubleArray();
-            /*if (debug) {
-                System.out.println("criterion wo null " + CRIT_MASTER_IND + "\t" +
-                        MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1]);
-                MoreArray.printArray(critsraw);
-            }*/
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return critsraw;
+        //the same outcomes as for the main call. The vector that was handed in is never
+        //returned in place of a result.
+        return evalScore(rcall);
     }
 
     /**
@@ -1545,25 +1876,10 @@ public class MakeNull extends Program {
                             System.out.println("meanAndSDExpCrit i " + i + "\tj " + j);
                             e.printStackTrace();
                         }
-                    boolean retjri = Rengine.assign("vals", vals);
-
-                    String rcall1 = "median(vals)";
-                    if (debug)
-                        System.out.println("R: " + rcall1);
-                    Rexpr = Rengine.eval(rcall1);
-                    mean = Rexpr.asDouble();
-
-                    String rcall = "IQR(vals)";
-                    if (debug)
-                        System.out.println("R: " + rcall);
-                    Rexpr = Rengine.eval(rcall);
-                    try {
-                        sd = Rexpr.asDouble();
-                    } catch (Exception e) {
-                        System.out.println("meanAndSDExpCrit mean[j][i] " + j + "\t" + i + "\t" + mean);
-                        System.out.println(Rexpr = Rengine.eval("vals"));
-                        e.printStackTrace();
-                    }
+                    //a failed assign or summary ends the run: nothing stands in for a table value
+                    assignVals(vals);
+                    mean = summaryValue("median(vals)");
+                    sd = summaryValue("IQR(vals)");
                 }
                 if (debug)
                     System.out.println("meanAndSDExpCrit median exp " + i + "\tgene " + j + "\t" + mean + "\tsd " + sd);
@@ -1660,25 +1976,12 @@ public class MakeNull extends Program {
                                 System.out.println("meanAndSDExpCrit i " + i + "\tj " + j);
                                 e.printStackTrace();
                             }
-                        boolean retjri = Rengine.assign("vals", vals);
-
-                        String rcall1 = "median(vals)";
-                        if (debug)
-                            System.out.println("R: " + rcall1);
-                        Rexpr = Rengine.eval(rcall1);
-                        mean[j][i] = Rexpr.asDouble();
-
-                        String rcall = "IQR(vals)";
-                        if (debug)
-                            System.out.println("R: " + rcall);
-                        Rexpr = Rengine.eval(rcall);
-                        try {
-                            sd[j][i] = Rexpr.asDouble();
-                        } catch (Exception e) {
-                            System.out.println("meanAndSDExpCrit mean[j][i] " + j + "\t" + i + "\t" + mean[j][i]);
-                            System.out.println(Rexpr = Rengine.eval("vals"));
-                            e.printStackTrace();
-                        }
+                        atGenes = genesteps_ind[i];
+                        atExps = expsteps_ind[j];
+                        //a failed assign or summary ends the run: nothing stands in for a table value
+                        assignVals(vals);
+                        mean[j][i] = summaryValue("median(vals)");
+                        sd[j][i] = summaryValue("IQR(vals)");
                     }
                     if (debug)
                         System.out.println("meanAndSDExpCrit median exp " + i + "\tgene " + j + "\t" + mean[j][i] + "\tsd " + sd[j][i]);
@@ -1752,20 +2055,10 @@ public class MakeNull extends Program {
                     System.out.println("meanAndSDExpCritSpecial curCRITlabel " + CRIT_IND + "\t" + CRIT_MASTER_IND);
                     e.printStackTrace();
                 }
-            boolean retjri = Rengine.assign("vals", vals);
-
-            String rcall1 = "median(vals)";
-            if (debug)
-                System.out.println("R: " + rcall1);
-            Rexpr = Rengine.eval(rcall1);
-            mean = Rexpr.asDouble();
-
-
-            String rcall = "IQR(vals)";
-            if (debug)
-                System.out.println("R: " + rcall);
-            Rexpr = Rengine.eval(rcall);
-            sd = Rexpr.asDouble();
+            //a failed assign or summary ends the run: nothing stands in for a table value
+            assignVals(vals);
+            mean = summaryValue("median(vals)");
+            sd = summaryValue("IQR(vals)");
         }
 
 
@@ -1859,20 +2152,12 @@ public class MakeNull extends Program {
                             System.out.println("meanAndSDExpCritSpecial curCRITlabel " + CRIT_IND + "\t" + CRIT_MASTER_IND);
                             e.printStackTrace();
                         }
-                    boolean retjri = Rengine.assign("vals", vals);
-
-                    String rcall1 = "median(vals)";
-                    if (debug)
-                        System.out.println("R: " + rcall1);
-                    Rexpr = Rengine.eval(rcall1);
-                    mean[i] = Rexpr.asDouble();
-
-
-                    String rcall = "IQR(vals)";
-                    if (debug)
-                        System.out.println("R: " + rcall);
-                    Rexpr = Rengine.eval(rcall);
-                    sd[i] = Rexpr.asDouble();
+                    atGenes = genesteps_ind[i];
+                    atExps = expmax;
+                    //a failed assign or summary ends the run: nothing stands in for a table value
+                    assignVals(vals);
+                    mean[i] = summaryValue("median(vals)");
+                    sd[i] = summaryValue("IQR(vals)");
                 }
                 if (debug)
                     System.out.println("meanAndSDExpCritSpecial median gene " + i + "\t" + mean[i] + "\tsd " + sd[i]);
