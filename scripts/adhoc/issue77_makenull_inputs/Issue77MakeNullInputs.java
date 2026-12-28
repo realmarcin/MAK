@@ -142,10 +142,47 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
 
     /*The temporary file MakeNull gives a file it writes, by its documented rule, worked out
     here apart from MakeNull: in the same directory, 32 hexadecimal digits of the SHA-256
-    digest of the final file name, and .part. path is a path under a run directory.*/
-    static String tempOf(String path) throws Exception {
+    digest of the final file name, a slash, the seed, a slash and the abs setting, and .part.
+    path is a path under a run directory.*/
+    static String tempOf(String path, long seed, String abs) throws Exception {
         int slash = path.lastIndexOf('/');
-        return path.substring(0, slash + 1) + sha(path.substring(slash + 1), 32) + ".part";
+        return path.substring(0, slash + 1) + sha(path.substring(slash + 1) + "/" + seed + "/" + abs, 32) + ".part";
+    }
+
+    /*the same for the seed and the abs setting of the standard run*/
+    static String tempOf(String path) throws Exception {
+        return tempOf(path, SEED, "000");
+    }
+
+    /*Asks MakeNull of the jar under test for the temporary file of a path.*/
+    static String tempAsked(String path, long seed, String abs) throws Exception {
+        Method m;
+        try {
+            m = Class.forName("DataMining.MakeNull").getDeclaredMethod("tempPath", String.class, long.class, String.class);
+        } catch (NoSuchMethodException e) {
+            return "this jar has no MakeNull.tempPath(path, seed, abs)";
+        }
+        m.setAccessible(true);
+        return (String) m.invoke(null, path, seed, abs);
+    }
+
+    /*A call of util.StrictFile that must come back at once: one that waits, as an open of a
+    named pipe does, is given up after ten seconds.*/
+    static String strictCallInTime(final String name, final Class[] types, final Object... args) throws Exception {
+        final String[] got = {"it did not come back within 10 seconds"};
+        Thread t = new Thread() {
+            public void run() {
+                try {
+                    got[0] = strictCall(name, types, args);
+                } catch (Throwable e) {
+                    got[0] = "the call could not be made: " + e;
+                }
+            }
+        };
+        t.setDaemon(true);
+        t.start();
+        t.join(10000);
+        return got[0];
     }
 
     /*Runs InterPolateNulls of the jar under test on a directory of tables. Returns its exit
@@ -593,7 +630,26 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         observe(over);
         failed(over, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, over.calls.isEmpty() ? "" : last(over).block(), INJECTED);
-        reportIs(over, "failed", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
+        //the cell in which sampling stopped was not completed: no draw of it was kept, so it
+        //has no share of 20 in 30 (issue 122)
+        reportIs(over, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
+        check(over, "the row of the cell in which the run stopped sampling has the word incomplete where a completed cell has its share", new Test() {
+            public String run() throws Exception {
+                String[] lines = read(over.wrote()).split("\n");
+                return lines.length == 5 && lines[4].startsWith("MSER\t3\t3\t20\t0\tincomplete\t") ? null : Arrays.asList(lines).toString();
+            }
+        });
+        //a failed run whose failure comes after sampling keeps the number: one redraw in the
+        //first cell, then the median of that cell fails
+        final Run later = run(new Spec("a-redraw-then-a-failed-summary-with-ten-samples", "MSER").samples(10).inject("nan", "blocks:1").slot(2).env("MAKENULL_TEST_SUMMARY=median:error"));
+        observe(later);
+        check(later, "a run that fails in a summary, after the sampling of the cell, ends with exit 1 and its row keeps the share 0.0909, which is 1 of 11 draws", new Test() {
+            public String run() throws Exception {
+                if (!later.endedByItself || later.exit != 1 || later.wrote() == null) return ending(later);
+                String[] lines = read(later.wrote()).split("\n");
+                return lines.length == 5 && lines[0].equals("outcome\tfailed") && lines[4].startsWith("MSER\t3\t3\t0\t1\t0.0909\t") ? null : Arrays.asList(lines).toString();
+            }
+        });
 
         // ------------------------------------------------------------ D. the temporary files
         OUT.println("== D. InterPolateNulls and a temporary file that a killed run left ==");
@@ -631,7 +687,7 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 return null;
             }
         });
-        check(ipnRun, "with a leftover temporary file of every table, values file and ranking file in the directory, each a copy of its file under the name MakeNull gives it (" + finals.size() +
+        check(ipnRun, "with a leftover temporary file of every table and values file in the directory, each a copy of its file under the name MakeNull gives it (" + finals.size() +
                 " leftovers), InterPolateNulls takes the same files and writes the same output, byte for byte", new Test() {
             public String run() throws Exception {
                 if (new File(withParts, "x").exists() || withParts.list().length != 2 * finals.size()) return withParts.list().length + " files";
@@ -697,7 +753,7 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
             public String run() throws Exception {
                 String part = sfDir + "/missing/d-temporary";
                 String got = strictCall("writePart", S3, "text\n", sfDir + "/d.txt", part);
-                return got.startsWith("threw open " + part + ": java.io.FileNotFoundException: ") && !new File(sfDir, "d.txt").exists() ? null : got;
+                return got.startsWith("threw open " + part + ": java.nio.file.NoSuchFileException: ") && !new File(sfDir, "d.txt").exists() ? null : got;
             }
         });
         check(sf, "a directory at the temporary name: writePart throws at the step open, names it, and leaves the directory", new Test() {
@@ -706,6 +762,126 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 if (!part.mkdir()) throw new IllegalStateException("cannot create " + part);
                 String got = strictCall("writePart", S3, "text\n", sfDir + "/e.txt", part.getPath());
                 return got.equals("threw open " + part + ": a directory is in the way of the temporary file") && part.isDirectory() ? null : got;
+            }
+        });
+
+        check(sf, "a symbolic link at the temporary path that points to a file elsewhere is not followed: write throws at the step open, the file elsewhere and the older final file are unchanged, and the link is left", new Test() {
+            public String run() throws Exception {
+                File keep = new File(sfDir, "elsewhere-keep.txt"), part = new File(sfDir, "f-temporary"), path = new File(sfDir, "f.txt");
+                Files.write(keep.toPath(), "kept\n".getBytes(StandardCharsets.UTF_8));
+                Files.write(path.toPath(), "older\n".getBytes(StandardCharsets.UTF_8));
+                Files.createSymbolicLink(part.toPath(), keep.toPath());
+                String got = strictCall("write", S3, "new\n", path.getPath(), part.getPath());
+                return got.equals("threw open " + part + ": a symbolic link is in the way of the temporary file") && read(keep).equals("kept\n") && read(path).equals("older\n")
+                        && Files.isSymbolicLink(part.toPath()) ? null : got + "; elsewhere: " + read(keep).trim() + "; final: " + read(path).trim();
+            }
+        });
+        check(sf, "a symbolic link at the temporary path that points nowhere is refused in the same way: nothing is created where it points, there is no final file, and the link is left", new Test() {
+            public String run() throws Exception {
+                File nowhere = new File(sfDir, "nowhere.txt"), part = new File(sfDir, "g-temporary"), path = new File(sfDir, "g.txt");
+                Files.createSymbolicLink(part.toPath(), nowhere.toPath());
+                String got = strictCall("write", S3, "new\n", path.getPath(), part.getPath());
+                return got.equals("threw open " + part + ": a symbolic link is in the way of the temporary file") && !nowhere.exists() && !path.exists()
+                        && Files.isSymbolicLink(part.toPath()) ? null : got;
+            }
+        });
+        check(sf, "the same path given as the temporary file and as the final file is refused at the step open, and the older file there is unchanged; so is a temporary path that is a second name of the final file", new Test() {
+            public String run() throws Exception {
+                File path = new File(sfDir, "h.txt"), second = new File(sfDir, "h-second-name");
+                Files.write(path.toPath(), "older\n".getBytes(StandardCharsets.UTF_8));
+                String got = strictCall("write", S3, "new\n", path.getPath(), path.getPath());
+                if (!got.equals("threw open " + path + ": the temporary file is the final file " + path) || !read(path).equals("older\n")) return got;
+                Files.createLink(second.toPath(), path.toPath());
+                got = strictCall("write", S3, "new\n", path.getPath(), second.getPath());
+                return got.equals("threw open " + second + ": the temporary file is the final file " + path) && read(path).equals("older\n") && second.isFile() ? null : got;
+            }
+        });
+        check(sf, "a named pipe at the temporary path is refused at the step open at once, and left: the open does not wait for a reader", new Test() {
+            public String run() throws Exception {
+                File part = new File(sfDir, "i-temporary"), path = new File(sfDir, "i.txt");
+                Process p = new ProcessBuilder("mkfifo", part.getPath()).redirectErrorStream(true).start();
+                if (!p.waitFor(10, TimeUnit.SECONDS) || p.exitValue() != 0) throw new IllegalStateException("mkfifo failed");
+                String got = strictCallInTime("write", S3, "new\n", path.getPath(), part.getPath());
+                return got.equals("threw open " + part + ": something that is not a regular file is in the way of the temporary file") && !path.exists()
+                        && Files.exists(part.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) ? null : got;
+            }
+        });
+        check(sf, "a file at the temporary path that cannot be opened for writing is not removed: writePart throws at the step open, and the file is still there with what it held", new Test() {
+            public String run() throws Exception {
+                File part = new File(sfDir, "j-temporary"), path = new File(sfDir, "j.txt");
+                Files.write(part.toPath(), "left by another\n".getBytes(StandardCharsets.UTF_8));
+                if (!part.setWritable(false, false)) throw new IllegalStateException("cannot lock " + part);
+                String got;
+                try {
+                    got = strictCall("write", S3, "new\n", path.getPath(), part.getPath());
+                } finally {
+                    part.setWritable(true, true);
+                }
+                return got.startsWith("threw open " + part + ": ") && part.isFile() && read(part).equals("left by another\n") && !path.exists() ? null : got;
+            }
+        });
+        check(sf, "a symbolic link at the final path is replaced, not followed: afterwards the final path is a regular file with the text and not a link, and the file the link pointed to is unchanged", new Test() {
+            public String run() throws Exception {
+                File keep = new File(sfDir, "elsewhere-final.txt"), path = new File(sfDir, "k.txt");
+                Files.write(keep.toPath(), "kept\n".getBytes(StandardCharsets.UTF_8));
+                Files.createSymbolicLink(path.toPath(), keep.toPath());
+                String got = strictCall("write", S3, "new\n", path.getPath(), sfDir + "/k-temporary");
+                return got.equals("null") && !Files.isSymbolicLink(path.toPath()) && Files.isRegularFile(path.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && read(path).equals("new\n") && read(keep).equals("kept\n") ? null : got + "; link: " + Files.isSymbolicLink(path.toPath());
+            }
+        });
+
+        OUT.println("== D. the temporary names of MakeNull: one for each run (issue 123), and a link there (issue 121) ==");
+        Run names = new Run();
+        names.name = "temporary-names";
+        final String valuesFile = "/some/directory/null_MSER_vals.txt";
+        check(names, "MakeNull's temporary file of a values file is the one the rule gives: in the directory of the file, 32 hexadecimal digits of the digest of the file name, the seed and the abs setting, and .part", new Test() {
+            public String run() throws Exception {
+                String got = tempAsked(valuesFile, SEED, "000");
+                return got.equals(tempOf(valuesFile, SEED, "000")) && new File(got).getName().matches("[0-9a-f]{32}\\.part") && new File(got).getParent().equals("/some/directory") ? null : got;
+            }
+        });
+        check(names, "the temporary names of the values file differ for two seeds and for two abs settings, and are equal for the same seed and setting", new Test() {
+            public String run() throws Exception {
+                String a = tempAsked(valuesFile, SEED, "000"), again = tempAsked(valuesFile, SEED, "000"), otherSeed = tempAsked(valuesFile, SEED + 1, "000"), otherAbs = tempAsked(valuesFile, SEED, "111");
+                if (a.startsWith("this jar")) return a;
+                return a.equals(again) && !a.equals(otherSeed) && !a.equals(otherAbs) && !otherSeed.equals(otherAbs) ? null : a + " " + again + " " + otherSeed + " " + otherAbs;
+            }
+        });
+        //A run with another seed, and one with another abs setting, do not use the temporary
+        //file of the standard run for the values file, whose final name they share: with a
+        //directory at that temporary name, which stops the standard run, they run clean.
+        for (final String[] c : new String[][]{{"another-seed-has-another-temporary-file", "-seed", "4321"}, {"another-abs-setting-has-another-temporary-file", "-abs", "T"}}) {
+            Spec s = new Spec(c[0], "MSER").directoryAt(tempOf(vals));
+            if (c[1].equals("-seed")) s.replace("-seed", c[2]);
+            else s.arg(c[1], c[2]);
+            final Run otherRun = run(s);
+            observe(otherRun);
+            endsWith(otherRun, 0);
+            noFailureLine(otherRun);
+            check(otherRun, "the run writes its six result files and its report, and the directory at the temporary name of the standard run is untouched", new Test() {
+                public String run() throws Exception {
+                    File d = new File(otherRun.dir, tempOf(vals));
+                    return otherRun.files().size() == 7 && otherRun.filesIn("tables").contains(vals) && d.isDirectory() && d.list().length == 0 && otherRun.parts().isEmpty() ? null : otherRun.files().toString();
+                }
+            });
+        }
+        //a symbolic link at the temporary name of a table, pointing to a file elsewhere
+        final Run linked = run(new Spec("link-at-the-temporary-name-of-a-table", "MSER").setup(new Setup() {
+            public void run(File dir) throws Exception {
+                Files.write(new File(dir, "elsewhere.txt").toPath(), "kept\n".getBytes(StandardCharsets.UTF_8));
+                Files.createSymbolicLink(new File(dir, part).toPath(), new File(dir, "elsewhere.txt").toPath());
+            }
+        }));
+        observe(linked);
+        failed(3, linked, SAMPLES, stageMSER, "could not write the table " + linked.dir + "/" + median + ": java.io.IOException: open " + linked.dir + "/" + part + ": a symbolic link is in the way of the temporary file",
+                null, null, null, null);
+        reportIs(linked, "failed", new String[0]);
+        check(linked, "the file the link points to is unchanged, the link is left, no table is written, and the values file, which was complete, stays", new Test() {
+            public String run() throws Exception {
+                List<String> here = linked.filesBesideReport();
+                return read(new File(linked.dir, "elsewhere.txt")).equals("kept\n") && Files.isSymbolicLink(new File(linked.dir, part).toPath())
+                        && here.equals(Arrays.asList("elsewhere.txt", part, vals)) && read(new File(linked.dir, vals)).equals(read(new File(cleanU.dir, vals))) ? null : here.toString();
             }
         });
 

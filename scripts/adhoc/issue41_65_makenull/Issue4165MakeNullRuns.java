@@ -182,10 +182,11 @@ public class Issue4165MakeNullRuns {
             return l;
         }
 
-        /*the files under the run directory whose name ends in .part*/
+        /*the files under the run directory whose name ends in .part and that were not there
+        before the run: what the test itself put in the way is not counted*/
         List<String> parts() {
             List<String> l = new ArrayList<String>();
-            for (String f : after) if (f.endsWith(".part")) l.add(f);
+            for (String f : after) if (f.endsWith(".part") && !before.contains(f)) l.add(f);
             return l;
         }
 
@@ -590,7 +591,7 @@ public class Issue4165MakeNullRuns {
         final Run across = run(new Spec("limit-counts-all-samples-of-a-cell", "MSER").inject("error", "calls:1-10,12-21,23"));
         failed(across, 23, "MakeNull, criterion MSER, genes 3, experiments 3, sample 2, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, across.calls.isEmpty() ? "" : last(across).block(), INJECTED);
-        reportIs(across, "failed", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
+        reportIs(across, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
         leaves(across, new String[0], cleanU);
 
         OUT.println("== a score that always fails ends the run ==");
@@ -600,7 +601,7 @@ public class Issue4165MakeNullRuns {
             Run always = run(chunked ? s.chunked() : s);
             failed(always, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                     "R returned no result, and the cell has had its 20 redraws", CALL_MSER, always.calls.isEmpty() ? "" : last(always).block(), INJECTED);
-            reportIs(always, "failed", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
+            reportIs(always, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
             leaves(always, new String[0], cleanU);
             redrawsFollowTheRule(always);
             observeOutcome(always);
@@ -609,7 +610,7 @@ public class Issue4165MakeNullRuns {
             Run nans = run(chunked ? s.chunked() : s);
             failed(nans, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                     "the component expr_MSE is undefined (NaN), and the cell has had its 20 redraws", CALL_MSER, nans.calls.isEmpty() ? "" : last(nans).block(), null);
-            reportIs(nans, "failed", new String[]{"MSER\t3\t3\t0\t20\tnone"});
+            reportIs(nans, "failed", new String[]{"!MSER\t3\t3\t0\t20\tnone"});
             leaves(nans, new String[0], cleanU);
             observeOutcome(nans);
         }
@@ -623,7 +624,7 @@ public class Issue4165MakeNullRuns {
         final Run second = run(new Spec("second-criterion-always-fails", "MSER_FEMR").inject("error", "args:" + ARGS_FEMR));
         failed(second, SAMPLES + LIMIT + 1, "MakeNull, criterion FEMR, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_FEMR, second.calls.isEmpty() ? "" : last(second).block(), INJECTED);
-        reportIs(second, "failed", new String[]{"FEMR\t3\t3\t20\t0\t*" + INJECTED});
+        reportIs(second, "failed", new String[]{"!FEMR\t3\t3\t20\t0\t*" + INJECTED});
         //the control: on a jar that goes on after a failed score the run has as many evaluations as a clean one
         //An evaluation is one of MSER or of FEMR only when every recorded argument is that of the criterion.
         final int[] fired = new int[5];
@@ -730,7 +731,7 @@ public class Issue4165MakeNullRuns {
         final Run rowLock = run(new Spec("clearing-the-regression-null-fails-after-a-redraw", "MSER").inject("nanlock", "blocks:1").slot(2));
         failed(rowLock, 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 1",
                 "R returned no result", "nullRegData <- NULL", "*", "cannot change value of locked binding for 'nullRegData'");
-        reportIs(rowLock, "failed", new String[]{"MSER\t3\t3\t0\t1\t*cannot change value of locked binding for 'nullRegData'"});
+        reportIs(rowLock, "failed", new String[]{"!MSER\t3\t3\t0\t1\t*cannot change value of locked binding for 'nullRegData'"});
         leaves(rowLock, new String[0], cleanU);
         check(rowLock, "the block in the failure line is the one drawn again, of the same size, not the block that was rejected", new Test() {
             public String run() {
@@ -769,7 +770,7 @@ public class Issue4165MakeNullRuns {
         final Run meanAlways = run(new Spec("nan-always-chunked-MEANnonull", "MEANnonull").chunked().inject("nan", "all").slot(1));
         failed(meanAlways, LIMIT + 1, "MakeNull, criterion MEANnonull, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "the component expr_MEAN is undefined (NaN), and the cell has had its 20 redraws", CALL_MEANNONULL, meanAlways.calls.isEmpty() ? "" : last(meanAlways).block(), null);
-        reportIs(meanAlways, "failed", new String[]{"MEANnonull\t3\t3\t0\t20\tnone"});
+        reportIs(meanAlways, "failed", new String[]{"!MEANnonull\t3\t3\t0\t20\tnone"});
 
         //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
         //combined by the plain sum; the NaN is in the slot of another component.
@@ -976,7 +977,7 @@ public class Issue4165MakeNullRuns {
         final Run firstError = run(new Spec("first-r-error-on-the-attempt-that-ends-the-run", "MSER").inject("nan", "calls:1-20").slot(2).injectB("error", "calls:21"));
         failed(firstError, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_MSER, firstError.calls.isEmpty() ? "" : last(firstError).block(), INJECTED);
-        reportIs(firstError, "failed", new String[]{"MSER\t3\t3\t0\t20\t*" + INJECTED});
+        reportIs(firstError, "failed", new String[]{"!MSER\t3\t3\t0\t20\t*" + INJECTED});
 
         OUT.println("== the TF criterion, and the feature criterion from one gene ==");
         for (final boolean chunked : new boolean[]{false, true}) {
@@ -1033,7 +1034,7 @@ public class Issue4165MakeNullRuns {
         final Run featOne = run(new Spec("feature-criterion-from-one-gene", "feat").genes(1, 4).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
         failed(featOne, 0, "MakeNull, criterion feat, genes 1, experiments 6, sample 0, redraws in the cell 20",
                 "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
-        reportIs(featOne, "failed", new String[]{"feat\t1\t6\t0\t20\tnone"});
+        reportIs(featOne, "failed", new String[]{"!feat\t1\t6\t0\t20\tnone"});
         leaves(featOne, new String[0], cleanU);
         OUT.println("OBSERVED the feature criterion with gene sizes from 1: " + ending(featOne) + ", the row of its median table: " +
                 (featOne.table("feat", "median").isFile() ? read(featOne.table("feat", "median")).split("\n")[1].replace('\t', ' ') : "no table") + ", failure lines " + featOne.failureLines().size());
@@ -1471,14 +1472,18 @@ public class Issue4165MakeNullRuns {
     /*The report: the outcome, the samples for a cell, the criteria that were passed by, the
     column names, and exactly the given rows. A row is given without its share of dropped
     draws, which is worked out here from its two counts and the samples of the run and is
-    expected before the last column. A row that has a * holds R's error text there: it starts
+    expected before the last column. A row given with ! in front is that of the cell in which
+    a failed run stopped sampling, where the report says incomplete (issue 122). A row that has a * holds R's error text there: it starts
     with "Error" and ends with the text after the *. The report is the one the run wrote,
     whatever its name; its name is checked apart from its content.*/
     static void reportIs(final Run r, final String outcome, final String[] given, final String passedBy) {
         final String[] rows = new String[given.length];
         for (int a = 0; a < given.length; a++) {
-            String[] f = given[a].split("\t", 6);
-            rows[a] = f[0] + "\t" + f[1] + "\t" + f[2] + "\t" + f[3] + "\t" + f[4] + "\t" + share(Integer.parseInt(f[3]) + Integer.parseInt(f[4]), r.nsamp) + "\t" + f[5];
+            //a row given with ! in front is the cell in which a failed run stopped sampling:
+            //it was not completed, and the report has the word incomplete in place of a share
+            boolean stopped = given[a].startsWith("!");
+            String[] f = given[a].substring(stopped ? 1 : 0).split("\t", 6);
+            rows[a] = f[0] + "\t" + f[1] + "\t" + f[2] + "\t" + f[3] + "\t" + f[4] + "\t" + (stopped ? "incomplete" : share(Integer.parseInt(f[3]) + Integer.parseInt(f[4]), r.nsamp)) + "\t" + f[5];
         }
         check(r, "the report says " + outcome + ", " + r.nsamp + " samples for a cell and " + (passedBy.equals("none") ? "no criterion passed by" : "passed by: " + passedBy) + ", and holds " +
                 (rows.length == 0 ? "no row" : rows.length + " row" + (rows.length == 1 ? "" : "s") + ": " + String.join(" | ", rows).replace('\t', ' ')), new Test() {
