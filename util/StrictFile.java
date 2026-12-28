@@ -41,9 +41,10 @@ import java.security.MessageDigest;
  * <p/>
  * Links. The temporary path is never followed: a symbolic link there, like anything else
  * that is neither absent nor a regular file, is refused and left as it is, so nothing is
- * written into a file elsewhere. A symbolic link at the final path is replaced by the file,
- * as a regular file there is; the file it pointed to is not touched. When a write returns,
- * the final path is a regular file and not a link.
+ * written into a file elsewhere. A symbolic link at the final path that points to a file, or
+ * to nothing, is replaced by the file, as a regular file there is; the file it pointed to is
+ * not touched. One that points to a directory is refused, as a directory there is. When a
+ * write returns, the final path is a regular file and not a link.
  */
 public final class StrictFile {
 
@@ -225,9 +226,10 @@ public final class StrictFile {
     /**
      * Renames a temporary file to its final path, in one step where the file system can. A
      * directory at the final path is refused here as well as in checkTarget, also an empty
-     * one, which a move that replaces would take the place of. A symbolic link at the final
-     * path is replaced, not followed. Afterwards the final path is a regular file and not a
-     * link.
+     * one, which a move that replaces would take the place of, and a link to a directory. A
+     * symbolic link at the final path that points to a file or to nothing is replaced, not
+     * followed. The temporary file must be a regular file itself: a link would be moved as
+     * a link. Afterwards the final path is a regular file and not a link.
      *
      * @param part
      * @param path
@@ -240,6 +242,9 @@ public final class StrictFile {
             throw new IOException("rename " + what + ": the target is a directory");
         if (target.exists() && !target.isFile())
             throw new IOException("rename " + what + ": the target exists and is not a regular file");
+        //what is moved must be a file, not a link to one: the link itself would be moved
+        if (!Files.isRegularFile(part.toPath(), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("rename " + what + ": the temporary file is not a regular file");
         try {
             try {
                 Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
