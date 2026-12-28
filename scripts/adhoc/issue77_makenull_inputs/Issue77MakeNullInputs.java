@@ -830,6 +830,29 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                         && read(path).equals("new\n") && read(keep).equals("kept\n") ? null : got + "; link: " + Files.isSymbolicLink(path.toPath());
             }
         });
+        check(sf, "a symbolic link at the final path that points nowhere is replaced as well, and one that points to a directory is refused at the step check and left, with no temporary file", new Test() {
+            public String run() throws Exception {
+                File nowhere = new File(sfDir, "nowhere-final.txt"), path = new File(sfDir, "l.txt"), dir = new File(sfDir, "l-directory"), toDir = new File(sfDir, "m.txt");
+                Files.createSymbolicLink(path.toPath(), nowhere.toPath());
+                String got = strictCall("write", S3, "new\n", path.getPath(), sfDir + "/l-temporary");
+                if (!got.equals("null") || Files.isSymbolicLink(path.toPath()) || !read(path).equals("new\n") || nowhere.exists()) return got;
+                if (!dir.mkdir()) throw new IllegalStateException("cannot create " + dir);
+                Files.createSymbolicLink(toDir.toPath(), dir.toPath());
+                got = strictCall("write", S3, "new\n", toDir.getPath(), sfDir + "/m-temporary");
+                return got.equals("threw check " + toDir + ": it exists and is not a regular file: it is a directory") && Files.isSymbolicLink(toDir.toPath())
+                        && dir.list().length == 0 && !new File(sfDir, "m-temporary").exists() ? null : got;
+            }
+        });
+        check(sf, "rename called by itself with a symbolic link as the temporary file refuses it at the step rename: no link is moved to the final path, and the link and the file it points to are left", new Test() {
+            public String run() throws Exception {
+                File keep = new File(sfDir, "elsewhere-source.txt"), part = new File(sfDir, "n-temporary"), path = new File(sfDir, "n.txt");
+                Files.write(keep.toPath(), "kept\n".getBytes(StandardCharsets.UTF_8));
+                Files.createSymbolicLink(part.toPath(), keep.toPath());
+                String got = strictCall("rename", FS, part, path.getPath());
+                return got.equals("threw rename " + part + " to " + path + ": the temporary file is not a regular file") && !Files.exists(path.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && Files.isSymbolicLink(part.toPath()) && read(keep).equals("kept\n") ? null : got;
+            }
+        });
 
         OUT.println("== D. the temporary names of MakeNull: one for each run (issue 123), and a link there (issue 121) ==");
         Run names = new Run();
