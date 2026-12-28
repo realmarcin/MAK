@@ -1,6 +1,7 @@
 #!/bin/bash
-# Date: 2026-12-27
-# Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score).
+# Date: 2026-12-27, extended 2026-12-28
+# Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
+#        and the review findings #94, #95 and #104.
 # Purpose: Run the MakeNull tests against one MAK jar with real JRI, so the same tests can be
 #          run against the shipped jar, a baseline build and a candidate build. It makes the
 #          fixture files, compiles the test sources against the jar, and runs one stage: the
@@ -8,7 +9,8 @@
 #          through Issue4165Launch, which reports whether R was ended), each with the R
 #          methods file fixture/inject_makenull.R, clean or with a failure at a chosen
 #          evaluation. Only the synthetic fixture is used. The expression matrix, the feature
-#          matrix and the script that makes the Rdata file are those of the issue 11 tests.
+#          matrix, the TF map and the script that makes the Rdata file and the gene labels
+#          are those of the issue 11 tests.
 #          To compare the clean tables of two jars, run this script on both and compare the
 #          two makenull-runs/valid-outputs directories byte for byte (diff -r).
 # Inputs:  $1 MAK_JAR   jar under test
@@ -79,7 +81,7 @@ NOSRC="$WORK_DIR/empty-sourcepath"
 LOGS="$WORK_DIR/logs"
 mkdir -p "$FIXTURES" "$CLASSES" "$NOSRC" "$LOGS"
 SOURCES=("$HERE/Issue4165Launch.java" "$HERE/Issue4165MakeNullRuns.java")
-SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/make_fixture_rdata.R")
+SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/make_fixture_rdata.R")
 
 echo "== issue41_65_run_tests.sh =="
 echo "date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"

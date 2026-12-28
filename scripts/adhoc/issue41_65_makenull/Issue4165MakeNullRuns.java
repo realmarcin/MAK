@@ -1,6 +1,7 @@
 /*
- * Date: 2026-12-27
- * Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score).
+ * Date: 2026-12-27, extended 2026-12-28
+ * Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
+ *        and the review findings #94, #95 and #104.
  * Purpose: Child-process tests of DataMining.MakeNull with real JRI on the synthetic fixture.
  *          Each run starts MakeNull as its own process with the R methods file
  *          fixture/inject_makenull.R, which records every evaluation of Critp.final and, where
@@ -8,14 +9,20 @@
  *          its exit status, standard output and error, the tables, the values file, the
  *          ranking file, the redraw report and the record of the evaluations. A clean
  *          unchunked table is compared with a direct calculation in R (fixture/direct_stats.R).
+ *          A chunked table is compared between jars; one chunked run is also compared with a
+ *          direct calculation of what the chunked code writes today, which is not what its
+ *          table names say (issues 75 and 96, not changed here).
  *          The same checks run against any MAK jar; an older jar is expected to fail many.
+ *          So that they fail there for the right reason, the criterion of an evaluation is
+ *          taken from the arguments of the R call, and the evaluations are grouped into
+ *          samples by their blocks: an older jar asks for the same block several times.
  * Inputs:  system properties
  *            mn.jar        the MAK jar under test
  *            mn.jriDir     directory with JRI.jar and the JRI native library
  *            mn.work       new directory for the runs
  *            mn.fixtures   directory with expr_main.txt and expr_main.Rdata (made at test time)
  *            mn.testDir    the directory of this file (for fixture/)
- *            mn.fixture11  the issue 11 fixture directory (for feat_main.txt)
+ *            mn.fixture11  the issue 11 fixture directory (for feat_main.txt and tf_map.txt)
  *            mn.minerR     the real Miner.R
  *            mn.rscript    Rscript
  *            mn.classes    the compiled test classes (for Issue4165Launch)
@@ -75,13 +82,16 @@ public class Issue4165MakeNullRuns {
     static final String HEADER = "criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tfirst_R_error";
     static final String CALL_MSER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=2,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_FEMR = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=2,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=2,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
+    static final String CALL_MEANNONULL = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=TRUE,MeanARCind=1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=1,useAbs=c(0,0,0),frxnsign=F)";
+    /*the argument that tells the evaluations of FEMR from those of MSER*/
+    static final String ARGS_FEMR = "ERegindex=2";
     static final String CALL_INTER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=TRUE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
 
     /*The slot of the raw criteria, counted from 0, that each criterion of the tests fills.*/
     static final Map<String, Integer> SLOT = new LinkedHashMap<String, Integer>();
 
     static {
-        for (String c : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN"}) SLOT.put(c, 0);
+        for (String c : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN", "MEANnonull", "MEDRMEANnonull", "MEDCMEANnonull"}) SLOT.put(c, 0);
         for (String c : new String[]{"MSER", "MSE", "MSEC", "MADR"}) SLOT.put(c, 1);
         for (String c : new String[]{"FEMR", "FEMC"}) SLOT.put(c, 2);
         for (String c : new String[]{"KENDALLR", "KENDALLC"}) SLOT.put(c, 3);
@@ -104,6 +114,8 @@ public class Issue4165MakeNullRuns {
         double[] first, second;
         boolean sameSeed;
         String message;
+        /*the scalar arguments of the call that select the criterion*/
+        String args = "";
 
         String block() {
             return ids(genes) + "/" + ids(exps);
@@ -113,8 +125,11 @@ public class Issue4165MakeNullRuns {
             return genes.length + "x" + exps.length;
         }
 
+        /*whether the result of this evaluation is one MakeNull has to accept as a score: the
+        real result, a stand-in result, an integer result, or a real result with NaN in a slot
+        that does not enter the combined value*/
         boolean scored() {
-            return what.equals("real") || what.equals("stub");
+            return what.equals("real") || what.equals("stub") || what.equals("int") || what.equals("nanother");
         }
     }
 
@@ -124,6 +139,8 @@ public class Issue4165MakeNullRuns {
         File dir;
         String[] crits;
         boolean chunked;
+        /*the abs setting as the names of the tables and of the report carry it*/
+        String abs = "000";
         boolean endedByItself;
         String stopped = "";
         int exit = -1;
@@ -133,7 +150,8 @@ public class Issue4165MakeNullRuns {
         List<String> inventory = new ArrayList<String>();
 
         String prefix(String crit) {
-            return (isSpecial(crit) ? "null_expr_" : "null_abs000_expr_") + crit + "_";
+            //the chunked path writes the tables of a special criterion under the ordinary names
+            return (isSpecial(crit) && !chunked ? "null_expr_" : "null_abs" + abs + "_expr_") + crit + "_";
         }
 
         File table(String crit, String kind) {
@@ -145,11 +163,11 @@ public class Issue4165MakeNullRuns {
         }
 
         File top(String crit) {
-            return new File(dir, "tables_top/" + (isSpecial(crit) ? "null_expr_" : "null__abs000_expr_") + crit + "_" + SEED + "_top1.txt");
+            return new File(dir, "tables_top/" + (isSpecial(crit) && !chunked ? "null_expr_" : "null__abs" + abs + "_expr_") + crit + "_" + SEED + "_top1.txt");
         }
 
         File report() {
-            return new File(dir, "tables_out/null_redraws_" + String.join("-", crits) + "_" + SEED + ".txt");
+            return new File(dir, "tables_out/" + reportName(abs, crits));
         }
 
         List<String> failureLines() {
@@ -177,6 +195,8 @@ public class Issue4165MakeNullRuns {
     static class Spec {
         String name, crits;
         boolean chunked, outIsFile;
+        int nsamp = NSAMP, gmin = 3, gmax = 6;
+        String abs = "000";
         List<String> env = new ArrayList<String>(), args = new ArrayList<String>();
 
         Spec(String name, String crits) {
@@ -192,6 +212,32 @@ public class Issue4165MakeNullRuns {
         Spec inject(String mode, String when) {
             env.add("MAKENULL_TEST_INJECT=" + mode);
             env.add("MAKENULL_TEST_WHEN=" + when);
+            return this;
+        }
+
+        /*a second rule; where both choose an evaluation the first wins*/
+        Spec injectB(String mode, String when) {
+            env.add("MAKENULL_TEST_INJECT_B=" + mode);
+            env.add("MAKENULL_TEST_WHEN_B=" + when);
+            return this;
+        }
+
+        Spec samples(int n) {
+            nsamp = n;
+            return this;
+        }
+
+        Spec genes(int min, int max) {
+            gmin = min;
+            gmax = max;
+            return this;
+        }
+
+        /*-abs T: the tables and the report then carry abs111 in their names*/
+        Spec absolute() {
+            args.add("-abs");
+            args.add("T");
+            abs = "111";
             return this;
         }
 
@@ -256,6 +302,7 @@ public class Issue4165MakeNullRuns {
     static void tests() throws Exception {
         INPUTS = inputs();
         seedRule();
+        seedSpread();
 
         OUT.println("== clean runs ==");
         final Run cleanU = run(new Spec("clean-unchunked", "MSER"));
@@ -265,6 +312,7 @@ public class Issue4165MakeNullRuns {
 
         final Run cleanC = run(new Spec("clean-chunked", "MSER").chunked());
         cleanChunked(cleanC, SAMPLES);
+        chunkedTablesAsWritten(cleanC);
         keep(cleanC);
 
         final Run cleanTwo = run(new Spec("clean-unchunked-two-criteria", "MSER_FEMR"));
@@ -275,13 +323,16 @@ public class Issue4165MakeNullRuns {
         cleanUnchunked(cleanZero);
         check(cleanZero, "a score of exactly zero is a score: it is in the values file and was not drawn again", new Test() {
             public String run() throws Exception {
-                int zeros = 0;
-                for (Call c : cleanZero.calls) if (c.scored() && c.second[SLOT.get("KENDALLC")] == 0) zeros++;
+                int zeros = 0, samples = 0;
+                for (List<Call> s : allSamples(cleanZero)) {
+                    samples++;
+                    if (accepted(s) != null && accepted(s).second[SLOT.get("KENDALLC")] == 0) zeros++;
+                }
                 int inFile = 0;
                 for (List<Double> l : values(cleanZero, "KENDALLC").values()) for (double d : l) if (d == 0) inFile++;
-                if (zeros == 0) return "no evaluation of this run returned zero";
-                if (cleanZero.calls.size() != SAMPLES) return cleanZero.calls.size() + " evaluations";
-                return zeros == inFile ? null : zeros + " evaluations returned zero, " + inFile + " zeros in the values file";
+                if (zeros == 0) return "no sample of this run has a score of zero";
+                if (samples != SAMPLES) return samples + " samples";
+                return zeros == inFile ? null : zeros + " samples scored zero, " + inFile + " zeros in the values file";
             }
         });
         keep(cleanZero);
@@ -320,7 +371,7 @@ public class Issue4165MakeNullRuns {
             });
             check(feat, "it writes its tables, and its median table holds no zero", new Test() {
                 public String run() throws Exception {
-                    File f = chunked ? new File(feat.dir, "tables/null_abs000_expr_feat_median_" + SEED + ".txt") : feat.table("feat", "median");
+                    File f = feat.table("feat", "median");
                     String text = read(f);
                     if (text.trim().length() == 0) return "empty";
                     for (String line : text.split("\n"))
@@ -334,24 +385,24 @@ public class Issue4165MakeNullRuns {
         }
 
         OUT.println("== one failed or undefined score, drawn again ==");
-        final Run errU = run(new Spec("error-once-unchunked", "MSER").inject("error", "calls:7"));
+        final Run errU = run(new Spec("error-once-unchunked", "MSER").inject("error", "blocks:7"));
         redrawOnce(errU, cleanU, "block failure");
         observeOutcome(errU);
-        final Run errC = run(new Spec("error-once-chunked", "MSER").chunked().inject("error", "calls:7"));
+        final Run errC = run(new Spec("error-once-chunked", "MSER").chunked().inject("error", "blocks:7"));
         redrawOnce(errC, cleanC, "block failure");
         observeOutcome(errC);
-        final Run nanU = run(new Spec("nan-once-unchunked", "MSER").inject("nan", "calls:7").slot(2));
+        final Run nanU = run(new Spec("nan-once-unchunked", "MSER").inject("nan", "blocks:7").slot(2));
         redrawOnce(nanU, cleanU, "undefined");
         observeOutcome(nanU);
-        final Run nanC = run(new Spec("nan-once-chunked", "MSER").chunked().inject("nan", "calls:7").slot(2));
+        final Run nanC = run(new Spec("nan-once-chunked", "MSER").chunked().inject("nan", "blocks:7").slot(2));
         redrawOnce(nanC, cleanC, "undefined");
         observeOutcome(nanC);
 
         //a mean-only criterion in first position is combined by a sum without weights, which skips a NaN
-        final Run nanMean = run(new Spec("nan-once-unweighted-sum", "MEAN").inject("nan", "calls:7").slot(1));
+        final Run nanMean = run(new Spec("nan-once-unweighted-sum", "MEAN").inject("nan", "blocks:7").slot(1));
         redrawOnce(nanMean, cleanMean, "undefined");
 
-        final Run again = run(new Spec("error-once-unchunked-again", "MSER").inject("error", "calls:7"));
+        final Run again = run(new Spec("error-once-unchunked-again", "MSER").inject("error", "blocks:7"));
         check(again, "the same run with the same seed gives the same tables, values, ranking, report and evaluations", new Test() {
             public String run() throws Exception {
                 if (!again.endedByItself || again.exit != 0) return ending(again);
@@ -363,22 +414,28 @@ public class Issue4165MakeNullRuns {
             }
         });
 
-        final Run errTwo = run(new Spec("error-once-two-criteria", "MSER_FEMR").inject("error", "calls:7"));
+        final Run errTwo = run(new Spec("error-once-two-criteria", "MSER_FEMR").inject("error", "blocks:7"));
         endsWith(errTwo, 0);
         reportIs(errTwo, "ok", new String[]{"MSER\t" + size(at(cleanTwo, 6)) + "\t1\t0\t*" + INJECTED});
         check(errTwo, "the block drawn again for the first criterion is not handed to the second: its 64 samples are those of the clean run", new Test() {
             public String run() {
-                if (errTwo.calls.size() != 2 * SAMPLES + 1) return errTwo.calls.size() + " evaluations";
+                List<List<Call>> here = byCriterion(errTwo), clean = byCriterion(cleanTwo);
+                if (here.size() != 2 || clean.size() != 2) return here.size() + " and " + clean.size() + " criteria";
+                List<List<Call>> first = samples(here.get(0)), second = samples(here.get(1)), cleanSecond = samples(clean.get(1));
+                if (second.size() != SAMPLES || cleanSecond.size() != SAMPLES) return second.size() + " and " + cleanSecond.size() + " samples of the second criterion";
                 for (int a = 0; a < SAMPLES; a++) {
-                    Call here = errTwo.calls.get(SAMPLES + 1 + a), clean = cleanTwo.calls.get(SAMPLES + a);
-                    if (!here.block().equals(clean.block())) return "sample " + a + " of the second criterion: " + here.block() + " against " + clean.block();
+                    if (second.get(a).size() != 1) return "sample " + a + " of the second criterion has " + second.get(a).size() + " evaluations";
+                    if (!second.get(a).get(0).block().equals(cleanSecond.get(a).get(0).block()))
+                        return "sample " + a + " of the second criterion: " + second.get(a).get(0).block() + " against " + cleanSecond.get(a).get(0).block();
                 }
-                return errTwo.calls.get(SAMPLES + 1 + 6).block().equals(errTwo.calls.get(7).block()) ? "the second criterion scored the redrawn block" : null;
+                Call redrawn = first.size() > 6 ? accepted(first.get(6)) : null;
+                if (redrawn == null || first.get(6).size() != 2) return "the first criterion has no redraw for its seventh sample";
+                return second.get(6).get(0).block().equals(redrawn.block()) ? "the second criterion scored the redrawn block" : null;
             }
         });
         valuesAreScored(errTwo);
 
-        final Run debug = run(new Spec("error-once-debug", "MSER").inject("error", "calls:7").arg("-debug", "T"));
+        final Run debug = run(new Spec("error-once-debug", "MSER").inject("error", "blocks:7").arg("-debug", "T"));
         endsWith(debug, 0);
         check(debug, "with -debug the diagnostic dump evaluates the failed call once more: 66 evaluations, where a run without it makes 65", new Test() {
             public String run() {
@@ -436,13 +493,13 @@ public class Issue4165MakeNullRuns {
             observeOutcome(nans);
         }
 
-        final Run wrong = run(new Spec("wrong-length", "MSER").inject("length", "calls:5"));
+        final Run wrong = run(new Spec("wrong-length", "MSER").inject("length", "blocks:5"));
         failed(wrong, 5, "MakeNull, criterion MSER, genes " + at(cleanU, 4).genes.length + ", experiments " + at(cleanU, 4).exps.length + ", sample 0, redraws in the cell 0",
                 "the first element of the R result has length 9 instead of 10", CALL_MSER, at(cleanU, 4).block(), null);
         reportIs(wrong, "failed", new String[0]);
         leaves(wrong, new String[0], cleanU);
 
-        final Run second = run(new Spec("second-criterion-always-fails", "MSER_FEMR").inject("error", "calls:" + (SAMPLES + 1) + "-"));
+        final Run second = run(new Spec("second-criterion-always-fails", "MSER_FEMR").inject("error", "args:" + ARGS_FEMR));
         failed(second, SAMPLES + LIMIT + 1, "MakeNull, criterion FEMR, genes 3, experiments 3, sample 0, redraws in the cell 20",
                 "R returned no result, and the cell has had its 20 redraws", CALL_FEMR, second.calls.isEmpty() ? "" : last(second).block(), INJECTED);
         reportIs(second, "failed", new String[]{"FEMR\t3\t3\t20\t0\t*" + INJECTED});
@@ -515,6 +572,182 @@ public class Issue4165MakeNullRuns {
         reportIs(noFeat, "failed", new String[0]);
         leaves(noFeat, new String[0], cleanU);
 
+        OUT.println("== undefined components: the test follows the mask and the weighting of the value ==");
+        //The chunked path runs the MEAN labels with nonull. R is asked for the mean, the mask of
+        //the value has no entry set, so the value is the plain sum, which skips a NaN.
+        for (String label : new String[]{"MEANnonull", "MEDRMEANnonull", "MEDCMEANnonull"}) {
+            Run clean = run(new Spec("clean-chunked-" + label, label).chunked());
+            cleanChunked(clean, SAMPLES);
+            keep(clean);
+            Run nan = run(new Spec("nan-once-chunked-" + label, label).chunked().inject("nan", "blocks:7").slot(1));
+            redrawOnce(nan, clean, "undefined", "expr_MEAN", "NaN");
+        }
+        final Run meanAlways = run(new Spec("nan-always-chunked-MEANnonull", "MEANnonull").chunked().inject("nan", "all").slot(1));
+        failed(meanAlways, LIMIT + 1, "MakeNull, criterion MEANnonull, genes 3, experiments 3, sample 0, redraws in the cell 20",
+                "the component expr_MEAN is undefined (NaN), and the cell has had its 20 redraws", CALL_MEANNONULL, meanAlways.calls.isEmpty() ? "" : last(meanAlways).block(), null);
+        reportIs(meanAlways, "failed", new String[]{"MEANnonull\t3\t3\t0\t20\tnone"});
+
+        //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
+        //combined by the plain sum; the NaN is in the slot of another component.
+        final Run plain = run(new Spec("nan-in-another-slot-of-the-plain-sum", "MEAN").inject("nan", "blocks:7").slot(2));
+        redrawOnce(plain, cleanMean, "undefined", "expr_MSE", "NaN");
+
+        //The weighted value of MSER sums the seven expression slots, whatever its mask says.
+        final Run weighted = run(new Spec("nan-in-another-slot-of-the-weighted-sum", "MSER").inject("nan", "blocks:7").slot(3));
+        redrawOnce(weighted, cleanU, "undefined", "expr_FEM", "NaN");
+
+        //It does not read the TF slot, so a NaN there does not make the score undefined.
+        final Run unread = run(new Spec("nan-in-a-slot-the-weighted-value-does-not-read", "MSER").inject("nanother", "blocks:7").slot(10));
+        endsWith(unread, 0);
+        evaluations(unread, SAMPLES);
+        reportIs(unread, "ok", new String[0]);
+        check(unread, "the NaN is in a slot that does not enter the value: no redraw, and the tables, the values file and the ranking file are those of the clean run", new Test() {
+            public String run() throws Exception {
+                int fired = 0;
+                for (Call c : unread.calls) if (c.what.equals("nanother") && Double.isNaN(c.second[9])) fired++;
+                if (fired != 1) return fired + " evaluations with the NaN";
+                List<String> here = unread.files(), expected = cleanU.files();
+                if (!here.equals(expected)) return here.toString();
+                for (String f : expected)
+                    if (!f.startsWith("tables_out/") && !read(new File(unread.dir, f)).equals(read(new File(cleanU.dir, f)))) return f + " differs";
+                return null;
+            }
+        });
+
+        OUT.println("== a result of another shape ==");
+        final String listShape = "R returned a list with a class or with dimensions instead of a plain list of two numeric vectors";
+        final String partShape = "the first element of the R result has a class or dimensions instead of being a plain numeric vector";
+        String[][] shapes = {{"null", "R returned NULL instead of a list of two numeric vectors"}, {"vector", "R returned REAL* instead of a list of two numeric vectors"},
+                {"dataframe", listShape}, {"listdim", listShape}, {"listclass", listShape}, {"partdim", partShape}, {"partclass", partShape}};
+        for (String[] shape : shapes) {
+            Run r = run(new Spec("result-" + shape[0], "MSER").inject(shape[0], "blocks:5"));
+            failed(r, 5, "MakeNull, criterion MSER, genes " + at(cleanU, 4).genes.length + ", experiments " + at(cleanU, 4).exps.length + ", sample 0, redraws in the cell 0",
+                    shape[1], CALL_MSER, at(cleanU, 4).block(), null);
+            reportIs(r, "failed", new String[0]);
+            leaves(r, new String[0], cleanU);
+        }
+        //integer vectors are numbers: the block is scored with them
+        final Run ints = run(new Spec("result-integer-vectors", "MSER").inject("int", "blocks:5").slot(2));
+        endsWith(ints, 0);
+        evaluations(ints, SAMPLES);
+        reportIs(ints, "ok", new String[0]);
+        valuesAreScored(ints);
+        tablesAreDirect(ints);
+        check(ints, "the integer 2 that R returned for the fifth block is in the values file", new Test() {
+            public String run() throws Exception {
+                for (List<Double> l : values(ints, "MSER").values()) if (l.contains(2.0)) return null;
+                return "no value 2.0";
+            }
+        });
+        final Run intNa = run(new Spec("result-integer-na", "MSER").inject("intna", "blocks:7").slot(2));
+        redrawOnce(intNa, cleanU, "undefined", "expr_MSE", "NaN");
+        final Run infinite = run(new Spec("result-infinite", "MSER").inject("inf", "blocks:7").slot(2));
+        redrawOnce(infinite, cleanU, "undefined", "expr_MSE", "Infinity");
+
+        OUT.println("== a summary that is not one finite plain number ==");
+        final String attributed = "R returned a value with a class or with dimensions instead of one plain number";
+        String[][] kinds = {{"na", "R returned an undefined value (NaN) instead of one finite number"}, {"nan", "R returned an undefined value (NaN) instead of one finite number"},
+                {"inf", "R returned an undefined value (Infinity) instead of one finite number"}, {"intna", "R returned an undefined value (NaN) instead of one finite number"},
+                {"matrix", attributed}, {"classed", attributed}};
+        for (String fn : new String[]{"median", "IQR"})
+            for (String[] kind : kinds)
+                for (boolean chunked : new boolean[]{false, true}) {
+                    Spec s = new Spec(fn.toLowerCase() + "-returns-" + kind[0] + (chunked ? "-chunked" : ""), "MSER").env("MAKENULL_TEST_SUMMARY=" + fn + ":" + kind[0]);
+                    Run r = run(chunked ? s.chunked() : s);
+                    failed(r, chunked ? NSAMP : SAMPLES, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
+                            kind[1], fn + "(vals)", null, null);
+                    leaves(r, chunked ? new String[0] : new String[]{"tables/null_MSER_vals.txt"}, chunked ? cleanC : cleanU);
+                }
+
+        OUT.println("== no sample, and one sample, for a cell ==");
+        //with no sample the chunked path asks R for the median of nothing
+        final Run noSamples = run(new Spec("no-samples-chunked", "MSER").chunked().samples(0));
+        failed(noSamples, 0, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
+                "R returned NULL instead of one number", "median(vals)", null, null);
+        leaves(noSamples, new String[0], cleanC);
+        final Run noSamplesU = run(new Spec("no-samples-unchunked", "MSER").samples(0));
+        OUT.println("OBSERVED an unchunked run with no sample for a cell (-nsamp 0): " + ending(noSamplesU) + ", files " + noSamplesU.files() +
+                ", first line of its report: " + (noSamplesU.report().isFile() ? read(noSamplesU.report()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + noSamplesU.failureLines().size());
+        //With one sample for a cell there is no standard deviation. The median pass is complete
+        //by then, so its files stay; the failure names the first cell of the mean pass, not the
+        //last cell of the pass before it.
+        final Run oneSample = run(new Spec("one-sample-unchunked", "MSER").samples(1));
+        failed(oneSample, CELLS, "MakeNull, criterion MSER, genes 3, experiments 3, sample none, redraws in the cell 0",
+                "the standard deviation of the values of the cell is undefined (NaN)", null, null, null);
+        reportIs(oneSample, "failed", new String[0]);
+        check(oneSample, "the files of the median pass stay, which were complete: the values file, the tables named median and 0.5IQR and the ranking file; no table named mean or sd is written", new Test() {
+            public String run() {
+                List<String> here = oneSample.files();
+                here.remove("tables_out/" + oneSample.report().getName());
+                List<String> expected = Arrays.asList("tables/null_MSER_vals.txt", "tables/" + oneSample.table("MSER", "0.5IQR").getName(),
+                        "tables/" + oneSample.table("MSER", "median").getName(), "tables_top/" + oneSample.top("MSER").getName());
+                return here.equals(expected) ? null : here.toString();
+            }
+        });
+        OUT.println("OBSERVED an unchunked run with one sample for a cell (-nsamp 1): " + ending(oneSample) + ", NaN in the table named sd: " + nanIn(oneSample.table("MSER", "sd")) +
+                ", failure lines " + oneSample.failureLines().size());
+
+        OUT.println("== the report: its name, and the first R error of a cell ==");
+        final Run abs = run(new Spec("report-name-carries-abs", "MSER").absolute());
+        endsWith(abs, 0);
+        reportIs(abs, "ok", new String[0]);
+        check(abs, "with -abs T the tables carry abs111 in their names and so does the report, so the report of a run with another abs setting is not overwritten", new Test() {
+            public String run() {
+                if (!abs.report().getName().equals("null_abs111_redraws_MSER_" + SEED + ".txt")) return abs.report().getName();
+                return abs.table("MSER", "median").getName().equals("null_abs111_expr_MSER_median_" + SEED + ".txt") && abs.table("MSER", "median").isFile() ? null : abs.files().toString();
+            }
+        });
+        final String[] thirty = new String[30];
+        Arrays.fill(thirty, "MEDRMEAN");
+        final Run longName = run(new Spec("report-name-of-thirty-criteria", String.join("_", thirty)));
+        endsWith(longName, 0);
+        reportIs(longName, "ok", new String[0]);
+        check(longName, "a list of criteria that would make the name longer than 255 bytes is replaced by their number and a digest", new Test() {
+            public String run() {
+                String full = "null_abs000_redraws_" + String.join("-", thirty) + "_" + SEED + ".txt";
+                String name = longName.report().getName();
+                if (full.length() <= 255) return "the full name has " + full.length() + " characters";
+                if (!name.matches("null_abs000_redraws_30criteria-[0-9a-f]{16}_" + SEED + "\\.txt")) return name;
+                return longName.files().contains("tables_out/" + name) && longName.filesIn("tables_out").size() == 1 ? null : longName.filesIn("tables_out").toString();
+            }
+        });
+        //twenty undefined scores in a cell, then an R error on the attempt that ends the run
+        final Run firstError = run(new Spec("first-r-error-on-the-attempt-that-ends-the-run", "MSER").inject("nan", "calls:1-20").slot(2).injectB("error", "calls:21"));
+        failed(firstError, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
+                "R returned no result, and the cell has had its 20 redraws", CALL_MSER, firstError.calls.isEmpty() ? "" : last(firstError).block(), INJECTED);
+        reportIs(firstError, "failed", new String[]{"MSER\t3\t3\t0\t20\t*" + INJECTED});
+
+        OUT.println("== the TF criterion, and the feature criterion from one gene ==");
+        for (final boolean chunked : new boolean[]{false, true}) {
+            Spec s = new Spec("clean-" + (chunked ? "chunked" : "unchunked") + "-maxtf", "MAXTF").arg("-inTF", FIXTURE11 + "/tf_map.txt").arg("-genes", FIXTURES + "/expr_main_geneids.txt");
+            final Run tf = run(chunked ? s.chunked() : s);
+            endsWith(tf, 0);
+            check(tf, "the TF criterion, with a TF map and gene labels, asks R for no score and writes tables of finite values that are not zero", new Test() {
+                public String run() throws Exception {
+                    if (!tf.calls.isEmpty()) return tf.calls.size() + " evaluations";
+                    for (String kind : new String[]{"median", "0.5IQR"}) {
+                        String text = read(tf.table("MAXTF", kind));
+                        if (text.trim().length() == 0) return "empty";
+                        if (text.contains("NaN") || text.contains("Infinity")) return "an undefined value in " + tf.table("MAXTF", kind).getName();
+                    }
+                    for (String line : read(tf.table("MAXTF", "median")).split("\n"))
+                        for (String v : line.split("\t")) if (v.equals("0.0")) return "a zero in the median table";
+                    return null;
+                }
+            });
+            reportIs(tf, "ok", new String[0]);
+            noFailureLine(tf);
+            keep(tf);
+        }
+        //A block of one gene has no pair of genes, so its feature score is undefined: every block of that size is.
+        final Run featOne = run(new Spec("feature-criterion-from-one-gene", "feat").genes(1, 4).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
+        failed(featOne, 0, "MakeNull, criterion feat, genes 1, experiments 6, sample 0, redraws in the cell 20",
+                "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
+        reportIs(featOne, "failed", new String[]{"feat\t1\t6\t0\t20\tnone"});
+        leaves(featOne, new String[0], cleanU);
+        OUT.println("OBSERVED the feature criterion with gene sizes from 1: " + ending(featOne) + ", the row of its median table: " +
+                (featOne.table("feat", "median").isFile() ? read(featOne.table("feat", "median")).split("\n")[1].replace('\t', ' ') : "no table") + ", failure lines " + featOne.failureLines().size());
+
         OUT.println("== the report cannot be written ==");
         final Run noReport = run(new Spec("report-cannot-be-written", "MSER").outIsFile());
         check(noReport, "a run that cannot write its report ends by itself with exit 1, and says so on standard error beside one failure line", new Test() {
@@ -526,6 +759,17 @@ public class Issue4165MakeNullRuns {
                 String line = noReport.failureLines().get(0);
                 return line.startsWith("MAK FAILED exit=1; sequence=none; stage=MakeNull, criterion none, genes none, experiments none, sample none, redraws in the cell none; reason=java.io.FileNotFoundException: ")
                         && line.endsWith("; call=none; block=none; R error=none") ? null : line;
+            }
+        });
+        check(noReport, "standard output holds the report once, with the outcome failed, and never with the outcome ok", new Test() {
+            public String run() {
+                int heads = 0, failedLines = 0, okLines = 0;
+                for (String s : noReport.out) {
+                    if (s.equals("MakeNull redraw report")) heads++;
+                    if (s.equals("outcome\tfailed")) failedLines++;
+                    if (s.equals("outcome\tok")) okLines++;
+                }
+                return heads == 1 && failedLines == 1 && okLines == 0 ? null : heads + " reports, " + failedLines + " with failed, " + okLines + " with ok";
             }
         });
         check(noReport, "its tables were complete before the report was due: they are those of the clean run", new Test() {
@@ -602,10 +846,10 @@ public class Issue4165MakeNullRuns {
 
         Run all = new Run();
         all.name = "all-runs";
-        check(all, "after every run the input files are what they were before the first: the matrix, the Rdata file, the feature matrix, the R methods file, Miner.R and the jar", new Test() {
+        check(all, "after every run the input files are what they were before the first: the matrix, the Rdata file, the gene labels, the feature matrix, the TF map, the R methods file, Miner.R and the jar", new Test() {
             public String run() throws Exception {
                 Map<String, String> now = inputs();
-                return now.equals(INPUTS) && now.size() == 6 ? null : now + " against " + INPUTS;
+                return now.equals(INPUTS) && now.size() == 8 ? null : now + " against " + INPUTS;
             }
         });
     }
@@ -643,6 +887,45 @@ public class Issue4165MakeNullRuns {
         });
     }
 
+    /*The spread of the redraw streams, tested without the formula: only MakeNull's own seeds
+    and java.util.Random are used. The first gene of a block is drawn with nextInt(number of
+    genes). Seeds that agree in their low bits give streams whose draws agree in their low
+    bits, so for a row of streams that differ in one field only, the first draw and a later
+    draw are taken for 96 and for 4000 genes and the values they take are counted.*/
+    static void seedSpread() {
+        Run rule = new Run();
+        rule.name = "seed-rule";
+        final String[] fields = {"the gene size (2 to 50, 5 experiments, sample 0)", "the experiment size (5 genes, 2 to 50, sample 0)", "the sample number (5 genes, 5 experiments, 0 to 48)"};
+        for (int field = 0; field < 3; field++) {
+            final int which = field;
+            check(rule, "the redraw streams of samples that differ in " + fields[field] + " alone do not run in step: their first and their tenth draw are spread", new Test() {
+                public String run() throws Exception {
+                    java.lang.reflect.Method m = Class.forName("DataMining.MakeNull").getDeclaredMethod("redrawSeed", long.class, String.class, int.class, int.class, int.class);
+                    m.setAccessible(true);
+                    //of 49 streams: the values the draw takes among 96 genes, and its remainder modulo 32 among 4000 genes
+                    java.util.HashSet<Integer> first96 = new java.util.HashSet<Integer>(), tenth96 = new java.util.HashSet<Integer>(),
+                            first32 = new java.util.HashSet<Integer>(), tenth32 = new java.util.HashSet<Integer>();
+                    for (int a = 0; a < 49; a++) {
+                        long s = (Long) m.invoke(null, SEED, "MSER", which == 0 ? a + 2 : 5, which == 1 ? a + 2 : 5, which == 2 ? a : 0);
+                        Random r96 = new Random(s), r4000 = new Random(s);
+                        first96.add(r96.nextInt(96));
+                        first32.add(r4000.nextInt(4000) % 32);
+                        for (int d = 0; d < 8; d++) {
+                            r96.nextInt(96);
+                            r4000.nextInt(4000);
+                        }
+                        tenth96.add(r96.nextInt(96));
+                        tenth32.add(r4000.nextInt(4000) % 32);
+                    }
+                    //49 independent draws take about 38 of 96 values and about 25 of 32
+                    String found = "of 96 values the first draw takes " + first96.size() + " and the tenth " + tenth96.size() +
+                            "; of 32 remainders the first draw takes " + first32.size() + " and the tenth " + tenth32.size();
+                    return first96.size() >= 28 && tenth96.size() >= 28 && first32.size() >= 18 && tenth32.size() >= 18 ? null : found;
+                }
+            });
+        }
+    }
+
     // ---------------------------------------------------------------- groups of checks
 
     /*A clean unchunked run of criteria that R scores.*/
@@ -672,18 +955,23 @@ public class Issue4165MakeNullRuns {
         noFailureLine(r);
     }
 
-    /*One evaluation, the seventh, fails or is undefined; the run goes on with another block.*/
-    static void redrawOnce(final Run r, final Run clean, final String kind) {
+    static void redrawOnce(Run r, Run clean, String kind) {
+        redrawOnce(r, clean, kind, r.crits[0].equals("MEAN") ? "expr_MEAN" : "expr_MSE", "NaN");
+    }
+
+    /*The seventh block fails or is undefined, however often it is asked for; the run goes on
+    with another block. component and value are those of the reason for an undefined score.*/
+    static void redrawOnce(final Run r, final Run clean, final String kind, final String component, final String value) {
         final String crit = r.crits[0];
         endsWith(r, 0);
         evaluations(r, SAMPLES + 1);
-        final Call bad = clean.calls.size() > 6 ? clean.calls.get(6) : null;
-        reportIs(r, "ok", new String[]{crit + "\t" + (bad == null ? "?" : size(bad)) + "\t" +
+        final Call bad = at(clean, 6);
+        reportIs(r, "ok", new String[]{crit + "\t" + size(bad) + "\t" +
                 (kind.equals("undefined") ? "0\t1\tnone" : "1\t0\t*" + INJECTED)});
         check(r, "standard output names the redraw and holds the text of the report", new Test() {
             public String run() throws Exception {
                 String line = "MakeNull redraw 1 in the cell: criterion " + crit + ", genes " + bad.genes.length + ", experiments " + bad.exps.length +
-                        ", sample " + sampleOf(clean, 6) + ": " + (kind.equals("undefined") ? "the component " + (crit.equals("MEAN") ? "expr_MEAN" : "expr_MSE") + " is undefined (NaN)" : "R returned no result");
+                        ", sample " + sampleOf(clean, 6) + ": " + (kind.equals("undefined") ? "the component " + component + " is undefined (" + value + ")" : "R returned no result");
                 if (!r.out.contains(line)) return "no line: " + line;
                 return String.join("\n", r.out).contains("MakeNull redraw report\n" + read(r.report()).trim()) ? null : "the report text is not on standard output";
             }
@@ -691,8 +979,12 @@ public class Issue4165MakeNullRuns {
         firstDrawsAreClean(r, clean);
         check(r, "the block scored for that sample is another block of the same size", new Test() {
             public String run() {
-                Call failedCall = r.calls.get(6), next = r.calls.get(7);
-                if (failedCall.scored() || !next.scored()) return "evaluations 7 and 8 are " + failedCall.what + " and " + next.what;
+                List<List<Call>> samples = allSamples(r);
+                if (samples.size() <= 6) return samples.size() + " samples";
+                List<Call> seventh = samples.get(6);
+                if (seventh.size() != 2) return "the seventh sample has " + seventh.size() + " evaluations";
+                Call failedCall = seventh.get(0), next = seventh.get(1);
+                if (failedCall.scored() || !next.scored()) return "its evaluations are " + failedCall.what + " and " + next.what;
                 if (!failedCall.cell().equals(next.cell())) return next.cell() + " after " + failedCall.cell();
                 return failedCall.block().equals(next.block()) ? "the same block was evaluated again: " + next.block() : null;
             }
@@ -766,12 +1058,12 @@ public class Issue4165MakeNullRuns {
     static void firstDrawsAreClean(final Run r, final Run clean) {
         check(r, "the blocks of the other samples are those of the clean run: each sample starts with the block drawn for it, and a redraw moves no other sample", new Test() {
             public String run() {
-                List<List<Call>> samples = samples(r.calls);
-                if (clean.calls.size() != SAMPLES) return "the clean run has " + clean.calls.size() + " evaluations";
-                if (samples.size() != SAMPLES) return samples.size() + " samples";
+                List<List<Call>> samples = allSamples(r), cleanSamples = allSamples(clean);
+                if (cleanSamples.size() != SAMPLES) return "the clean run has " + cleanSamples.size() + " samples";
+                if (samples.size() != SAMPLES) return samples.size() + " samples with a score";
                 for (int a = 0; a < SAMPLES; a++)
-                    if (!samples.get(a).get(0).block().equals(clean.calls.get(a).block()))
-                        return "sample " + a + " starts with " + samples.get(a).get(0).block() + ", the clean run drew " + clean.calls.get(a).block();
+                    if (!samples.get(a).get(0).block().equals(cleanSamples.get(a).get(0).block()))
+                        return "sample " + a + " starts with " + samples.get(a).get(0).block() + ", the clean run drew " + cleanSamples.get(a).get(0).block();
                 return null;
             }
         });
@@ -793,7 +1085,7 @@ public class Issue4165MakeNullRuns {
                 }
                 int redraws = 0;
                 int[] inCell = new int[100];
-                List<List<Call>> samples = samples(r.calls);
+                List<List<Call>> samples = allSamples(r);
                 for (int a = 0; a < samples.size(); a++) {
                     List<Call> s = samples.get(a);
                     int genes = s.get(0).genes.length, exps = s.get(0).exps.length;
@@ -847,7 +1139,7 @@ public class Issue4165MakeNullRuns {
                 List<List<Call>> byCrit = byCriterion(r);
                 if (byCrit.size() != r.crits.length) return "evaluations for " + byCrit.size() + " criteria";
                 for (int k = 0; k < r.crits.length; k++) {
-                    Map<String, double[]> direct = direct(r, r.crits[k], scoredByCell(byCrit.get(k), SLOT.get(r.crits[k])));
+                    Map<String, double[]> direct = direct(r, r.crits[k], scoredByCell(byCrit.get(k), SLOT.get(r.crits[k])), 0);
                     Map<String, Double> median = table(r.table(r.crits[k], "median")), iqr = table(r.table(r.crits[k], "0.5IQR"));
                     if (direct.size() != CELLS || median.size() != CELLS || iqr.size() != CELLS)
                         return r.crits[k] + ": " + direct.size() + " cells computed, " + median.size() + " and " + iqr.size() + " in the tables";
@@ -861,13 +1153,48 @@ public class Issue4165MakeNullRuns {
         });
     }
 
+    /*What the chunked path writes today, computed directly in R from the scores R returned.
+    It is not what the names of its tables say, and this is so on every jar: a cell is
+    computed from the values of all cells so far (issue 75), and the pair of median and IQR
+    goes into the tables named mean and sd while the pair of mean and SD goes into the tables
+    named median and 0.5IQR (issue 96). The check records that; nothing here changes it.*/
+    static void chunkedTablesAsWritten(final Run r) {
+        check(r, "what the chunked code writes, computed directly in R: the tables named mean and sd hold median() and IQR() of the values of all cells so far, and the tables named median and 0.5IQR hold their mean and standard deviation over the sample count of one cell", new Test() {
+            public String run() throws Exception {
+                String crit = r.crits[0];
+                List<List<Call>> samples = allSamples(r);
+                if (samples.size() != SAMPLES) return samples.size() + " samples";
+                Map<String, List<Double>> soFar = new LinkedHashMap<String, List<Double>>();
+                List<Double> values = new ArrayList<Double>();
+                for (List<Call> s : samples) {
+                    Call c = accepted(s);
+                    if (c == null) return "a sample without a score";
+                    values.add(c.second[SLOT.get(crit)]);
+                    soFar.put(c.cell(), new ArrayList<Double>(values));
+                }
+                if (soFar.size() != CELLS) return soFar.size() + " cells";
+                Map<String, double[]> direct = direct(r, crit + "-all-cells-so-far", soFar, NSAMP);
+                Map<String, Double> mean = table(r.table(crit, "mean")), sd = table(r.table(crit, "sd")), median = table(r.table(crit, "median")), iqr = table(r.table(crit, "0.5IQR"));
+                for (String cell : soFar.keySet()) {
+                    double[] d = direct.get(cell);
+                    if (!same(d[0], mean.get(cell))) return "cell " + cell + ": the table named mean holds " + mean.get(cell) + ", the median so far is " + d[0];
+                    if (!same(d[1], sd.get(cell))) return "cell " + cell + ": the table named sd holds " + sd.get(cell) + ", the IQR so far is " + d[1];
+                    //the Java sums run in the order of a hash map, so the last digits can differ
+                    if (!close(d[2], median.get(cell))) return "cell " + cell + ": the table named median holds " + median.get(cell) + ", R gives " + d[2];
+                    if (!close(d[3], iqr.get(cell))) return "cell " + cell + ": the table named 0.5IQR holds " + iqr.get(cell) + ", R gives " + d[3];
+                }
+                return null;
+            }
+        });
+    }
+
     static void failed(Run r, int evaluations, String stage, String reason, String call, String block, String rerror) {
         failed(r, evaluations, stage, reason, call, block, rerror, null);
     }
 
     /*A run that fails: it ends by itself with exit 1 after the given number of evaluations,
     with one failure line in the fixed format. A reason that ends in * is the start of the
-    reason. rerror null means the field reads none; otherwise the field starts with "Error"
+    reason, and a block given as * is any block. rerror null means the field reads none; otherwise the field starts with "Error"
     and ends with the given text. alsoOnStderr is the start of the one other line standard
     error may hold, or null.*/
     static void failed(final Run r, final int evaluations, final String stage, final String reason, final String call,
@@ -896,18 +1223,16 @@ public class Issue4165MakeNullRuns {
             public String run() {
                 if (r.failureLines().isEmpty()) return "no line";
                 String line = r.failureLines().get(0);
-                String fields = "; call=" + (call == null ? "none" : call) + "; block=" + (block == null ? "none" : block) + "; R error=";
-                String start = "MAK FAILED exit=1; sequence=none; stage=" + stage + "; reason=";
-                if (reason.endsWith("*")) {
-                    start += reason.substring(0, reason.length() - 1);
-                    if (!line.startsWith(start) || line.indexOf(fields) == -1) return line;
-                    start = line.substring(0, line.indexOf(fields) + fields.length());
-                } else {
-                    start += reason + fields;
-                }
-                if (!line.startsWith(start)) return line;
-                String rest = line.substring(start.length());
-                boolean ok = rerror == null ? rest.equals("none") : rest.startsWith("Error") && rest.endsWith(rerror);
+                String head = "MAK FAILED exit=1; sequence=none; stage=" + stage + "; reason=";
+                if (!line.startsWith(head)) return line;
+                int ic = line.indexOf("; call=", head.length()), ib = line.lastIndexOf("; block="), ir = line.lastIndexOf("; R error=");
+                if (ic == -1 || ib < ic || ir < ib) return line;
+                String hasReason = line.substring(head.length(), ic), hasCall = line.substring(ic + 7, ib), hasBlock = line.substring(ib + 8, ir), hasError = line.substring(ir + 10);
+                boolean ok = reason.endsWith("*") ? hasReason.startsWith(reason.substring(0, reason.length() - 1)) : hasReason.equals(reason);
+                ok = ok && hasCall.equals(call == null ? "none" : call);
+                //a block given as * is any block: the test has no record of the blocks of a criterion that R does not score
+                ok = ok && ("*".equals(block) ? hasBlock.matches("[0-9,]+/[0-9,]+") : hasBlock.equals(block == null ? "none" : block));
+                ok = ok && (rerror == null ? hasError.equals("none") : hasError.startsWith("Error") && hasError.endsWith(rerror));
                 return ok ? null : line;
             }
         });
@@ -1092,6 +1417,7 @@ public class Issue4165MakeNullRuns {
         r.name = spec.name;
         r.crits = spec.crits.split("_");
         r.chunked = spec.chunked;
+        r.abs = spec.abs;
         r.dir = new File(WORK, spec.name);
         if (!new File(r.dir, "tables").mkdirs()) throw new IllegalStateException("cannot create " + r.dir);
         if (spec.outIsFile)
@@ -1099,8 +1425,8 @@ public class Issue4165MakeNullRuns {
         List<String> cmd = new ArrayList<String>(Arrays.asList(System.getProperty("java.home") + "/bin/java",
                 "-Djava.library.path=" + JRI_DIR, "-cp", CLASSES + File.pathSeparator + JAR + File.pathSeparator + JRI_DIR + "/JRI.jar", "Issue4165Launch",
                 "-source", TEST_DIR + "/fixture/inject_makenull.R", "-intxt", FIXTURES + "/expr_main.txt", "-inR", FIXTURES + "/expr_main.Rdata",
-                "-out", r.dir + "/tables/null", "-gmin", "3", "-gmax", "6", "-emin", "3", "-emax", "6",
-                "-nsamp", "" + NSAMP, "-seed", "" + SEED));
+                "-out", r.dir + "/tables/null", "-gmin", "" + spec.gmin, "-gmax", "" + spec.gmax, "-emin", "3", "-emax", "6",
+                "-nsamp", "" + spec.nsamp, "-seed", "" + SEED));
         //the pipelines pass no -chunked, so the unchunked runs pass none either
         if (spec.chunked) cmd.addAll(Arrays.asList("-chunked", "T"));
         cmd.addAll(Arrays.asList("-crits", spec.crits));
@@ -1154,8 +1480,8 @@ public class Issue4165MakeNullRuns {
     /*sha256 of each input file of the runs*/
     static Map<String, String> inputs() throws Exception {
         Map<String, String> m = new TreeMap<String, String>();
-        for (String f : new String[]{FIXTURES + "/expr_main.txt", FIXTURES + "/expr_main.Rdata", FIXTURE11 + "/feat_main.txt",
-                TEST_DIR + "/fixture/inject_makenull.R", MINER_R, JAR}) {
+        for (String f : new String[]{FIXTURES + "/expr_main.txt", FIXTURES + "/expr_main.Rdata", FIXTURES + "/expr_main_geneids.txt",
+                FIXTURE11 + "/feat_main.txt", FIXTURE11 + "/tf_map.txt", TEST_DIR + "/fixture/inject_makenull.R", MINER_R, JAR}) {
             StringBuilder sb = new StringBuilder();
             for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(new File(f).toPath())))
                 sb.append(String.format("%02x", b));
@@ -1166,8 +1492,18 @@ public class Issue4165MakeNullRuns {
 
     /*the documented seed of the redraw stream of one sample*/
     static long ruleSeed(long seed, String label, int genes, int exps, int ns) {
-        long k = 1000003L * (1000003L * seed + label.hashCode());
-        return k + 0x9E3779B97F4A7C15L * (((long) genes << 32) + ((long) exps << 16) + ns);
+        long bits48 = (1L << 48) - 1;
+        long k = 1000003L * seed + label.hashCode();
+        k = (k ^ (k >>> 30)) * 0xBF58476D1CE4E5B9L;
+        k = (k ^ (k >>> 27)) * 0x94D049BB133111EBL;
+        k = k ^ (k >>> 31);
+        long x = (k + ((long) genes << 32) + ((long) exps << 16) + ns) & bits48;
+        x ^= x >>> 24;
+        x = (x * 0x9E3779B97F4BL) & bits48;
+        x ^= x >>> 24;
+        x = (x * 0xC2B2AE3D27D5L) & bits48;
+        x ^= x >>> 24;
+        return x;
     }
 
     static String ending(Run r) {
@@ -1197,6 +1533,7 @@ public class Issue4165MakeNullRuns {
         c.second = doubles(f[5]);
         c.sameSeed = f[6].equals("TRUE");
         c.message = f.length > 7 ? f[7] : "";
+        c.args = f.length > 8 ? f[8] : "";
         return c;
     }
 
@@ -1211,7 +1548,9 @@ public class Issue4165MakeNullRuns {
         if (s.length() == 0) return new double[0];
         String[] f = s.split(",");
         double[] r = new double[f.length];
-        for (int a = 0; a < f.length; a++) r[a] = f[a].equals("NaN") || f[a].equals("NA") ? Double.NaN : Double.parseDouble(f[a]);
+        for (int a = 0; a < f.length; a++)
+            r[a] = f[a].equals("NaN") || f[a].equals("NA") ? Double.NaN : f[a].equals("Inf") ? Double.POSITIVE_INFINITY
+                    : f[a].equals("-Inf") ? Double.NEGATIVE_INFINITY : Double.parseDouble(f[a]);
         return r;
     }
 
@@ -1237,9 +1576,11 @@ public class Issue4165MakeNullRuns {
         return r.calls.get(r.calls.size() - 1);
     }
 
-    /*the evaluation with the given index, or a stand-in when the run has none: the checks that use it then fail*/
+    /*the evaluation that was accepted for the sample with the given index, over all criteria of
+    the run, or a stand-in when the run has no such sample: the checks that use it then fail*/
     static Call at(Run r, int index) {
-        if (index < r.calls.size()) return r.calls.get(index);
+        List<List<Call>> all = allSamples(r);
+        if (index < all.size() && accepted(all.get(index)) != null) return accepted(all.get(index));
         Call c = new Call();
         c.genes = new int[]{0};
         c.exps = new int[]{0};
@@ -1248,66 +1589,124 @@ public class Issue4165MakeNullRuns {
     }
 
     static boolean isSpecial(String crit) {
-        return crit.equals("inter") || crit.equals("feat");
+        return crit.equals("inter") || crit.equals("feat") || crit.equals("MAXTF");
     }
 
     static String read(File f) throws Exception {
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.ISO_8859_1);
     }
 
+    /*equal to twelve significant digits*/
+    static boolean close(double a, Double b) {
+        return b != null && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a));
+    }
+
+    /*how many values of a table are NaN, as text; "no table" when the file is missing*/
+    static String nanIn(File f) {
+        try {
+            int n = 0, all = 0;
+            for (double d : table(f).values()) {
+                all++;
+                if (Double.isNaN(d)) n++;
+            }
+            return n + " of " + all;
+        } catch (Throwable e) {
+            return "no table";
+        }
+    }
+
     static boolean same(double a, Double b) {
         return b != null && (a == b || (Double.isNaN(a) && Double.isNaN(b)));
     }
 
-    /*the number of the sample within its cell, counted from 0, of the given evaluation of a clean run*/
+    /*the number of the sample within its cell, counted from 0, of the sample with the given index of a clean run*/
     static int sampleOf(Run clean, int index) {
         int n = 0;
-        for (int a = 0; a < index; a++) if (clean.calls.get(a).cell().equals(clean.calls.get(index).cell())) n++;
+        for (int a = 0; a < index; a++) if (at(clean, a).cell().equals(at(clean, index).cell())) n++;
         return n;
     }
 
-    /*the evaluations of each sample: the attempts that gave no score, then the one that did*/
+    /*The evaluations of one criterion, sample by sample. Evaluations that follow each other
+    with the same block are one request for that block, however often a jar repeats it. A
+    sample ends with the first block that has an evaluation whose result is a score; the
+    blocks before it are its attempts that gave none. A last sample may have no score.*/
     static List<List<Call>> samples(List<Call> calls) {
         List<List<Call>> all = new ArrayList<List<Call>>();
         List<Call> cur = new ArrayList<Call>();
-        for (Call c : calls) {
-            cur.add(c);
-            if (c.scored()) {
-                all.add(cur);
-                cur = new ArrayList<Call>();
+        boolean scoredInBlock = false;
+        for (int a = 0; a < calls.size(); a++) {
+            Call c = calls.get(a);
+            if (a > 0 && !c.block().equals(calls.get(a - 1).block())) {
+                if (scoredInBlock) {
+                    all.add(cur);
+                    cur = new ArrayList<Call>();
+                }
+                scoredInBlock = false;
             }
+            cur.add(c);
+            if (c.scored()) scoredInBlock = true;
         }
         if (!cur.isEmpty()) all.add(cur);
         return all;
     }
 
-    /*the evaluations of each criterion of a run: a criterion is done when 64 blocks are scored*/
+    /*the evaluation of a sample whose result was accepted as its score: the last one that is a score, or null*/
+    static Call accepted(List<Call> sample) {
+        for (int a = sample.size() - 1; a >= 0; a--) if (sample.get(a).scored()) return sample.get(a);
+        return null;
+    }
+
+    /*the samples of all criteria of a run, in order*/
+    static List<List<Call>> allSamples(Run r) {
+        List<List<Call>> all = new ArrayList<List<Call>>();
+        for (List<Call> crit : byCriterion(r)) all.addAll(samples(crit));
+        return all;
+    }
+
+    /*The evaluations of each criterion of a run. The criterion is read from the arguments of
+    the R call: a new criterion starts where they change.*/
     static List<List<Call>> byCriterion(Run r) {
         List<List<Call>> all = new ArrayList<List<Call>>();
         List<Call> cur = new ArrayList<Call>();
-        int scored = 0;
-        for (Call c : r.calls) {
-            cur.add(c);
-            if (c.scored() && ++scored == SAMPLES) {
+        for (int a = 0; a < r.calls.size(); a++) {
+            if (a > 0 && !r.calls.get(a).args.equals(r.calls.get(a - 1).args)) {
                 all.add(cur);
                 cur = new ArrayList<Call>();
-                scored = 0;
             }
+            cur.add(r.calls.get(a));
         }
         if (!cur.isEmpty()) all.add(cur);
         return all;
     }
 
-    /*cell (genes x experiments) to the sorted components of the blocks that were scored*/
+    /*cell (genes x experiments) to the sorted components of the scores that were accepted, one for each sample*/
     static Map<String, List<Double>> scoredByCell(List<Call> calls, int slot) {
         Map<String, List<Double>> m = new TreeMap<String, List<Double>>();
-        for (Call c : calls) {
-            if (!c.scored()) continue;
+        for (List<Call> sample : samples(calls)) {
+            Call c = accepted(sample);
+            if (c == null) continue;
             if (!m.containsKey(c.cell())) m.put(c.cell(), new ArrayList<Double>());
             m.get(c.cell()).add(c.second[slot]);
         }
         for (List<Double> l : m.values()) Collections.sort(l);
         return m;
+    }
+
+    /*The file name of the report: the prefix, the abs setting, the criteria and the seed; with
+    a list of criteria that would make the name longer than 255 bytes, their number and the
+    first 16 hexadecimal digits of the SHA-256 digest of the list instead.*/
+    static String reportName(String abs, String[] crits) {
+        String labels = String.join("-", crits);
+        String name = "null_abs" + abs + "_redraws_" + labels + "_" + SEED + ".txt";
+        if (name.length() <= 255) return name;
+        try {
+            StringBuilder hex = new StringBuilder();
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(labels.getBytes(StandardCharsets.UTF_8));
+            for (int a = 0; a < 8; a++) hex.append(String.format("%02x", digest[a]));
+            return "null_abs" + abs + "_redraws_" + crits.length + "criteria-" + hex + "_" + SEED + ".txt";
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /*a table: the first line holds the gene sizes, each further line an experiment size and its values*/
@@ -1336,8 +1735,10 @@ public class Issue4165MakeNullRuns {
         return m;
     }
 
-    /*median and IQR of each cell, computed by R outside MAK*/
-    static Map<String, double[]> direct(Run r, String crit, Map<String, List<Double>> cells) throws Exception {
+    /*median and IQR of each cell, computed by R outside MAK; with a sample count also the sum
+    of the absolute values over that count, and the root of the summed squared distances from
+    that over the count less one, which is what the mean and SD code of MakeNull computes*/
+    static Map<String, double[]> direct(Run r, String crit, Map<String, List<Double>> cells, int nsamp) throws Exception {
         File in = new File(r.dir, "direct-" + crit + "-cells.tsv"), out = new File(r.dir, "direct-" + crit + "-stats.tsv");
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, List<Double>> e : cells.entrySet()) {
@@ -1348,7 +1749,9 @@ public class Issue4165MakeNullRuns {
             sb.append('\n');
         }
         Files.write(in.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
-        ProcessBuilder pb = new ProcessBuilder(RSCRIPT, "--vanilla", TEST_DIR + "/fixture/direct_stats.R", in.getPath(), out.getPath());
+        List<String> cmd = new ArrayList<String>(Arrays.asList(RSCRIPT, "--vanilla", TEST_DIR + "/fixture/direct_stats.R", in.getPath(), out.getPath()));
+        if (nsamp > 0) cmd.add("" + nsamp);
+        ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         pb.redirectOutput(new File(r.dir, "direct-" + crit + "-rscript.log"));
         Process p = pb.start();
@@ -1360,7 +1763,9 @@ public class Issue4165MakeNullRuns {
         Map<String, double[]> m = new TreeMap<String, double[]>();
         for (String line : read(out).split("\n")) {
             String[] f = line.split("\t");
-            m.put(f[0] + "x" + f[1], new double[]{Double.parseDouble(f[2]), Double.parseDouble(f[3])});
+            double[] v = new double[f.length - 2];
+            for (int a = 2; a < f.length; a++) v[a - 2] = Double.parseDouble(f[a]);
+            m.put(f[0] + "x" + f[1], v);
         }
         return m;
     }

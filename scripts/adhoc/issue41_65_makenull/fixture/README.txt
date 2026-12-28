@@ -1,5 +1,6 @@
-Date: 2026-12-27
-Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score).
+Date: 2026-12-27, extended 2026-12-28
+Issue: realmarcin/MAK #41 and #65 (MakeNull never writes zeros for a failed or undefined score),
+       and the review findings #94, #95 and #104.
 Purpose: Files for the MakeNull tests. Nothing here is real data.
 Usage: the files are read by issue41_65_run_tests.sh and Issue4165MakeNullRuns, one directory up.
        Each run of MakeNull goes through Issue4165Launch, which calls MakeNull's main method and
@@ -9,13 +10,14 @@ The data
     The tests use the synthetic matrix of the issue 11 tests,
     ../../issue11_score_validation/fixture/expr_main.txt: 14 genes by 12 experiments, four
     values missing. make_fixture_rdata.R in that directory turns it into the Rdata file at
-    test time. The feature criterion reads feat_main.txt from the same directory. Nothing
-    generated is committed.
+    test time, with the gene labels. The feature criterion reads feat_main.txt and the TF
+    criterion tf_map.txt from the same directory. Nothing generated is committed.
 
 The runs
     Every run asks for gene sizes 3 to 6 and experiment sizes 3 to 6 with four samples for a
     cell, and seed 1234. That gives four by four table cells and 64 samples for a criterion,
-    and a run takes about a second. A size range must be at least 3 wide: with a narrower one
+    and a run takes about a second. A few runs ask for no sample or one sample for a cell, or
+    for gene sizes from 1. A size range must be at least 3 wide: with a narrower one
     MakeNull's set-up (initSampling) never ends and prints without end. The tests therefore
     stop a run by its output size as well as by its time.
     The criteria are single labels, because MakeNull splits -crits at every underscore:
@@ -25,10 +27,16 @@ The runs
 inject_makenull.R
     R methods file for the runs, passed to MakeNull with -source. It sources the real Miner.R
     and wraps Critp.final: the wrapper counts the evaluations, writes one line for each to a
-    record (the block, both vectors R returned, whether R's random seed changed), and makes
-    the evaluations a test chooses fail: an R error, NaN in one slot, or vectors of the wrong
-    length. It can lock Ic, Jc or vals, so that an assign from Java fails, and replace median
-    or IQR, so that a summary fails. Its header lists the environment variables.
+    record (the block, both vectors R returned, whether R's random seed changed, and the
+    arguments that select the criterion), and makes the evaluations a test chooses fail or
+    return a result of another shape: an R error, NaN or Inf in one slot, vectors of the wrong
+    length, NULL, a bare vector, a data frame, a dim or class attribute, integer vectors. It
+    can lock Ic, Jc, vals or nullRegData, so that an assign from Java fails, and replace
+    median or IQR, so that a summary fails or returns something that is not one finite plain
+    number. Its header lists the environment variables.
+    A test chooses evaluations by block or by criterion rather than by number where it can:
+    an older jar asks R for the same block several times, so the seventh evaluation is not
+    the seventh block there.
     In the mode "stub" no evaluation reaches the real function. It is used for the
     interaction criterion: MakeNull has no way to load interaction data (-ininter is not
     read), so the real call raises an R error for every block.
@@ -37,10 +45,15 @@ direct_stats.R
     The direct R calculation: median() and IQR() of the values of each table cell, computed
     outside MAK. The values are handed over in hexadecimal notation, which R reads back
     exactly; R's reading of a decimal number with 17 digits can be one unit in the last place
-    off, which would show as a difference that is not there.
+    off, which would show as a difference that is not there. With a sample count it also
+    computes what the mean and SD code of MakeNull computes, for the chunked check below.
 
 What the tests record without changing it
-    The chunked path computes a cell from the values of all cells so far, and in a chunked
-    run only the first criterion is sampled at the largest gene size, so the last column of
-    the tables of every later criterion stays 0. Both are so on every jar. The tests compare
-    the chunked tables between jars and do not compare them with a direct calculation.
+    All of this is so on every jar.
+    The chunked path computes a cell from the values of all cells so far, and it writes the
+    median and the IQR into the tables named mean and sd, and the mean and SD into the tables
+    named median and 0.5IQR. One check computes exactly that directly in R for a clean
+    chunked run; the other chunked tables are compared between jars only.
+    In a chunked run only the first criterion is sampled at the largest gene size, so the
+    last column of the tables of every later criterion stays 0.
+    An unchunked run with no sample for a cell writes no table and ends with exit 0.
