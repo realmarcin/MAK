@@ -511,16 +511,24 @@ public class Issue149NullSettings {
     static File tasks(String name, String[]... all) throws Exception {
         File d = new File(work, name);
         if (!new File(d, "nulls").mkdirs()) throw new IllegalStateException("cannot make " + d);
+        String failed = "";
         for (String[] t : all) {
             String[] more = Arrays.copyOfRange(t, 3, t.length);
             Run r = task(t[0].equals("old") ? referenceJar : jar, name + " task " + t[1], d, new File(d, "nulls/fx_" + t[1]).getPath(), t[1], t[2], null, more);
-            if (r.timedOut || r.exit != 0) throw new IllegalStateException(name + ", task " + t[1] + ": " + r.ending() + ", " + r.stderr);
+            if (r.timedOut || r.exit != 0) failed += "task " + t[1] + ": " + r.ending() + ", " + r.stderr + " ";
         }
+        final String ended = failed;
+        check(name, "the " + all.length + " null tasks of the directory end with status 0", () -> ended.length() == 0 ? null : ended);
         return d;
     }
 
     static File reportFile(File d, String seed, String crits) {
         return new File(d, "nulls_out/fx_" + seed + "_abs000_redraws_" + crits.replace('_', '-') + "_" + seed + ".txt");
+    }
+
+    /* Changes a line of a report. A jar that writes no report, or not that line, leaves it as it is, and the check that follows fails. */
+    static void changeReport(File f, String find, String put) throws Exception {
+        if (f.isFile()) write(f, read(f).replace(find, put));
     }
 
     static Run average(String theJar, File d, String out, String... more) throws Exception {
@@ -648,13 +656,13 @@ public class Issue149NullSettings {
                     all + "sha256_" + option + ": " + sha(new File(given(option, three))) + " for the seeds 1, 3 and " + sha(new File(changed.get(option))) + " for seed 2");
         //a file that a run must have, taken out of one report
         File lacks = tasks("differ-no-digest-of-the-matrix", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
-        write(reportFile(lacks, "2", "MSER"), read(reportFile(lacks, "2", "MSER")).replaceFirst("sha256_-intxt\t.*\n", ""));
+        changeReport(reportFile(lacks, "2", "MSER"), "sha256_-intxt\t" + sha(matrix) + "\n", "");
         refused(lacks, "the null tasks of MSER differ in sha256_-intxt: " + sha(matrix) + " for seed 1 and none for seed 2");
         refused(tasks("differ-joined-label", new String[]{"new", "1", "MSER", "-inTF", tfFile.getPath()}, new String[]{"new", "2", "MSERMAXTF"}),
                 "the null tasks of MSER differ in the label the criterion was given by: MSER for seed 1 and MSERMAXTF for seed 2");
         //no jar writes another form yet: the line of one report is changed
         File form = tasks("differ-form", one, second);
-        if (reportFile(form, "2", three).isFile()) write(reportFile(form, "2", three), read(reportFile(form, "2", three)).replace("table_form\t1\n", "table_form\t2\n"));
+        changeReport(reportFile(form, "2", three), "table_form\t1\n", "table_form\t2\n");
         refused(form, all + "table_form: 1 for seed 1 and 2 for seed 2");
         refused(tasks("differ-two-settings", one, with(second, "-nsamp", "5", "-frxnsign", "T")), all + "samples_per_cell: 4 for seed 1 and 5 for seed 2", all + "frxnsign: false for seed 1 and true for seed 2");
 
@@ -682,8 +690,7 @@ public class Issue149NullSettings {
 
         //a table that the report of its seed does not name
         File stray = tasks("table-of-another-run", new String[]{"new", "1", "MSER_FEMR"}, new String[]{"new", "2", "MSER_FEMR"});
-        File strayReport = reportFile(stray, "2", "MSER_FEMR");
-        if (read(strayReport).contains("criteria\tMSER,FEMR\n")) write(strayReport, read(strayReport).replace("criteria\tMSER,FEMR\n", "criteria\tMSER\n"));
+        changeReport(reportFile(stray, "2", "MSER_FEMR"), "criteria\tMSER,FEMR\n", "criteria\tMSER\n");
         refused(stray, "there are tables of FEMR for seed 2, and no redraw report of that seed names the criterion");
 
         //reports from before
@@ -700,7 +707,7 @@ public class Issue149NullSettings {
         File odd = tasks("a-long-value-with-a-semicolon", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
         StringBuilder longValue = new StringBuilder("0;0;");
         while (longValue.length() < 1000) longValue.append("x");
-        write(reportFile(odd, "2", "MSER"), read(reportFile(odd, "2", "MSER")).replace("abs\t0,0,0\n", "abs\t" + longValue + "\n"));
+        changeReport(reportFile(odd, "2", "MSER"), "\nabs\t0,0,0\n", "\nabs\t" + longValue + "\n");
         final Run oddRun = average(jar, odd, "out");
         check("a-long-value-with-a-semicolon", "the value is shown cut after 200 characters, and the failure line keeps its nine fields", () ->
                 oddRun.exit == 2 && oddRun.reason() != null && oddRun.reason().endsWith("differ in abs: 0,0,0 for seed 1 and 0,0," + longValue.substring(4, 200) + "... for seed 2") ? null : oddRun.ending() + ", " + oddRun.reason());
