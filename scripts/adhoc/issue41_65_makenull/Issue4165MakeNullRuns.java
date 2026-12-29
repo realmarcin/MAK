@@ -113,6 +113,9 @@ public class Issue4165MakeNullRuns {
         for (String c : new String[]{"EUCR", "EUCC"}) SLOT.put(c, 5);
         for (String c : new String[]{"SPEARMAN", "SPEARMANR", "SPEARMANC"}) SLOT.put(c, 6);
         SLOT.put("inter", 7);
+        //the methods file gives zero in every slot for a Binary criterion (issue 103), and the
+        //value is the sum of the slots, so its values are compared with one of the zeros
+        SLOT.put("BinaryR", 0);
     }
 
     static int pass = 0, fail = 0;
@@ -525,8 +528,9 @@ public class Issue4165MakeNullRuns {
         redrawOnce(nanC, cleanC, "undefined");
         observeOutcome(nanC);
 
-        //a mean-only criterion in first position is combined by a sum without weights, which skips a NaN
-        final Run nanMean = run(new Spec("nan-once-unweighted-sum", "MEAN").inject("nan", "blocks:7").slot(1));
+        //MEAN first in an unchunked run. Its value was a sum without weights until issue 148; it
+        //is weighted now, as on the chunked path. The plain sum is tested with BinaryR below.
+        final Run nanMean = run(new Spec("nan-once-unchunked-MEAN", "MEAN").inject("nan", "blocks:7").slot(1));
         redrawOnce(nanMean, cleanMean, "undefined");
 
         final Run again = run(new Spec("error-once-unchunked-again", "MSER").inject("error", "blocks:7"));
@@ -795,10 +799,21 @@ public class Issue4165MakeNullRuns {
                 "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
         reportIs(featOneChunked, "failed", new String[]{"!feat\t1\t6\t0\t20\tnone"});
 
-        //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
-        //combined by the plain sum; the NaN is in the slot of another component.
-        final Run plain = run(new Spec("nan-in-another-slot-of-the-plain-sum", "MEAN").inject("nan", "blocks:7").slot(2));
-        redrawOnce(plain, cleanMean, "undefined", "expr_MSE", "NaN");
+        //With the plain sum every slot is tested, also the TF slot, which a weighted value of an
+        //expression criterion does not read. BinaryR is combined by the plain sum on both paths.
+        final Run cleanBinaryU = run(new Spec("clean-unchunked-BinaryR", "BinaryR"));
+        cleanUnchunked(cleanBinaryU);
+        final Run plain = run(new Spec("nan-in-the-mean-slot-of-the-plain-sum", "BinaryR").inject("nan", "blocks:7").slot(1));
+        redrawOnce(plain, cleanBinaryU, "undefined", "expr_MEAN", "NaN");
+        final Run plainTF = run(new Spec("nan-in-the-TF-slot-of-the-plain-sum", "BinaryR").inject("nan", "blocks:7").slot(10));
+        redrawOnce(plainTF, cleanBinaryU, "undefined", "minTF", "NaN");
+        final Run plainTFChunked = run(new Spec("nan-in-the-TF-slot-of-the-plain-sum-chunked", "BinaryR").chunked().inject("nan", "blocks:7").slot(10));
+        redrawOnce(plainTFChunked, cleanBinary, "undefined", "minTF", "NaN");
+
+        //The weighted value of MEAN, first in an unchunked run, sums the seven expression slots,
+        //so a NaN in the slot of another component makes it undefined too.
+        final Run weightedMean = run(new Spec("nan-in-another-slot-of-the-weighted-sum-MEAN", "MEAN").inject("nan", "blocks:7").slot(2));
+        redrawOnce(weightedMean, cleanMean, "undefined", "expr_MSE", "NaN");
 
         //The weighted value of MSER sums the seven expression slots, whatever its mask says.
         final Run weighted = run(new Spec("nan-in-another-slot-of-the-weighted-sum", "MSER").inject("nan", "blocks:7").slot(3));

@@ -628,7 +628,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 return lines != null && lines.length == 5 && lines[1].equals("samples_per_cell\t10") && lines[4].startsWith("MSER\t3\t3\t20\t0\t0.6667\t") ? null : Arrays.asList(lines).toString();
             }
         });
-        //the limit is still twenty redraws for a cell, whatever the number of samples
+        //the limit is twenty redraws for a cell with up to twenty samples, so also for ten; with more
+        //samples it is their number (issue 153), which ../issue149_null_settings tests
         final Run over = run(new Spec("twenty-one-redraws-with-ten-samples", "MSER").samples(10).inject("error", "calls:1-21"));
         observe(over);
         failed(over, LIMIT + 1, "MakeNull, criterion MSER, genes 3, experiments 3, sample 0, redraws in the cell 20",
