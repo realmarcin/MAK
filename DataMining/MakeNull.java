@@ -216,7 +216,7 @@ public class MakeNull extends Program {
     /*True once every input is checked and the output directories are ready. A run that fails
     before that writes nothing: no redraw report and no other file.*/
     boolean started = false;
-    /*The criteria the unchunked path passed by, in the order of the run. A criterion with nonull
+    /*The criteria the run passed by, in the order of the run. A criterion with nonull
     in its label is scored without a null table, so the run owes none for it.*/
     ArrayList passedBy = new ArrayList();
     /*The labels as -crits gave them. AssignCrit shortens some.*/
@@ -642,12 +642,12 @@ public class MakeNull extends Program {
 
     /**
      * @param i the position of a criterion in the run
-     * @return true if the run passes it by: the unchunked path builds no null table for a
-     *         criterion with nonull in its label, in upper or lower case, because such a
-     *         criterion is scored without one. The chunked path passes none by.
+     * @return true if the run passes it by: no null table is built for a criterion with nonull
+     *         in its label, in upper or lower case, because such a criterion is scored without
+     *         one. The rule is the same on the chunked and on the unchunked path.
      */
     private boolean isPassedBy(int i) {
-        return !chunked && SELECT_CRIT_LABELS[i].toLowerCase().indexOf("nonull") != -1;
+        return SELECT_CRIT_LABELS[i].toLowerCase().indexOf("nonull") != -1;
     }
 
     /**
@@ -662,8 +662,8 @@ public class MakeNull extends Program {
     /**
      * @param label   criterion
      * @param kind    median, 0.5IQR, mean or sd
-     * @param special true for the tables of a special criterion on the unchunked path, whose
-     *                names carry no abs setting
+     * @param special true for the tables of a special criterion, whose names carry no abs
+     *                setting
      * @return the path of a table
      */
     private String tablePath(String label, String kind, boolean special) {
@@ -701,7 +701,7 @@ public class MakeNull extends Program {
             if (isPassedBy(i))
                 continue;
             String label = SELECT_CRIT_LABELS[i];
-            boolean special = !chunked && isSpecialIndex(assignCrit.CRITindex[i]);
+            boolean special = isSpecialIndex(assignCrit.CRITindex[i]);
             ArrayList paths = new ArrayList();
             if (!chunked)
                 paths.add(valuesPath(label));
@@ -845,105 +845,83 @@ public class MakeNull extends Program {
     }
 
     /**
-     *
+     * The chunked path: for each criterion the cells are drawn and scored one after the other,
+     * so the run holds the blocks of one cell at a time. It visits the sizes that head the
+     * tables (genesteps_ind, expsteps_ind), which are the sizes the unchunked path visits.
+     * Every cell is summarised from the values of its own samples, and the tables hold what
+     * their names say, in the form the unchunked path gives. A special criterion (feature,
+     * interaction, TF) is sampled at the largest experiment size only and gets the vector
+     * tables of the unchunked path. A criterion that is passed by gets no table, as there.
      */
     private void doChunked() {
-        boolean geneexp = false;
         for (CRIT_IND = 0; CRIT_IND < assignCrit.CRITindex.length; CRIT_IND++) {
-
-            boolean genecrit = false;
-            if (CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167 || CRIT_MASTER_IND == 41 || CRIT_MASTER_IND == 40 || CRIT_MASTER_IND == -10) {
-                genecrit = true;
-            }
-
+            //the index of this criterion, before anything is decided from it
             CRIT_MASTER_IND = assignCrit.CRITindex[CRIT_IND];
-
-            double[][] retmean = new double[expsteps_ind.length][genesteps_ind.length];
-            double[][] retsd = new double[expsteps_ind.length][genesteps_ind.length];
-            double[][] retmedian = new double[expsteps_ind.length][genesteps_ind.length];
-            double[][] retIQR = new double[expsteps_ind.length][genesteps_ind.length];
-
             curCRITlabel = SELECT_CRIT_LABELS[CRIT_IND];
             atCriterion = curCRITlabel;
             noCell();
+
+            if (isPassedBy(CRIT_IND)) {
+                //no null table is owed for this criterion; the report names it
+                passedBy.add(curCRITlabel);
+                System.out.println("passed by, no null table is owed: " + curCRITlabel);
+                continue;
+            }
+
             System.out.println("CRIT_MASTER_IND " + CRIT_IND + "\t" + CRIT_MASTER_IND + "\t" + curCRITlabel);
             System.out.println("curCRITlabel :" + curCRITlabel + ":\t" +
                     (CRIT_MASTER_IND > 0 ? MINER_STATIC.CRIT_LABELS[CRIT_MASTER_IND - 1] : -1));
 
-            critvalmapExpCrit = new HashMap();
-            int gcount = 0;
-            int j = genemin;
-            while (j < genemax + 1) {
-                int ecount = 0;
-                int i = expmin;
-                //exps
-                boolean endexp = false;
-                while (i < expmax + 1) {
+            boolean special = isSpecialIndex(CRIT_MASTER_IND);
+            //a special criterion has one row, that of the largest experiment size, which is the last
+            int firstExp = special ? expsteps_ind.length - 1 : 0;
+            int rows = expsteps_ind.length - firstExp;
+            double[][] retmean = new double[rows][genesteps_ind.length];
+            double[][] retsd = new double[rows][genesteps_ind.length];
+            double[][] retmedian = new double[rows][genesteps_ind.length];
+            double[][] retIQR = new double[rows][genesteps_ind.length];
+
+            for (int gcount = 0; gcount < genesteps_ind.length; gcount++) {
+                int j = genesteps_ind[gcount];
+                for (int ecount = firstExp; ecount < expsteps_ind.length; ecount++) {
+                    int i = expsteps_ind[ecount];
                     if (debug)
                         System.out.print("" + j + "_" + i + ".");
+                    //the blocks of this cell only
                     sampleHash = new HashMap();
-                    //System.out.println("sampleBlocks");
                     sampleBlocksChunked(i, j);
 
-                    computeCritChunked(i, j, gcount, ecount);
-                    //the summaries of this cell; a failure in them names it
+                    double[] vals = computeCritChunked(i, j);
+                    //the summaries of this cell, from its own values; a failure in them names it
                     atCell(j, i);
-                    if (genecrit) {
-                        /*retmeansd[ecount][gcount] = doSummaryStatSpecialChunked();
-                        retmedianIQR[ecount][gcount] = doSummaryStatSpecialChunked();*/
-                        double[][] vals = doSummaryStatSpecialChunked();
-                        retmean[ecount][gcount] = vals[0][0];
-                        retsd[ecount][gcount] = vals[0][1];
-                        retmedian[ecount][gcount] = vals[1][0];
-                        retIQR[ecount][gcount] = vals[1][1];
-                    } else {
-                        double[][] vals = doSummaryStatChunked();
-                        retmean[ecount][gcount] = vals[0][0];
-                        retsd[ecount][gcount] = vals[0][1];
-                        retmedian[ecount][gcount] = vals[1][0];
-                        retIQR[ecount][gcount] = vals[1][1];
-                    }
+                    assignVals(vals);
+                    retmedian[ecount - firstExp][gcount] = summaryValue("median(vals)");
+                    retIQR[ecount - firstExp][gcount] = summaryValue("IQR(vals)");
+                    //the count the unchunked path divides by: the samples of a cell
+                    double mean = finiteSummary("mean", stat.avgABSOverSamp(vals, num_samples));
+                    retmean[ecount - firstExp][gcount] = mean;
+                    retsd[ecount - firstExp][gcount] = finiteSummary("standard deviation", stat.SDOverSample(vals, mean, num_samples));
                     noCell();
-                    if ((i + expsampling[i - expmin] >= expmax && !endexp) || genecrit) {
-                        i = expmax;
-                        endexp = true;
-                    } else
-                        i += expsampling[i - expmin];
-                    ecount++;
-                    if (ecount > maxecount)
-                        maxecount = ecount;
                 }
-
-                if (j + genesampling[j - genemin] >= genemax && !geneexp) {
-                    j = genemax;
-                    geneexp = true;
-                } else
-                    j += genesampling[j - genemin];
-                gcount++;
-
-                if (gcount > maxgcount)
-                    maxgcount = gcount;
-
             }
 
-            ArrayList one = new ArrayList();
-            one.add(retmean);
-            one.add(retsd);
-
             ArrayList two = new ArrayList();
-            two.add(retmedian);
-            two.add(retIQR);
-
-            if (two != null)
+            ArrayList one = new ArrayList();
+            if (special) {
+                two.add(retmedian[0]);
+                two.add(retIQR[0]);
+                one.add(retmean[0]);
+                one.add(retsd[0]);
+                outputSpecial(two, "median", "0.5IQR");
+                outputSpecial(one, "mean", "sd");
+            } else {
+                two.add(retmedian);
+                two.add(retIQR);
+                one.add(retmean);
+                one.add(retsd);
                 output(two, "median", "0.5IQR");
-            else
-                System.out.println("ERROR no output for " + ("median" + "_0.5IQR"));
-
-            if (one != null)
                 output(one, "mean", "sd");
-            else
-                System.out.println("ERROR no output for " + ("mean" + "_sd"));
-            //System.out.println("sampleBlocks j " + j + "\t" + genemax + "\tstep " + gcount + "\t" + genesteps_ind.length);
+            }
         }
     }
 
@@ -1367,23 +1345,6 @@ public class MakeNull extends Program {
     /**
      *
      */
-    private double[][] doSummaryStatChunked() {
-
-        double[][] ret = new double[2][2];
-        ret[0] = meanAndSDExpCritChunked(true);
-        ret[1] = meanAndSDExpCritChunked(false);
-
-        /*if (retexp2 != null)
-            output(retexp2, "mean", "sd");
-        else
-            System.out.println("ERROR no output for " + ("mean" + "_sd"));*/
-
-        return ret;
-    }
-
-    /**
-     *
-     */
     private void doSummaryStat() {
         //a criterion with no value for any cell cannot have its tables: the run ends
         ArrayList retexp1 = meanAndSDExpCrit(true);
@@ -1408,25 +1369,6 @@ public class MakeNull extends Program {
     private MinerFailure noValues(String tables) {
         return MinerFailure.score("no cell of the criterion has a value, so its tables named " + tables + " cannot be built",
                 null, null, null, null, null);
-    }
-
-    /**
-     *
-     */
-    private double[][] doSummaryStatSpecialChunked() {
-        double[][] ret = new double[2][2];
-        ret[0] = meanAndSDExpCritSpecialChunked(true);
-           /*if (retexp1 != null)
-               outputSpecial(retexp1, "median", "0.5IQR");
-           else
-               System.out.println("ERROR no output for " + ("median" + "_0.5IQR"));
-            */
-        ret[1] = meanAndSDExpCritSpecialChunked(false);
-           /*if (retexp2 != null)
-               outputSpecial(retexp2, "mean", "sd");
-           else
-               System.out.println("ERROR no output for " + ("mean" + "_sd"));*/
-        return ret;
     }
 
     /**
@@ -1711,49 +1653,27 @@ public class MakeNull extends Program {
     }
 
     /**
+     * Scores the samples of one cell of the chunked path, whose blocks are in sampleHash.
      *
+     * @param i experiment size of the cell
+     * @param j gene size of the cell
+     * @return the values of the cell, one for each sample, in the order of the samples
      */
-    private void computeCritChunked(int i, int j, int gcount, int ecount) {
+    private double[] computeCritChunked(int i, int j) {
         if (debug)
             System.out.println("computeCritChunked");
         criterion = new Criterion(CRIT_MASTER_IND,
                 assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, true, use_abs,
                 assignCrit.CRITTF[CRIT_IND] == 1 ? true : false, forceinv, false, useFrxnSign, debug);
-        //int gcount = 0;
-        //for (int j = genemax; j > genemin - 1;) {
-        //boolean endgene = false;
-        //for (int j = genemin; j < genemax + 1; ) {
-        //int ecount = 0;
         if (debug)
             System.out.print("-");
-        //for gene-only criteria
-        boolean isSpecialCrit = CRIT_MASTER_IND == 166 || CRIT_MASTER_IND == 167 ||
-                CRIT_MASTER_IND == 41 || CRIT_MASTER_IND == 40 || CRIT_MASTER_IND == -10;
-        //int expstart = isSpecialCrit ? expmax : expmin;
-        //boolean endexp = false;
-        //for (int i = expstart; i > expmin - 1;) {
-        //for (int i = expstart; i < expmax + 1; ) {
-        //System.out.print(j+"_"+i+" ");
-        //System.out.println("gene " + j + "\texp " + i);
+        double[] vals = new double[num_samples];
         for (int ns = 0; ns < num_samples; ns++) {
             String label = "" + i + "_" + j + "__" + ns;
             int[][] VBPInitial = (int[][]) sampleHash.get(label);
             if (debug) {
                 System.out.println("computeCritChunked CRIT_MASTER_IND " + CRIT_MASTER_IND +
                         "\tsize exps " + i + "\tgenes " + j + "\t" + label);
-                        /*try {
-                            System.out.println("computeCrit VBPInitial 0 " + MoreArray.toString(VBPInitial[0], ","));
-
-                        } catch (Exception e) {
-                            System.out.println("computeCrit VBPInitial 0 is NULL " + label);
-                            e.printStackTrace();
-                        }
-                        try {
-                            System.out.println("computeCrit VBPInitial 1 " + MoreArray.toString(VBPInitial[1], ","));
-                        } catch (Exception e) {
-                            System.out.println("computeCrit VBPInitial 1 is NULL " + label);
-                            e.printStackTrace();
-                        }*/
             }
 
             boolean[] passcrits = Criterion.getExprCritTypes(criterion, true,
@@ -1763,7 +1683,6 @@ public class MakeNull extends Program {
             //after a redraw this is the block that was scored
             VBPInitial = scoredBlock;
             double[] critsraw = scoredCrits;
-            //System.out.println("CRIT_IND " + CRIT_IND + "\t" + CRITTF[CRIT_IND] + "\tTF crit " + critsraw[5]);
             if (debug) {
                 String label1 = null;
                 try {
@@ -1780,52 +1699,23 @@ public class MakeNull extends Program {
             }
 
             int posFull = ValueBlockListMethods.findPosFull(topNlist, fullcrit, MAX_TOPLIST_LEN);
-            //System.out.println("posFull " + posFull);
             if (posFull != -1) {
                 ValueBlock VBPInitialblock = new ValueBlock(VBPInitial[0], VBPInitial[1]);
                 VBPInitialblock.updateCrit(critsraw, true, passcrits, debug);
                 if (posFull < topNlist.size() || topNlist.size() == 0) {
                     topNlist.add(posFull, VBPInitialblock);
-                    //System.out.println("posFull added " + topNlist.size() + "\t" + fullcrit);
                 } else if (topNlist.size() < MAX_TOPLIST_LEN)
                     topNlist.add(VBPInitialblock);
                 while (topNlist.size() > MAX_TOPLIST_LEN) {
                     int i1 = topNlist.size() - 1;
-                    //ValueBlock cur = (ValueBlock) topNlist.get(i1);
                     topNlist.remove(i1);
-                    //System.out.println("posFull removed " + topNlist.size() + "\t" + cur.full_criterion);
                 }
             }
-            String key = "" + ns + "_" + ecount + "_" + gcount;
-                   /* if (ecount > maxecount)
-                        maxecount = ecount;
-                    if (gcount > maxgcount)
-                        maxgcount = gcount;*/
-
-            critvalmapExpCrit.put(key, fullcrit);
+            vals[ns] = fullcrit;
             if (debug)
-                System.out.println("critvalmap key " + key + "\t" + critvalmapExpCrit.size() + "\t" + fullcrit);
+                System.out.println("chunked value: criterion " + curCRITlabel + ", genes " + j + ", experiments " + i + ", sample " + ns + ": " + fullcrit);
         }
-                /*if (i + expsampling[i - expmin] >= expmax && !endexp && !isSpecialCrit) {
-                    i = expmax;
-                    endexp = true;
-                } else
-                    i += expsampling[i - expmin];
-
-                ecount++;
-            }
-            if (j + genesampling[j - genemin] >= genemax && !endgene) {
-                j = genemax;
-                endgene = true;
-            } else
-                j += genesampling[j - genemin];
-            gcount++;
-        }*/
-
-        if (debug) {
-            System.out.println("maxgcount " + maxgcount + "\tgenesteps_ind " + genesteps_ind.length);
-            System.out.println("maxecount " + maxecount + "\texpsteps_ind " + expsteps_ind.length);
-        }
+        return vals;
     }
 
     /**
@@ -2496,92 +2386,6 @@ public class MakeNull extends Program {
      * @param useMedianAndIQR
      * @return
      */
-    private double[] meanAndSDExpCritChunked(boolean useMedianAndIQR) {
-        Set set = critvalmapExpCrit.keySet();
-        Iterator iter = set.iterator();
-        //System.out.println("keys " + set.size());
-        int count = 0;
-        //ArrayList[][] critvals = MoreArray.initArrayList(expsteps_ind.length, genesteps_ind.length);
-        ArrayList critvals = new ArrayList();
-        while (iter.hasNext()) {
-            String key = (String) iter.next();
-            //System.out.println("start " + key + "\t" + critvalmapExpCrit.get(key));
-            ArrayList ind = StringUtil.locateOccurtoList(key, "_");
-
-            /*if (debug) {
-                int[] data = MoreArray.ArrayListtoInt(ind);
-                System.out.println("meanAndSDExpCrit " + key + "\t" + data.length);
-                MoreArray.printArray(data);
-            }*/
-            int first = (Integer) ind.get(0);
-            int second = (Integer) ind.get(1);
-            int y = Integer.parseInt(key.substring(first + 1, second));
-            int x = Integer.parseInt(key.substring(second + 1));
-            Double aDouble = (Double) critvalmapExpCrit.get(key);
-            if (debug) {
-                System.out.println("meanAndSDExpCrit " + y + "_" + x + "\t" + count + "\t" + aDouble);
-            }
-            count++;
-            try {
-                critvals.add(aDouble);
-            } catch (Exception e) {
-                System.out.println("meanAndSDExpCrit expsteps " + expsteps_ind.length +
-                        "\tgenesteps " + genesteps_ind.length + "\tcritvals " +
-                        "\texp " + y + "\tgene " + x);
-                e.printStackTrace();
-            }
-        }
-
-        double[] ret = new double[2];
-
-            /*String f = outf + "_" + curCRITlabel + "_vals.txt";
-            System.out.println("meanAndSDExpCrit attempting to write value file " + f);
-            TabFile.write(critvals, f, "\t");*/
-
-        double mean = Double.NaN;
-        double sd = Double.NaN;
-
-        if (debug)
-            System.out.println("meanAndSDExpCrit expsteps" + expsteps_ind.length +
-                    "\tgenesteps " + genesteps_ind.length + "\tcritvals ");
-
-        for (int j = 0; j < expsteps_ind.length; j++) {
-            for (int i = 0; i < genesteps_ind.length; i++) {
-                if (debug) {
-                    System.out.println("meanAndSDExpCrit median exp " + i + "\tgene " + j + "\t" + genesteps_ind[i] + "\t" + expsteps_ind[j]);
-                }
-
-                if (!useMedianAndIQR) {
-                    mean = finiteSummary("mean", stat.avgABSOverSamp(MoreArray.ArrayListtoDouble(critvals), num_samples));
-                    sd = finiteSummary("standard deviation", stat.SDOverSample(MoreArray.ArrayListtoDouble(critvals), mean, num_samples));
-                } else {
-                    double[] vals = MoreArray.ArrayListtoDouble(critvals);
-                    if (debug)
-                        try {
-                            System.out.println("R: vals<-c(" + MoreArray.toString(vals, ",") + ")");
-                        } catch (Exception e) {
-                            System.out.println("meanAndSDExpCrit i " + i + "\tj " + j);
-                            e.printStackTrace();
-                        }
-                    //a failed assign or summary ends the run: nothing stands in for a table value
-                    assignVals(vals);
-                    mean = summaryValue("median(vals)");
-                    sd = summaryValue("IQR(vals)");
-                }
-                if (debug)
-                    System.out.println("meanAndSDExpCrit median exp " + i + "\tgene " + j + "\t" + mean + "\tsd " + sd);
-            }
-        }
-        ret[0] = mean;
-        ret[1] = sd;
-
-        return ret;
-    }
-
-    /**
-     * @param useMedianAndIQR
-     * @return
-     */
     private ArrayList meanAndSDExpCrit(boolean useMedianAndIQR) {
         Set set = critvalmapExpCrit.keySet();
         Iterator iter = set.iterator();
@@ -2681,77 +2485,6 @@ public class MakeNull extends Program {
         } else {
             ret = null;
         }
-        return ret;
-    }
-
-    /**
-     * @param useMedianAndIQR
-     * @return
-     */
-    private double[] meanAndSDExpCritSpecialChunked(boolean useMedianAndIQR) {
-        Set set = critvalmapExpCrit.keySet();
-        Iterator iter = set.iterator();
-        //System.out.println("keys " + set.size());
-        int count = 0;
-        ArrayList critvals = new ArrayList();//MoreArray.initArrayListArray(genesteps_ind.length);
-        while (iter.hasNext()) {
-            String key = (String) iter.next();
-            //System.out.println("start " + key + "\t" + critvalmapExpCrit.get(key));
-            ArrayList ind = StringUtil.locateOccurtoList(key, "_");
-                /*if (debug) {
-                    int[] data = MoreArray.ArrayListtoInt(ind);
-                    System.out.println("meanAndSDExpCritSpecial " + key + "\t" + data.length);
-                    MoreArray.printArray(data);
-                }*/
-            //int first = (Integer) ind.get(0);
-            int second = (Integer) ind.get(1);
-            int val = Integer.parseInt(key.substring(second + 1));
-            int x = val;//maxgcount - val;
-            Double aDouble = (Double) critvalmapExpCrit.get(key);
-            if (debug) {
-                System.out.println("meanAndSDExpCritSpecial x " + x + "\tval " + val + "\tmaxgcount " + maxgcount +
-                        "\tcount " + count + "\taDouble " + aDouble);
-            }
-            count++;
-            try {
-                critvals.add(aDouble);
-            } catch (Exception e) {
-                System.out.println("meanAndSDExpCritSpecial genesteps " + genesteps_ind.length +
-                        "\tgene " + x);
-                e.printStackTrace();
-            }
-        }
-
-       /* String f = outf + "_" + curCRITlabel + "_vals.txt";
-        System.out.println("meanAndSDExpCritSpecial attempting to write value file " + f);
-        TabFile.write(critvals, f, "\t");*/
-
-        double mean = Double.NaN, sd = Double.NaN;
-        System.out.println("meanAndSDExpCritSpecial genesteps " + genesteps_ind.length);
-
-        if (!useMedianAndIQR) {
-            double[] vals = MoreArray.ArrayListtoDouble(critvals);
-            mean = finiteSummary("mean", stat.avgABSOverSamp(vals, vals.length));
-            sd = finiteSummary("standard deviation", stat.SDOverSample(vals, mean, vals.length));
-        } else {
-            double[] vals = MoreArray.ArrayListtoDouble(critvals);
-            if (debug)
-                try {
-                    System.out.println("R: vals<-c(" + MoreArray.toString(vals, ",") + ")");
-                } catch (Exception e) {
-                    System.out.println("meanAndSDExpCritSpecial curCRITlabel " + CRIT_IND + "\t" + CRIT_MASTER_IND);
-                    e.printStackTrace();
-                }
-            //a failed assign or summary ends the run: nothing stands in for a table value
-            assignVals(vals);
-            mean = summaryValue("median(vals)");
-            sd = summaryValue("IQR(vals)");
-        }
-
-
-        double[] ret = new double[2];
-        ret[0] = mean;
-        ret[1] = sd;
         return ret;
     }
 

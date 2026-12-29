@@ -904,26 +904,66 @@ public class Issue99NullTaskRuns {
                 "[3] the table " + table(PREFIX, 3, 2, "median") + " ");
 
         System.out.println("== 7b. Tables of the chunked path of MakeNull ==");
-        //The chunked path writes a table over both sizes under the label of a vector criterion
-        //(issue 76). Such a table is not a vector, and a directory that holds one is refused.
+        //The chunked path writes the tables of the unchunked path (issues 75, 76, 96 and 100):
+        //for a vector criterion a vector of two rows, under the name without the abs setting.
+        //A complete chunked directory with an ordinary and a vector criterion is averaged.
         final File chunkedMade = new File(work, "made-chunked");
         if (!new File(chunkedMade, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + chunkedMade);
         final Run[] chunkedTasks = new Run[3];
         for (int seed = 1; seed <= 3; seed++) chunkedTasks[seed - 1] = makeNull(chunkedMade, PREFIX, seed, "MSER_MAXTF", "-chunked", "T");
-        final File chunkedVector = new File(chunkedMade, TABLES + "/" + PREFIX + "_1_abs000_expr_MAXTF_median_1.txt");
+        final File chunkedVector = new File(chunkedMade, TABLES + "/" + table(PREFIX, 1, 2, "median"));
         final int chunkedRows = chunkedVector.isFile() ? read(chunkedVector).split("\n").length : 0;
         System.out.println("OBSERVED three chunked MakeNull tasks with MSER and MAXTF: " + chunkedTasks[0].ending() + ", " + chunkedTasks[1].ending() + ", " + chunkedTasks[2].ending()
-                + "; rows of the median table of MAXTF of the first task: " + chunkedRows);
-        check("chunked-tables", "three chunked MakeNull tasks with MSER and MAXTF end with exit 0, and their median table of MAXTF has more than two rows", () ->
-                chunkedTasks[0].exit == 0 && chunkedTasks[1].exit == 0 && chunkedTasks[2].exit == 0 && chunkedRows > 2 ? null : chunkedRows + " rows");
+                + "; rows of the median table of MAXTF of the first task, under the name of a vector table: " + chunkedRows);
+        check("chunked-tables", "three chunked MakeNull tasks with MSER and MAXTF end with exit 0, and their median table of MAXTF is a vector of two rows under the name without the abs setting", () ->
+                chunkedTasks[0].exit == 0 && chunkedTasks[1].exit == 0 && chunkedTasks[2].exit == 0 && chunkedRows == 2 ? null : chunkedRows + " rows");
         final File chunked = caseOf("chunked-tables", chunkedMade, null);
-        for (final Run r : new Run[]{two(chunked), full(chunked)})
-            incomplete(r, 6, "[1] the table ", "_abs000_expr_MAXTF_median_", " has " + chunkedRows + " rows where a table under the label of a vector criterion has two, a row of sizes and a row of values",
+        for (final Run r : new Run[]{two(chunked), full(chunked)}) {
+            check(r.label, "the run ends by itself with exit 0 and nothing on standard error, and writes the two files of MSER and of MAXTF", () -> {
+                if (r.timedOut || r.exit != 0) return r.ending();
+                if (r.errLines().length != 0) return r.errLines().length + " lines on standard error: " + r.errLines()[0];
+                List<String> owed = new ArrayList<String>();
+                for (int c : new int[]{0, 2}) for (String k : KINDS) owed.add(PREFIX + OUT[c] + "_" + k + "_raw.txt");
+                java.util.Collections.sort(owed);
+                return r.files.equals(owed) ? null : r.files.toString();
+            });
+            check(r.label, "each file holds, cell for cell, the average worked out here over the tables of the three chunked tasks, added in the order of the directory listing; the input directories are unchanged", () -> {
+                if (!r.inputUnchanged) return "the input changed";
+                for (int c : new int[]{0, 2})
+                    for (String k : KINDS) {
+                        File f = new File(r.outDir, PREFIX + OUT[c] + "_" + k + "_raw.txt");
+                        if (!f.isFile()) return f.getName() + " is missing";
+                        double[][] got = cells(f), want = average(new File(chunked, TABLES), new String[]{PREFIX}, c, k);
+                        if (want == null || got.length != want.length) return f.getName() + " has " + got.length + " rows";
+                        for (int i = 0; i < want.length; i++) {
+                            if (got[i].length != want[i].length) return f.getName() + ": row " + (i + 1) + " has " + got[i].length + " cells";
+                            for (int j = 0; j < want[i].length; j++)
+                                if (Double.doubleToLongBits(got[i][j]) != Double.doubleToLongBits(want[i][j])) return f.getName() + ": row " + (i + 1) + ", cell " + (j + 1) + " is " + got[i][j] + ", not " + want[i][j];
+                        }
+                    }
+                return null;
+            });
+        }
+        //An older chunked directory. Before issue 76 the chunked path wrote, under the label of
+        //a vector criterion and with the abs setting in the name, a table over both sizes. Such
+        //a table is not a vector, and a directory that holds one is refused as before. The
+        //tables are put into that form here, so that the case does not need an older jar: the
+        //table of MSER of each task, which has a row for each experiment size, stands under the
+        //older name of the table of MAXTF, and the vector of now is taken away.
+        final File olderChunked = caseOf("older-chunked-tables", chunkedMade, (t, r) -> {
+            for (int seed = 1; seed <= 3; seed++)
+                for (String kind : new String[]{"median", "0.5IQR", "mean", "sd"}) {
+                    new File(t, table(PREFIX, seed, 2, kind)).delete();
+                    Files.copy(new File(t, table(PREFIX, seed, 0, kind)).toPath(), new File(t, PREFIX + "_" + seed + "_abs000_expr_MAXTF_" + kind + "_" + seed + ".txt").toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+        });
+        for (final Run r : new Run[]{two(olderChunked), full(olderChunked)})
+            incomplete(r, 6, "[1] the table ", "_abs000_expr_MAXTF_median_", " has 5 rows where a table under the label of a vector criterion has two, a row of sizes and a row of values",
                     "_abs000_expr_MAXTF_0.5IQR_");
         //Chunked tasks with ordinary criteria only, and no vector criterion anywhere in -crits:
         //tables over both sizes under the labels of such tables. The files are those the
-        //reference jar writes from the same directory. What the chunked tables hold is not
-        //judged here, so the averages of the test are not used.
+        //reference jar writes from the same directory. What the chunked tables hold is judged
+        //in ../issue75_chunked_tables, so the averages of the test are not used here.
         final File chunkedOrdinaryMade = new File(work, "made-chunked-ordinary");
         if (!new File(chunkedOrdinaryMade, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + chunkedOrdinaryMade);
         final Run[] ordinaryTasks = new Run[3];

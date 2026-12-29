@@ -24,7 +24,7 @@ The runs
     stop a run by its output size as well as by its time.
     The criteria are single labels, because MakeNull splits -crits at every underscore:
     MSER_FEMR is a run of two criteria, MSER and then FEMR. Labels that contain "nonull" are
-    skipped by the unchunked path and are not used.
+    passed by on both paths: no table is written for them.
 
 inject_makenull.R
     R methods file for the runs, passed to MakeNull with -source. It sources the real Miner.R
@@ -50,16 +50,19 @@ direct_stats.R
     outside MAK. The values are handed over in hexadecimal notation, which R reads back
     exactly; R's reading of a decimal number with 17 digits can be one unit in the last place
     off, which would show as a difference that is not there. With a sample count it also
-    computes what the mean and SD code of MakeNull computes, for the chunked check below.
+    computes what the mean and SD code of MakeNull computes; the tests of the chunked path
+    in ../../issue75_chunked_tables use that.
 
-What the tests record without changing it
-    This is so on every jar.
-    The chunked path computes a cell from the values of all cells so far, and it writes the
-    median and the IQR into the tables named mean and sd, and the mean and SD into the tables
-    named median and 0.5IQR. One check computes exactly that directly in R for a clean
-    chunked run; the other chunked tables are compared between jars only.
-    In a chunked run only the first criterion is sampled at the largest gene size, so the
-    last column of the tables of every later criterion stays 0.
+What changed with issues 75, 76, 96 and 100
+    These tests used to record, without changing it, what the chunked path did on every jar:
+    a cell was computed from the values of all cells so far, the median and the IQR went
+    into the tables named mean and sd and the mean and SD into the tables named median and
+    0.5IQR, and only the first criterion was sampled at the largest gene size. The chunked
+    path now gives the tables of the unchunked path, and the tests expect that: the clean
+    chunked run of MSER is compared with the direct calculation, the second of two criteria
+    has all its samples, a special criterion has its vector tables under the names of the
+    unchunked path, and a label with "nonull" is passed by. The tests of those issues are in
+    ../../issue75_chunked_tables.
 
 What changed with issue 77
     Two things these tests used to record are now refused at start-up, and the tests expect

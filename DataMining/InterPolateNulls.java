@@ -1051,8 +1051,8 @@ public class InterPolateNulls {
         }
         if (!special)
             return MoreArray.convfromString(g);
-        //Two rows, no more: a table over both sizes under the label of a vector criterion, as
-        //the chunked path of MakeNull writes one, would be read as a vector of its second row.
+        //Two rows, no more: a table over both sizes under the label of a vector criterion, as the
+        //chunked path of MakeNull wrote one before issue 76, would be read as a vector of its second row.
         if (g.length != 2) {
             why[0] = "has " + g.length + (g.length == 1 ? " row" : " rows") + " where a table under the label of a vector criterion has two, a row of sizes and a row of values";
             return null;
