@@ -576,9 +576,9 @@ public class InterPolateNulls {
      * - every table can be read, holds finite numbers, and has the sizes of the other tables
      * of its criterion.
      * <p/>
-     * Everything that fails is collected. If anything did, nothing is written, standard
-     * output lists it, standard error gets one failure line that names all of it, and the
-     * process ends with status 2. Otherwise the averages are made in the order of the
+     * Everything that fails is collected. Standard output says what was taken and what was
+     * passed by. If anything failed, nothing is written, standard output lists it, standard
+     * error gets one failure line that names all of it, and the process ends with status 2. Otherwise the averages are made in the order of the
      * directory listing, as before, and written at the end.
      *
      * @param args
@@ -800,6 +800,16 @@ public class InterPolateNulls {
                     wrong.add("the table " + read_names.get(a) + " has other sizes than most tables of " + critlabels[j] + ", such as " + most);
         }
 
+        //what was taken and what was passed by: said for a directory that is refused, too
+        for (int j = 0; j < labels.length; j++)
+            if (taken[j].size() > 0)
+                System.out.println("taken for " + labels[j] + ": " + taken[j].size() + " files, seeds " + ranges(new TreeSet<Long>(seeds[j])));
+        System.out.println("passed by in " + dir.getPath() + ": " + passed.size() + " names");
+        for (int i = 0; i < passed.size(); i++)
+            System.out.println("passed by: " + passed.get(i));
+        for (int i = 0; i < passed_reports.size(); i++)
+            System.out.println("passed by among the reports: " + passed_reports.get(i));
+
         if (wrong.size() > 0) {
             String reason = wrong.size() + (wrong.size() == 1 ? " thing is" : " things are") + " wrong with the null tables in " + args[0] + ":";
             for (int i = 0; i < wrong.size(); i++) {
@@ -810,20 +820,10 @@ public class InterPolateNulls {
             refuse(CHECK, reason);
         }
 
-        //what was taken and what was passed by
-        for (int j = 0; j < labels.length; j++)
-            if (taken[j].size() > 0)
-                System.out.println("taken for " + labels[j] + ": " + taken[j].size() + " files, seeds " + ranges(new TreeSet<Long>(seeds[j])));
-        System.out.println("passed by in " + dir.getPath() + ": " + passed.size() + " names");
-        for (int i = 0; i < passed.size(); i++)
-            System.out.println("passed by: " + passed.get(i));
         if (report_list == null)
             System.out.println("redraw reports: there is no directory " + report_dir.getPath() + ", so no report was read");
-        else {
+        else
             System.out.println("redraw reports in " + report_dir.getPath() + ": " + reports.size() + " seeds, each with outcome ok; passed by " + passed_reports.size() + " names");
-            for (int i = 0; i < passed_reports.size(); i++)
-                System.out.println("passed by among the reports: " + passed_reports.get(i));
-        }
         if (task_count <= 0)
             System.out.println("the number of null tasks was not given (-tasks): a task that left neither a table nor a redraw report cannot be seen");
         if (task_prefix == null)

@@ -806,6 +806,11 @@ public class Issue99NullTaskRuns {
             Files.copy(new File(t, aVector).toPath(), new File(t, aVector + ".bak").toPath());
         });
         final Run severalRun = full(several);
+        check(severalRun.label, "standard output of the refused run says what was taken for each label and lists the copy that ends in .bak as passed by", () -> {
+            int taken = 0;
+            for (String s : severalRun.stdout.split("\n")) if (s.matches("taken for EXPR_(MSER|FEAT|MAXTF)_(MEDIAN|0\\.5IQR): [23] files, seeds .*")) taken++;
+            return taken == 6 && severalRun.stdout.contains("\npassed by: " + aVector + ".bak (the name does not end in .txt)\n") ? null : taken + " lines of files taken, or no line for the copy";
+        });
         incomplete(severalRun, 3, "[1] the redraw report of seed 1 does not say outcome ok: ", "[2] there is no 0.5IQR table of MSER for seed 2, which has a median table",
                 "[3] the table " + table(PREFIX, 3, 2, "median") + " ");
 
@@ -816,6 +821,18 @@ public class Issue99NullTaskRuns {
         });
         incomplete(two(emptyDir), 1, "[1] the directory holds no null table");
         incomplete(full(emptyDir), 2, "[1] the directory holds no null table whose name starts with " + PREFIX + "_", "[2] there is no redraw report for the tasks 1-3 of 3 in " + REPORTS);
+        //the tables of another prefix only: nothing is taken, and every name is listed with the reason
+        final File otherPrefix = caseOf("tables-of-another-prefix-only", made, null);
+        final Run otherPrefixRun = observed(ipn(jar, otherPrefix, "another-prefix", false, "-prefix", "another_prefix"), "-prefix with another prefix");
+        incomplete(otherPrefixRun, 1, "[1] the directory holds no null table whose name starts with another_prefix_");
+        check(otherPrefixRun.label, "standard output of the refused run lists all 45 names of the directory as passed by, each because it does not start with the prefix, and the three reports", () -> {
+            int names = 0, reportNames = 0;
+            for (String s : otherPrefixRun.stdout.split("\n")) {
+                if (s.startsWith("passed by: " + PREFIX + "_") && s.endsWith(" (the name does not start with another_prefix_)")) names++;
+                if (s.startsWith("passed by among the reports: " + PREFIX + "_") && s.endsWith(" (the name does not start with another_prefix_)")) reportNames++;
+            }
+            return names == 45 && reportNames == 3 && ("\n" + otherPrefixRun.stdout).contains("\npassed by in " + TABLES + ": 45 names\n") ? null : names + " names and " + reportNames + " reports";
+        });
         final File otherOnly = caseOf("only-files-that-are-passed-by", made, (t, r) -> {
             for (File f : t.listFiles()) if (!f.getName().endsWith("_vals.txt")) f.delete();
             if (r.isDirectory()) for (File f : r.listFiles()) f.delete();
