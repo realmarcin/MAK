@@ -111,6 +111,10 @@ public class Issue149NullSettings {
             if (work.exists() || !work.mkdirs()) throw new IllegalStateException("the work directory exists or cannot be made: " + work);
             limit();
             rule();
+            lines();
+            unusedInputs();
+            averages();
+            flow();
             System.out.println("ISSUE149 NULL SETTINGS SUMMARY pass=" + pass + " fail=" + fail);
             System.exit(fail == 0 ? 0 : 1);
         } catch (Throwable e) {
@@ -420,5 +424,343 @@ public class Issue149NullSettings {
             }
         }
         for (String crits : new String[]{"MSER", "feat", "KENDALLR_CORR_EUCR_SPEARMANR", "MSERMAXTF", "MEDRMEANMAXTF"}) asReference(makeNull(jar, "as-master-" + crits, crits), crits);
+    }
+
+    // ------------------------------------------------------------------ 3. the settings in the report
+
+    /* the criteria that have averages and run with the fixtures: not inter, which has no fixture, nor LARSRE and LARSCE, which need the R package lars */
+    static final String EVERY = "MSER_MSE_MSEC_MADR_KENDALLR_KENDALLC_BinaryR_BinaryC_FEMR_FEMC_MEAN_MEDCMEAN_MEDRMEAN_MAXTF_feat_CORR_CORC_EUCR_EUCC_SPEARMANR_SPEARMANC";
+    static final String[] INPUTS = {"-source", "-intxt", "-inR", "-infeat", "-inTF", "-genes"};
+    static final String COLUMNS = "criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error\n";
+
+    /* the input file a run was started with, or null: the last value for the option in a list of options */
+    static String given(String option, String crits, String... more) {
+        String v = null;
+        if (option.equals("-source")) v = minerR;
+        if (option.equals("-intxt")) v = new File(fixtures, "expr_main.txt").getPath();
+        if (option.equals("-inR")) v = new File(fixtures, "expr_main.Rdata").getPath();
+        if (option.equals("-genes")) v = new File(fixtures, "expr_main_geneids.txt").getPath();
+        if (option.equals("-inTF") && crits.contains("MAXTF")) v = new File(scripts, "issue11_score_validation/fixture/tf_map.txt").getPath();
+        if (option.equals("-infeat") && crits.contains("feat")) v = new File(scripts, "issue11_score_validation/fixture/feat_main.txt").getPath();
+        for (int a = 0; a + 1 < more.length; a += 2) if (more[a].equals(option)) v = more[a + 1];
+        return v;
+    }
+
+    /* The head of the report of a run, whole, worked out here; its rows are not looked at. */
+    static void headIs(final Run r, final String outcome, final String settings, final String crits, final String... more) {
+        check(r.label, "the head of the report is, to the letter, the outcome " + outcome + ", the samples, the criteria passed by, the settings " + settings.replace('\t', ' ').replace("\n", " | ")
+                + " and the digest of each input file that was given, in the order -source, -intxt, -inR, -infeat, -inTF, -genes, then the column names", () -> {
+            String want = "outcome\t" + outcome + "\nsamples_per_cell\t" + (Arrays.asList(more).contains("-nsamp") ? more[Arrays.asList(more).indexOf("-nsamp") + 1] : "4") + "\ncriteria_passed_by\tnone\n" + settings + "\n";
+            for (String i : INPUTS) if (given(i, crits, more) != null) want += "sha256_" + i + "\t" + sha(new File(given(i, crits, more))) + "\n";
+            want += COLUMNS;
+            String got = "" + r.report();
+            return got.startsWith(want) && !got.contains("/") && !got.contains("expr_main") && !got.contains("null_") ? null : got + " in place of " + want;
+        });
+    }
+
+    static void lines() throws Exception {
+        System.out.println("== 3. The settings in the redraw report (issue 149) ==");
+        String sizes = "gene_sizes\t3,4,5,6\nexperiment_sizes\t3,4,5,6\n";
+        headIs(makeNull(jar, "report-plain", "MSER_FEMR"), "ok", "table_form\t1\ncriteria\tMSER,FEMR\n" + sizes + "abs\t0,0,0\nfrxnsign\tfalse\npath\tunchunked", "MSER_FEMR");
+        String[] other = {"-abs", "1,0,1", "-frxnsign", "T", "-chunked", "T"};
+        headIs(makeNull(jar, "report-other-settings", "MSER_feat_MAXTF", other), "ok", "table_form\t1\ncriteria\tMSER,feat,MAXTF\n" + sizes + "abs\t1,0,1\nfrxnsign\ttrue\npath\tchunked", "MSER_feat_MAXTF", other);
+        String[] absent = {"-abs", null, "-frxnsign", null, "-genes", null};
+        headIs(makeNull(jar, "report-options-left-out", "MSER", absent), "ok", "table_form\t1\ncriteria\tMSER\n" + sizes + "abs\t0,0,0\nfrxnsign\tfalse\npath\tunchunked", "MSER", absent);
+        headIs(makeNull(jar, "report-joined-label", "MSERMAXTF"), "ok", "table_form\t1\ncriteria\tMSER(MSERMAXTF)\n" + sizes + "abs\t0,0,0\nfrxnsign\tfalse\npath\tunchunked", "MSERMAXTF");
+        String[] failing = {"-inTF", noBlock};
+        final Run failed = makeNull(jar, "report-of-a-failed-run", "MAXTF", failing);
+        headIs(failed, "failed", "table_form\t1\ncriteria\tMAXTF\n" + sizes + "abs\t0,0,0\nfrxnsign\tfalse\npath\tunchunked", "MAXTF", failing);
+        check(failed.label, "the run has status 1", () -> failed.exit == 1 ? null : failed.ending());
+        //the steps from 3 genes are 1, 1, 2, 2: they pass 8, which is then the last size
+        for (final String chunked : new String[]{"F", "T"}) {
+            final Run steps = makeNull(jar, "report-sizes" + (chunked.equals("T") ? "-chunked" : ""), "MSER", "-gmax", "8", "-emax", "11", "-chunked", chunked);
+            check(steps.label, "the two size lists are those that head the table, and not every size of the range", () -> {
+                String[] t = read(tableOf(steps, "MSER", "median")).split("\n");
+                String genes = t[0].trim().replace('\t', ','), exps = "";
+                for (int a = 1; a < t.length; a++) exps += (a == 1 ? "" : ",") + t[a].split("\t")[0];
+                String report = "" + steps.report();
+                return report.contains("\ngene_sizes\t" + genes + "\nexperiment_sizes\t" + exps + "\n") && genes.endsWith("8") && exps.endsWith("11") && genes.split(",").length < 6 && exps.split(",").length < 9
+                        ? null : genes + " and " + exps + " against " + report;
+            });
+        }
+    }
+
+    /* Why InterPolateNulls passes over a file that only some tasks were given: the files of
+       criteria that do not use a TF map, a feature matrix or gene labels are the same with them. */
+    static void unusedInputs() throws Exception {
+        File f11 = new File(scripts, "issue11_score_validation/fixture");
+        for (String chunked : new String[]{"F", "T"}) {
+            final Run with = makeNull(jar, "files-not-used-given" + (chunked.equals("T") ? "-chunked" : ""), "MSER_MEAN_CORR", "-chunked", chunked,
+                    "-inTF", new File(f11, "tf_map.txt").getPath(), "-infeat", new File(f11, "feat_main.txt").getPath());
+            final Run without = makeNull(jar, "files-not-used-absent" + (chunked.equals("T") ? "-chunked" : ""), "MSER_MEAN_CORR", "-chunked", chunked, "-genes", null);
+            check(with.label, "a run of MSER, MEAN and CORR writes, byte for byte, the same files with a TF map, a feature matrix and gene labels as without", () -> {
+                String[] a = new File(with.dir, "tables").list(), b = new File(without.dir, "tables").list();
+                Arrays.sort(a);
+                Arrays.sort(b);
+                if (!with.ok() || !without.ok() || a.length < 12 || !Arrays.equals(a, b)) return with.ending() + ", " + without.ending() + ", " + a.length + " and " + b.length + " files";
+                for (String n : a) if (!Arrays.equals(Files.readAllBytes(new File(with.dir, "tables/" + n).toPath()), Files.readAllBytes(new File(without.dir, "tables/" + n).toPath()))) return n + " differs";
+                return null;
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ 4. InterPolateNulls
+
+    /* A directory of null tasks. Each task is an array: the jar ("new" for the jar under test,
+       "old" for the reference), the seed, the criteria, then options. */
+    static File tasks(String name, String[]... all) throws Exception {
+        File d = new File(work, name);
+        if (!new File(d, "nulls").mkdirs()) throw new IllegalStateException("cannot make " + d);
+        for (String[] t : all) {
+            String[] more = Arrays.copyOfRange(t, 3, t.length);
+            Run r = task(t[0].equals("old") ? referenceJar : jar, name + " task " + t[1], d, new File(d, "nulls/fx_" + t[1]).getPath(), t[1], t[2], null, more);
+            if (r.timedOut || r.exit != 0) throw new IllegalStateException(name + ", task " + t[1] + ": " + r.ending() + ", " + r.stderr);
+        }
+        return d;
+    }
+
+    static File reportFile(File d, String seed, String crits) {
+        return new File(d, "nulls_out/fx_" + seed + "_abs000_redraws_" + crits.replace('_', '-') + "_" + seed + ".txt");
+    }
+
+    static Run average(String theJar, File d, String out, String... more) throws Exception {
+        if (!new File(d, out).mkdirs()) throw new IllegalStateException("cannot make " + out);
+        List<String> cmd = new ArrayList<String>(Arrays.asList(javaBin, "-cp", theJar, "DataMining.InterPolateNulls", "nulls/", out + "/fx_"));
+        cmd.addAll(Arrays.asList(more));
+        return child(d.getName(), d, cmd, null, new File(d, out + ".log"), new File(d, out + ".err"));
+    }
+
+    static List<String> written(File d, String out) {
+        List<String> l = new ArrayList<String>(Arrays.asList(new File(d, out).list()));
+        java.util.Collections.sort(l);
+        return l;
+    }
+
+    static int count(String text, String start) {
+        int n = 0;
+        for (String s : text.split("\n")) if (s.startsWith(start)) n++;
+        return n;
+    }
+
+    static final String SAME = " were made with the same settings: ", NOT_COMPARED = "the settings of the null tasks could not be compared: ",
+            AGAIN = "two kinds of old tables must be made again before they are averaged: chunked ones (-chunked) made before pull request 147, and tables of a TF criterion made before pull request 151 with a map of two or more TFs";
+
+    /* The directory is averaged, and the files are those of the reference jar. says: lines of
+       standard output, each there once. */
+    static Run averaged(final File d, final int files, final String... says) throws Exception {
+        final Run r = average(jar, d, "out"), ref = average(referenceJar, d, "out-reference");
+        System.out.println("RUN " + d.getName() + ": InterPolateNulls, " + r.ending() + ", files " + written(d, "out").size());
+        System.out.println(portable("OBSERVED " + d.getName() + ": " + r.ending() + "; reason: " + r.reason()));
+        check(d.getName(), "the tasks are averaged: status 0, nothing on standard error, " + files + " files, byte for byte those of the reference jar", () -> {
+            if (!r.ok() || !ref.ok()) return r.ending() + ", reference " + ref.ending() + ", " + r.stderr;
+            if (written(d, "out").size() != files || !written(d, "out").equals(written(d, "out-reference"))) return written(d, "out") + " against " + written(d, "out-reference");
+            for (String f : written(d, "out")) if (!Arrays.equals(Files.readAllBytes(new File(d, "out/" + f).toPath()), Files.readAllBytes(new File(d, "out-reference/" + f).toPath()))) return f + " differs";
+            return null;
+        });
+        check(d.getName(), "standard output says, once: " + String.join(" / ", says), () -> {
+            for (String s : says) if (count(r.stdout, s) != 1) return count(r.stdout, s) + " lines that start with: " + s;
+            boolean compared = !says[0].startsWith(NOT_COMPARED);
+            if (compared && (r.stdout.contains(NOT_COMPARED) || r.stdout.contains(AGAIN))) return "it also says that nothing could be compared";
+            int n = 0;
+            for (String s : r.stdout.split("\n")) if (s.contains(SAME)) n++;
+            return n == (compared ? says.length : 0) ? null : n + " lines with settings";
+        });
+        return r;
+    }
+
+    /* The directory is refused: status 2, one failure line, nothing written. things: what the
+       failure line and standard output must say is wrong, all of it, in this order. */
+    static void refused(final File d, final String... things) throws Exception {
+        final Run r = average(jar, d, "out");
+        System.out.println("RUN " + d.getName() + ": InterPolateNulls, " + r.ending() + ", files " + written(d, "out").size());
+        System.out.println(portable("OBSERVED " + d.getName() + ": " + r.ending() + "; reason: " + r.reason()));
+        check(d.getName(), "the tasks are refused: status 2, one failure line, nothing written, and what is wrong is: " + String.join(" / ", things), () -> {
+            if (r.timedOut || r.exit != 2 || !written(d, "out").isEmpty()) return r.ending() + ", files " + written(d, "out");
+            String want = things.length + (things.length == 1 ? " thing is" : " things are") + " wrong with the null tables in nulls/:";
+            for (int a = 0; a < things.length; a++) want += " [" + (a + 1) + "] " + things[a];
+            if (!want.equals(r.reason())) return "" + r.reason();
+            for (int a = 0; a < things.length; a++) if (!r.stdout.contains("\nNOT COMPLETE " + (a + 1) + ": " + things[a] + "\n")) return "standard output does not list " + (a + 1);
+            return r.stdout.contains("\nnothing is written\n") && !r.stdout.contains(SAME) && !r.stdout.contains(NOT_COMPARED) ? null : "standard output says more";
+        });
+    }
+
+    /* a file of the test with another content or another name */
+    static String copy(File from, String name, String find, String put) throws Exception {
+        File to = new File(work, "inputs/" + name);
+        to.getParentFile().mkdirs();
+        String s = read(from);
+        if (find != null && !s.contains(find)) throw new IllegalStateException(from + " does not hold " + find);
+        write(to, find == null ? s : s.replaceFirst(java.util.regex.Pattern.quote(find), java.util.regex.Matcher.quoteReplacement(put)));
+        return to.getPath();
+    }
+
+    static String[] with(String[] task, String... more) {
+        String[] t = Arrays.copyOf(task, task.length + more.length);
+        System.arraycopy(more, 0, t, task.length, more.length);
+        return t;
+    }
+
+    static void averages() throws Exception {
+        System.out.println("== 4. InterPolateNulls averages only tasks made alike (issue 149) ==");
+        final String three = "MSER_feat_MAXTF";
+        File f11 = new File(scripts, "issue11_score_validation/fixture"), featFile = new File(f11, "feat_main.txt"), tfFile = new File(f11, "tf_map.txt");
+        File matrix = new File(fixtures, "expr_main.txt"), rdata = new File(fixtures, "expr_main.Rdata"), genes = new File(fixtures, "expr_main_geneids.txt");
+        String[] one = {"new", "1", three}, second = {"new", "2", three}, third = {"new", "3", three};
+        String settings = "table_form 1; samples_per_cell 4; gene_sizes 3,4,5,6; experiment_sizes 3,4,5,6; abs 0,0,0; frxnsign false; sha256_-source ";
+
+        final File alike = tasks("alike", one, second, third);
+        averaged(alike, 6, "the null tasks of MSER, MAXTF, FEAT" + SAME + settings + sha(new File(minerR)) + "; sha256_-intxt " + sha(matrix) + "; sha256_-inR " + sha(rdata)
+                + "; sha256_-infeat " + sha(featFile) + "; sha256_-inTF " + sha(tfFile) + "; sha256_-genes " + sha(genes));
+        final Run full = average(jar, alike, "out-full", "-prefix", "fx", "-tasks", "3");
+        check("alike", "with -prefix and -tasks, as MAKflow gives them, the result is the same, and the settings are said once", () -> full.ok() && written(alike, "out-full").equals(written(alike, "out")) && full.stdout.split(SAME, -1).length == 2 ? null : full.ending() + ", " + full.stderr);
+
+        //one setting differs, in one task of three
+        final String all = "the null tasks of MSER, MAXTF, FEAT differ in ";
+        refused(tasks("differ-samples", one, with(second, "-nsamp", "5"), third), all + "samples_per_cell: 4 for the seeds 1, 3 and 5 for seed 2");
+        refused(tasks("differ-samples-three-values", one, with(second, "-nsamp", "5"), with(third, "-nsamp", "6")), all + "samples_per_cell: 4 for seed 1 and 5 for seed 2 and 6 for seed 3");
+        refused(tasks("differ-abs", new String[]{"new", "1", "feat_MAXTF"}, new String[]{"new", "2", "feat_MAXTF", "-abs", "1,0,0"}), "the null tasks of MAXTF, FEAT differ in abs: 0,0,0 for seed 1 and 1,0,0 for seed 2");
+        refused(tasks("differ-abs-MSER", one, with(second, "-abs", "T")), all + "abs: 0,0,0 for seed 1 and 1,1,1 for seed 2");
+        refused(tasks("differ-frxnsign", one, second, with(third, "-frxnsign", "T")), all + "frxnsign: false for the seeds 1-2 and true for seed 3");
+        //a vector criterion is sampled at the largest experiment size, which its table does not name
+        refused(tasks("differ-experiment-sizes", new String[]{"new", "1", "feat_MAXTF"}, new String[]{"new", "2", "feat_MAXTF", "-emax", "7"}),
+                "the null tasks of MAXTF, FEAT differ in experiment_sizes: 3,4,5,6 for seed 1 and 3,4,5,7 for seed 2");
+        File sizes = tasks("differ-gene-sizes", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"}, new String[]{"new", "3", "MSER", "-gmin", "4", "-gmax", "7"});
+        refused(sizes, "the null tasks of MSER differ in gene_sizes: 3,4,5,6 for the seeds 1-2 and 4,5,6,7 for seed 3",
+                otherSizes(sizes, "median"), otherSizes(sizes, "0.5IQR"));
+
+        //another content, for each input file
+        Map<String, String> changed = new LinkedHashMap<String, String>();
+        changed.put("-source", copy(new File(minerR), "changed/Miner.R", null, null));
+        write(new File(changed.get("-source")), read(new File(minerR)) + "\n#one more line\n");
+        changed.put("-intxt", copy(matrix, "changed/expr.txt", "3.873", "3.874"));
+        //the same data, saved without compression: the content of the file is what is compared
+        File plain = new File(work, "inputs/changed/expr.Rdata");
+        try (java.io.InputStream in = new java.util.zip.GZIPInputStream(Files.newInputStream(rdata.toPath()))) {
+            Files.copy(in, plain.toPath());
+        }
+        changed.put("-inR", plain.getPath());
+        changed.put("-infeat", copy(featFile, "changed/feat.txt", "1", "0"));
+        changed.put("-inTF", copy(tfFile, "changed/tf.txt", "0.7", "0.6"));
+        changed.put("-genes", copy(genes, "changed/genes.txt", null, null));
+        write(new File(changed.get("-genes")), read(genes) + "\n");
+        for (String option : INPUTS)
+            refused(tasks("differ-content" + option, one, with(second, option, changed.get(option)), third),
+                    all + "sha256_" + option + ": " + sha(new File(given(option, three))) + " for the seeds 1, 3 and " + sha(new File(changed.get(option))) + " for seed 2");
+        //a file that a run must have, taken out of one report
+        File lacks = tasks("differ-no-digest-of-the-matrix", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
+        write(reportFile(lacks, "2", "MSER"), read(reportFile(lacks, "2", "MSER")).replaceFirst("sha256_-intxt\t.*\n", ""));
+        refused(lacks, "the null tasks of MSER differ in sha256_-intxt: " + sha(matrix) + " for seed 1 and none for seed 2");
+        refused(tasks("differ-joined-label", new String[]{"new", "1", "MSER", "-inTF", tfFile.getPath()}, new String[]{"new", "2", "MSERMAXTF"}),
+                "the null tasks of MSER differ in the label the criterion was given by: MSER for seed 1 and MSERMAXTF for seed 2");
+        //no jar writes another form yet: the line of one report is changed
+        File form = tasks("differ-form", one, second);
+        if (reportFile(form, "2", three).isFile()) write(reportFile(form, "2", three), read(reportFile(form, "2", three)).replace("table_form\t1\n", "table_form\t2\n"));
+        refused(form, all + "table_form: 1 for seed 1 and 2 for seed 2");
+        refused(tasks("differ-two-settings", one, with(second, "-nsamp", "5", "-frxnsign", "T")), all + "samples_per_cell: 4 for seed 1 and 5 for seed 2", all + "frxnsign: false for seed 1 and true for seed 2");
+
+        //what may differ
+        averaged(tasks("chunked-with-unchunked", one, with(second, "-chunked", "T"), third), 6, "the null tasks of MSER, MAXTF, FEAT" + SAME + settings);
+        averaged(tasks("other-criteria-besides", new String[]{"new", "1", "MSER_FEMR"}, new String[]{"new", "2", "CORR_MSER"}), 6, "the null tasks of MSER, FEMR, CORR" + SAME + settings);
+        averaged(tasks("a-criterion-besides-that-needs-other-files", one, new String[]{"new", "2", "MSER", "-genes", null}, third), 6,
+                "the null tasks of MSER" + SAME + settings + sha(new File(minerR)) + "; sha256_-intxt " + sha(matrix) + "; sha256_-inR " + sha(rdata) + "; sha256_-infeat " + sha(featFile)
+                        + " (given to the seeds 1, 3); sha256_-inTF " + sha(tfFile) + " (given to the seeds 1, 3); sha256_-genes " + sha(genes) + " (given to the seeds 1, 3)",
+                "the null tasks of MAXTF, FEAT" + SAME + settings);
+        //two maps are compared, also for a criterion that does not use them
+        refused(tasks("differ-two-maps-besides", new String[]{"new", "1", "MSER", "-inTF", tfFile.getPath()}, new String[]{"new", "2", "MSER"}, new String[]{"new", "3", "MSER", "-inTF", changed.get("-inTF")}),
+                "the null tasks of MSER differ in sha256_-inTF: " + sha(tfFile) + " for seed 1 and " + sha(new File(changed.get("-inTF"))) + " for seed 3");
+        //each criterion's table finds its report, whatever the case of its label
+        averaged(tasks("every-criterion-at-once", new String[]{"new", "1", EVERY}, new String[]{"new", "2", EVERY}), 42,
+                "the null tasks of MSER, MSE, MSEC, MADR, KENDALLR, KENDALLC, BINARYR, BINARYC, FEMR, FEMC, MEAN, MEDCMEAN, MEDRMEAN, MAXTF, FEAT, CORR, CORC, EUCR, EUCC, SPEARMANR, SPEARMANC" + SAME + settings);
+        String[] renamed = {"-source", copy(new File(minerR), "renamed/methods.R", null, null), "-intxt", copy(matrix, "renamed/a.txt", null, null), "-inR", new File(work, "inputs/renamed/b.Rdata").getPath(),
+                "-infeat", copy(featFile, "renamed/c.txt", null, null), "-inTF", copy(tfFile, "renamed/d.txt", null, null), "-genes", copy(genes, "renamed/e.txt", null, null)};
+        Files.copy(rdata.toPath(), new File(renamed[5]).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        averaged(tasks("same-content-under-other-names", one, with(second, renamed), third), 6, "the null tasks of MSER, MAXTF, FEAT" + SAME + settings);
+        //Two criteria that are not averaged together may have other settings. The two runs of
+        //seed 1 each have a report, and each criterion is compared by the report that names it.
+        averaged(tasks("two-criteria-each-with-its-settings", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"}, new String[]{"new", "1", "FEMR", "-nsamp", "5"}, new String[]{"new", "2", "FEMR", "-nsamp", "5"}), 4,
+                "the null tasks of MSER" + SAME + settings, "the null tasks of FEMR" + SAME + settings.replace("cell 4", "cell 5"));
+
+        //a table that the report of its seed does not name
+        File stray = tasks("table-of-another-run", new String[]{"new", "1", "MSER_FEMR"}, new String[]{"new", "2", "MSER_FEMR"});
+        File strayReport = reportFile(stray, "2", "MSER_FEMR");
+        if (read(strayReport).contains("criteria\tMSER,FEMR\n")) write(strayReport, read(strayReport).replace("criteria\tMSER,FEMR\n", "criteria\tMSER\n"));
+        refused(stray, "there are tables of FEMR for seed 2, and no redraw report of that seed names the criterion");
+
+        //reports from before
+        String mixed = " do not say how the tasks were made, and those of ", tail = " do: null tasks from before MakeNull recorded its settings cannot be averaged with later ones";
+        refused(tasks("mix-with-an-old-report", one, new String[]{"old", "2", three}, third), "the redraw reports of seed 2" + mixed + "the seeds 1, 3" + tail);
+        averaged(tasks("old-reports-only", new String[]{"old", "1", three}, new String[]{"old", "2", three}), 6, NOT_COMPARED + "their redraw reports are from before MakeNull recorded them", AGAIN);
+        for (String what : new String[]{"no-reports-directory", "empty-reports-directory"}) {
+            File none = tasks(what, one, second);
+            for (File f : new File(none, "nulls_out").listFiles()) f.delete();
+            if (what.startsWith("no-")) new File(none, "nulls_out").delete();
+            averaged(none, 6, NOT_COMPARED + "there is no redraw report", AGAIN);
+        }
+        //the length and the characters of a value from a report
+        File odd = tasks("a-long-value-with-a-semicolon", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
+        StringBuilder longValue = new StringBuilder("0;0;");
+        while (longValue.length() < 1000) longValue.append("x");
+        write(reportFile(odd, "2", "MSER"), read(reportFile(odd, "2", "MSER")).replace("abs\t0,0,0\n", "abs\t" + longValue + "\n"));
+        final Run oddRun = average(jar, odd, "out");
+        check("a-long-value-with-a-semicolon", "the value is shown cut after 200 characters, and the failure line keeps its nine fields", () ->
+                oddRun.exit == 2 && oddRun.reason() != null && oddRun.reason().endsWith("differ in abs: 0,0,0 for seed 1 and 0,0," + longValue.substring(4, 200) + "... for seed 2") ? null : oddRun.ending() + ", " + oddRun.reason());
+    }
+
+    static String otherSizes(File d, String kind) {
+        String first = null;
+        for (String n : new File(d, "nulls").list()) if (first == null && n.matches("fx_[12]_.*_MSER_.*_[12]\\.txt") && n.contains("_median_")) first = n;
+        return "the table fx_3_abs000_expr_MSER_" + kind + "_3.txt has other sizes than most tables of MSER, such as " + first;
+    }
+
+    // ------------------------------------------------------------------ 5. MAKflow
+
+    static Run makflow(File flow, String ws, int start, int stop) throws Exception {
+        File p = new File(flow, "parameters-" + ws + "-" + start + ".txt");
+        write(p, "R = " + minerR + "\nstart = " + start + "\nstop = " + stop + "\ndata = expr_main.txt\ncrit = MSER_FEMR\nlocalpath = " + flow.getPath() + "/\nworkspace = " + ws
+                + "\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n");
+        return child("makflow " + ws, new File(flow, ws), Arrays.asList(javaBin, "DataMining.MAKflow", "-parameters", p.getPath()), flowEnv(), new File(flow, ws + "-" + start + ".out"), new File(flow, ws + "-" + start + ".err"));
+    }
+
+    static Map<String, String> flowEnv() {
+        Map<String, String> env = new TreeMap<String, String>();
+        env.put("CLASSPATH", jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
+        //no R on the path: level 5, where it starts, smooths nothing
+        env.put("PATH", new File(javaBin).getParent() + ":/usr/bin:/bin");
+        env.put("JAVA_TOOL_OPTIONS", "-Djava.library.path=" + jriDir + (nativeFlag ? " --enable-native-access=ALL-UNNAMED" : ""));
+        return env;
+    }
+
+    static void flow() throws Exception {
+        System.out.println("== 5. A refusal in MAKflow, level 4 ==");
+        for (final String ws : new String[]{"tasks-alike", "one-task-with-5-samples"}) {
+            final File flow = new File(work, "makflow"), w = new File(flow, ws);
+            if (!new File(w, "level1.1").mkdirs()) throw new IllegalStateException("cannot make " + w);
+            for (String n : new String[]{"expr_main.Rdata", "expr_main_geneids.txt", "expr_main_expids.txt"}) Files.copy(new File(fixtures, n).toPath(), new File(w, "level1.1/" + n).toPath());
+            Files.copy(new File(fixtures, "expr_main.txt").toPath(), new File(w, "expr_main.txt").toPath());
+            Run two = makflow(flow, ws, 2, 2);
+            File file = new File(w, "level2.0/expr_main_make_nulls.tasks");
+            if (!file.isFile()) throw new IllegalStateException("MAKflow wrote no task file: " + two.ending());
+            String[] lines = read(file).split("\n");
+            if (ws.startsWith("one")) {
+                //the third task, made again by hand with another number of samples
+                if (!lines[2].contains(" -nsamp 4 ")) throw new IllegalStateException("the task has no -nsamp 4: " + lines[2]);
+                lines[2] = lines[2].replace(" -nsamp 4 ", " -nsamp 5 ");
+                write(file, String.join("\n", lines) + "\n");
+            }
+            Run made = child("the tasks of " + ws, w, Arrays.asList("bash", file.getPath()), flowEnv(), new File(flow, ws + "-tasks.out"), new File(flow, ws + "-tasks.err"));
+            final Run four = makflow(flow, ws, 4, 5);
+            final File said = new File(w, "level4.1/InterPolateNulls.out");
+            int raw = 0;
+            for (String n : new File(w, "level4.1").list()) if (n.endsWith("_raw.txt")) raw++;
+            final int averages = raw;
+            System.out.println("RUN makflow " + ws + ": the three tasks " + made.ending() + ", MAKflow from level 4 " + four.ending() + ", averaged tables " + averages);
+            if (ws.startsWith("one"))
+                check("makflow " + ws, "MAKflow ends with status 1 at level 4 and names the file with the output of InterPolateNulls, which has the failure line with the setting and the seeds; no table is written and level 5 does not start", () ->
+                        four.exit == 1 && four.stdout.contains("ERROR: InterPolateNulls ended with status 2 ") && !four.stdout.contains("LEVEL 5") && averages == 0
+                                && read(said).contains("; reason=1 thing is wrong with the null tables in level2.1/files_of_interest/: [1] the null tasks of MSER, FEMR differ in samples_per_cell: 4 for the seeds 1-2 and 5 for seed 3; ") ? null : four.ending() + ", averaged tables " + averages);
+            else
+                check("makflow " + ws, "level 4 is completed, with the four averaged tables, and the output of InterPolateNulls says the settings once", () ->
+                        four.exit == 0 && four.stdout.contains("LEVEL 4 COMPLETED") && averages == 4 && count(read(said), "the null tasks of MSER, FEMR" + SAME) == 1 ? null : four.ending() + ", averaged tables " + averages);
+        }
     }
 }

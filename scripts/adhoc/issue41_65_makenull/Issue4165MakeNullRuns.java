@@ -1496,8 +1496,21 @@ public class Issue4165MakeNullRuns {
         return String.format(java.util.Locale.ROOT, "%.4f", (double) redraws / (double) (nsamp + redraws));
     }
 
+    /*The lines of the report with the settings of the run (issue 149), between the criteria
+    that were passed by and the column names. The tests of that issue check their values.*/
+    static final java.util.regex.Pattern SETTINGS = java.util.regex.Pattern.compile("table_form\t1\ncriteria\t[^\t\n]+\ngene_sizes\t[0-9]+(,[0-9]+)*\nexperiment_sizes\t[0-9]+(,[0-9]+)*\n"
+            + "abs\t[01],[01],[01]\nfrxnsign\t(true|false)\npath\t(un)?chunked\n(sha256_-(source|intxt|inR|infeat|inTF|genes)\t[0-9a-f]{64}\n){3,6}");
+
+    /*The lines of a report without those of the settings; null when it does not have them, in
+    their order and in their place.*/
+    static String[] withoutSettings(String text) {
+        int start = text.indexOf("\ntable_form\t") + 1, end = text.indexOf("\n" + HEADER + "\n") + 1;
+        if (start == 0 || end < start || !SETTINGS.matcher(text.substring(start, end)).matches()) return null;
+        return (text.substring(0, start) + text.substring(end)).split("\n");
+    }
+
     /*The report: the outcome, the samples for a cell, the criteria that were passed by, the
-    column names, and exactly the given rows. A row is given without its share of dropped
+    settings of the run, the column names, and exactly the given rows. A row is given without its share of dropped
     draws, which is worked out here from its two counts and the samples of the run and is
     expected before the last column. A row given with ! in front is that of the cell in which
     a failed run stopped sampling, where the report says incomplete (issue 122). A row that has a * holds R's error text there: it starts
@@ -1518,8 +1531,8 @@ public class Issue4165MakeNullRuns {
                 if (r.wrote() == null) return "no report, or more than one, in the _out directory: " + r.filesIn("tables_out");
                 String text = read(r.wrote());
                 if (!text.endsWith("\n")) return "the last line is not ended";
-                String[] lines = text.split("\n");
-                if (lines.length != rows.length + 4) return text;
+                String[] lines = withoutSettings(text);
+                if (lines == null || lines.length != rows.length + 4) return text;
                 if (!lines[0].equals("outcome\t" + outcome) || !lines[1].equals("samples_per_cell\t" + r.nsamp) ||
                         !lines[2].equals("criteria_passed_by\t" + passedBy) || !lines[3].equals(HEADER)) return text;
                 for (int a = 0; a < rows.length; a++) {

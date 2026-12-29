@@ -624,8 +624,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         reportIs(share, "ok", new String[]{"MSER\t3\t3\t20\t0\t*" + INJECTED});
         check(share, "the report gives 10 samples for a cell on its second line, and the row of the cell gives the share 0.6667, which is 20 of 30 draws", new Test() {
             public String run() throws Exception {
-                String[] lines = read(share.wrote()).split("\n");
-                return lines.length == 5 && lines[1].equals("samples_per_cell\t10") && lines[4].startsWith("MSER\t3\t3\t20\t0\t0.6667\t") ? null : Arrays.asList(lines).toString();
+                String[] lines = withoutSettings(read(share.wrote()));
+                return lines != null && lines.length == 5 && lines[1].equals("samples_per_cell\t10") && lines[4].startsWith("MSER\t3\t3\t20\t0\t0.6667\t") ? null : Arrays.asList(lines).toString();
             }
         });
         //the limit is still twenty redraws for a cell, whatever the number of samples
@@ -638,8 +638,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         reportIs(over, "failed", new String[]{"!MSER\t3\t3\t20\t0\t*" + INJECTED});
         check(over, "the row of the cell in which the run stopped sampling has the word incomplete where a completed cell has its share", new Test() {
             public String run() throws Exception {
-                String[] lines = read(over.wrote()).split("\n");
-                return lines.length == 5 && lines[4].startsWith("MSER\t3\t3\t20\t0\tincomplete\t") ? null : Arrays.asList(lines).toString();
+                String[] lines = withoutSettings(read(over.wrote()));
+                return lines != null && lines.length == 5 && lines[4].startsWith("MSER\t3\t3\t20\t0\tincomplete\t") ? null : Arrays.asList(lines).toString();
             }
         });
         //a failed run whose failure comes after sampling keeps the number: one redraw in the
@@ -649,8 +649,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         check(later, "a run that fails in a summary, after the sampling of the cell, ends with exit 1 and its row keeps the share 0.0909, which is 1 of 11 draws", new Test() {
             public String run() throws Exception {
                 if (!later.endedByItself || later.exit != 1 || later.wrote() == null) return ending(later);
-                String[] lines = read(later.wrote()).split("\n");
-                return lines.length == 5 && lines[0].equals("outcome\tfailed") && lines[4].startsWith("MSER\t3\t3\t0\t1\t0.0909\t") ? null : Arrays.asList(lines).toString();
+                String[] lines = withoutSettings(read(later.wrote()));
+                return lines != null && lines.length == 5 && lines[0].equals("outcome\tfailed") && lines[4].startsWith("MSER\t3\t3\t0\t1\t0.0909\t") ? null : Arrays.asList(lines).toString();
             }
         });
 

@@ -173,6 +173,17 @@ public class MakeNull extends Program {
 
     boolean[] neednull;
 
+    /*The number of the form of the tables, which the redraw report records and InterPolateNulls
+    compares. It is raised by one when what a table holds changes: its layout, or the rule of
+    a score. Tables of two forms are never averaged together.*/
+    final static int TABLE_FORM = 1;
+    /*The names of the settings in the redraw report. The digest of an input file has the name
+    INPUT_DIGEST and the option after it.*/
+    final static String FORM_LINE = "table_form", SAMPLES_LINE = "samples_per_cell", CRITERIA_LINE = "criteria",
+            GENES_LINE = "gene_sizes", EXPS_LINE = "experiment_sizes", ABS_LINE = "abs", FRXNSIGN_LINE = "frxnsign",
+            PATH_LINE = "path", INPUT_DIGEST = "sha256_";
+    /*The options that name an input file, in the order they are checked.*/
+    final static String[] INPUT_OPTIONS = {"-source", "-intxt", "-inR", "-infeat", "-inTF", "-genes"};
     /*The redraws a table cell may have at least, whatever its number of samples. A cell is one
     criterion at one gene size and one experiment size. The limit of a cell is the larger of
     this and the number of samples (redrawLimit); a cell in which no sample has a score yet
@@ -226,6 +237,8 @@ public class MakeNull extends Program {
     ArrayList passedBy = new ArrayList();
     /*The labels as -crits gave them. AssignCrit shortens some.*/
     String[] givenLabels;
+    /*For each input file that was given: the option and the SHA-256 digest of its content.*/
+    LinkedHashMap<String, String> inputDigests = new LinkedHashMap<String, String>();
 
 
     /**
@@ -413,14 +426,15 @@ public class MakeNull extends Program {
     }
 
     /**
-     * The redraw report of the run. Four lines head it: the outcome; the number of samples for
-     * a cell; the criteria that were passed by because their label holds nonull, separated by
-     * commas, or none; and the column names. Then one row for each table cell that had a
+     * The redraw report of the run. It is headed by the outcome; the number of samples for a
+     * cell; the criteria that were passed by because their label holds nonull, separated by
+     * commas, or none; the settings of the run (settingsText); and the column names. Then one
+     * row for each table cell that had a
      * redraw, with the criterion, the gene size, the experiment size, the redraws after a block
      * failure, the redraws after an undefined score, the share of the draws of the cell that
      * were dropped, and the first R error text of the cell: that of a block of the cell that R
      * raised an error for, or that of the failure that ended the run in the cell
-     * (recordFailureError). A run with no redraw has the four first lines.
+     * (recordFailureError). A run with no redraw has no row.
      * <p/>
      * The share is the redraws of the row over the samples for a cell plus those redraws: every
      * redraw is one dropped draw, and a cell is complete when it has its samples. It has four
@@ -435,11 +449,12 @@ public class MakeNull extends Program {
     private String reportText(String outcome) {
         StringBuffer text = new StringBuffer();
         text.append("outcome\t" + outcome + "\n");
-        text.append("samples_per_cell\t" + num_samples + "\n");
+        text.append(SAMPLES_LINE + "\t" + num_samples + "\n");
         String passed = "";
         for (int a = 0; a < passedBy.size(); a++)
             passed += (a == 0 ? "" : ",") + passedBy.get(a);
         text.append("criteria_passed_by\t" + (passedBy.size() == 0 ? "none" : passed) + "\n");
+        text.append(settingsText());
         text.append("criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error\n");
         for (int a = 0; a < redrawCells.size(); a++) {
             String cell = (String) redrawCells.get(a);
@@ -456,6 +471,40 @@ public class MakeNull extends Program {
                     "\t" + share + "\t" + (rerror == null ? "none" : rerror) + "\n");
         }
         return text.toString();
+    }
+
+    /**
+     * The settings of the run, for its report: what decides which values its tables hold, apart
+     * from the number of samples and the seed. InterPolateNulls averages the tables of tasks
+     * only when these agree. One line each, a name, a tab and the value:
+     * - table_form: TABLE_FORM;
+     * - criteria: the criteria of the run, separated by commas, by the labels its tables are
+     * named with. AssignCrit takes MAXTF out of a label that joins it to another criterion, so
+     * the table of MSERMAXTF is named MSER: such a label has the one given after it in brackets;
+     * - gene_sizes and experiment_sizes: the sizes the run used, which are those that head its
+     * tables, and not the text of the options;
+     * - abs: the three values that are used, separated by commas; frxnsign: true or false;
+     * - path: chunked or unchunked. It is recorded only: both draw from one distribution;
+     * - sha256_ and an option: the digest of the content of the file that option gave, for each
+     * input file. There is no path and no file name in the report.
+     *
+     * @return the lines
+     */
+    private String settingsText() {
+        String criteria = "";
+        for (int a = 0; a < SELECT_CRIT_LABELS.length; a++)
+            criteria += (a == 0 ? "" : ",") + SELECT_CRIT_LABELS[a] +
+                    (givenLabels[a].equals(SELECT_CRIT_LABELS[a]) ? "" : "(" + givenLabels[a] + ")");
+        String text = FORM_LINE + "\t" + TABLE_FORM + "\n" +
+                CRITERIA_LINE + "\t" + criteria + "\n" +
+                GENES_LINE + "\t" + MoreArray.toString(genesteps_ind, ",") + "\n" +
+                EXPS_LINE + "\t" + MoreArray.toString(expsteps_ind, ",") + "\n" +
+                ABS_LINE + "\t" + MoreArray.toString(use_abs, ",") + "\n" +
+                FRXNSIGN_LINE + "\t" + useFrxnSign + "\n" +
+                PATH_LINE + "\t" + (chunked ? "chunked" : "unchunked") + "\n";
+        for (Map.Entry<String, String> input : inputDigests.entrySet())
+            text += INPUT_DIGEST + input.getKey() + "\t" + input.getValue() + "\n";
+        return text;
     }
 
     /**
@@ -1195,12 +1244,12 @@ public class MakeNull extends Program {
         System.out.println("init g " + genemin + "\t" + genemax);
         System.out.println("init e " + expmin + "\t" + expmax);
 
-        inputFile("-source");
-        inputFile("-intxt");
-        inputFile("-inR");
-        inputFile("-infeat");
-        inputFile("-inTF");
-        inputFile("-genes");
+        for (int i = 0; i < INPUT_OPTIONS.length; i++)
+            inputFile(INPUT_OPTIONS[i]);
+        //every file that was given is read, whatever the criteria, so each is recorded
+        for (int i = 0; i < INPUT_OPTIONS.length; i++)
+            if (options.get(INPUT_OPTIONS[i]) != null)
+                inputDigests.put(INPUT_OPTIONS[i], inputDigest(INPUT_OPTIONS[i]));
 
         if (options.get("-inTF") != null) {
             String path = (String) options.get("-inTF");
@@ -1345,6 +1394,32 @@ public class MakeNull extends Program {
             throw badInput(option + " " + path + ": it is not a regular file", null);
         if (!f.canRead())
             throw badInput(option + " " + path + ": the file cannot be read", null);
+    }
+
+    /**
+     * @param option an option that gave an input file, which inputFile has checked
+     * @return the SHA-256 digest of the content of the file, 64 hexadecimal digits. It is taken
+     *         at start-up, just before the file is read for the run.
+     */
+    private String inputDigest(String option) {
+        String path = (String) options.get(option);
+        try {
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            java.io.InputStream in = new java.io.FileInputStream(path);
+            try {
+                byte[] part = new byte[1 << 16];
+                for (int n = in.read(part); n != -1; n = in.read(part))
+                    sha.update(part, 0, n);
+            } finally {
+                in.close();
+            }
+            String hex = "";
+            for (byte b : sha.digest())
+                hex += Integer.toHexString(0x100 + (b & 0xff)).substring(1);
+            return hex;
+        } catch (Exception e) {
+            throw badInput(option + " " + path + ": the file cannot be read: " + MinerFailure.describe(e), e);
+        }
     }
 
     /**
