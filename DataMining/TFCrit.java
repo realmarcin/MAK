@@ -2,7 +2,6 @@ package DataMining;
 
 import mathy.SimpleMatrix;
 import mathy.stat;
-import util.MoreArray;
 import util.StringUtil;
 
 import java.util.ArrayList;
@@ -10,9 +9,17 @@ import java.util.ArrayList;
 /**
  * The TF criterion of a block of genes, from a map of TF ranks.
  * <p/>
+ * The score of a block is 1 minus the mean of the two smallest mean ranks of a TF over its
+ * genes: the mean of its top two TFs, ties included. A map of two or more TFs needs two of
+ * them with a mean rank for the block; a map of one TF gives 1 minus that mean.
+ * <p/>
  * Neither method ends the process, and neither returns a number that stands in for a score
  * that could not be computed. What cannot be looked up is thrown; a score that cannot be
  * computed is undefined, which rank() says with its reason and getTF8merRank with NaN.
+ * <p/>
+ * A limit: where the map has empty cells, the number of TFs that have a mean rank differs
+ * from block to block, so one block chooses its two smallest among more TFs than another.
+ * The null of the criterion is taken by the number of genes only, not by that number.
  * <p/>
  * User: marcin
  * Date: Oct 20, 2010
@@ -36,7 +43,9 @@ public class TFCrit {
         public final String undefined;
         /**
          * The columns of the map, counted from 0, whose mean ranks took the places, in the
-         * order of the places. Empty when the score is undefined.
+         * order of the places: two columns, or the one column of a map of one TF. Where two
+         * TFs have the same mean, the one in the earlier column comes first. Empty when the
+         * score is undefined.
          */
         public final int[] tfs;
         /**
@@ -60,21 +69,33 @@ public class TFCrit {
      * <p/>
      * Based on McCord et al.
      * 8mer binding ranks for 131 yeast TFs
-     * Considers the top 2 TFs
+     * Considers the top 2 TFs, ties included
      * <p/>
      * The rows of the map are genes and its columns are TFs. For every TF the mean rank over
      * the genes of the block that are in the map is taken; a cell that is no number is left
-     * out of its mean. A TF with no value for any of those genes has no mean: it is left out,
-     * in whatever column of the map it stands, and the score is that of the map without it.
-     * The first place is the smallest mean. The second place is the smallest mean that is
-     * left when every TF with the mean of the first place is taken away. The score is 1 minus
-     * the mean of the places that exist: with one TF, or with every TF at one mean m, there
-     * is no second place and the score is 1 - m.
+     * out of its mean. A TF with no value for any of those genes has no mean, and neither has
+     * one whose ranks for them hold both infinities: it takes no place, in whatever column of
+     * the map it stands.
+     * <p/>
+     * The two places are the two smallest means, ties included: the first place is the
+     * smallest mean, and the second is the smallest mean of the other TFs, whether or not it
+     * equals the first. Of TFs with the same mean the one in the earlier column takes the
+     * place. The score is 1 minus the mean of the two places, so two TFs at one mean m give
+     * 1 - m, a small change of a rank makes a small change of the score, and a better rank
+     * never lowers it.
+     * <p/>
+     * The number of columns of the map decides how many places there are, not the number of
+     * TFs that have a mean for the block. A map of two or more TFs has two places and needs
+     * two TFs with a mean. A map of one TF has one place, and the score is 1 minus that mean.
      * <p/>
      * The score is undefined, and no number is given for it, when
      * - none of the genes of the block is in the map, or
-     * - no TF has a value for any of its genes that are in the map, or
-     * - the result is not a finite number, as with an infinite rank among the smallest means.
+     * - no TF has a mean for its genes that are in the map, or
+     * - the map has two or more TFs and one of them only has a mean for those genes, or
+     * - the result is not a finite number, as with an infinite rank in one of the places.
+     * <p/>
+     * A limit: with empty cells in the map the number of TFs that have a mean differs by
+     * block, so the two smallest are chosen among more TFs for one block than for another.
      * <p/>
      * What cannot be looked up is thrown as an IllegalArgumentException that says what is
      * missing: no genes, no gene labels, a gene of the block outside the labels or without a
@@ -123,50 +144,39 @@ public class TFCrit {
         //data is rank-based so looking for minimum values
         //mean values for TFs across that gene set
         double[] all = stat.arraySampAvg(data);
-        //A TF with no value for any gene of the block has no mean rank and takes no place. It is
-        //left out before the places are found, in whatever column it stands, so the score is
-        //that of the map without it. With a value for every TF the means are searched as they are.
+        //A TF with no value for any gene of the block has no mean rank and takes no place, in
+        //whatever column it stands.
         int valued = 0;
         for (int i = 0; i < all.length; i++)
             if (!Double.isNaN(all[i]))
                 valued++;
         if (valued == 0)
             return new Rank(Double.NaN, "no TF of the map has a value for any of the " + data.size() + " genes of the block that are in it", new int[0], data.size(), notfound);
-        double[] avg = all;
-        if (valued < all.length) {
-            avg = new double[valued];
-            int k = 0;
-            for (int i = 0; i < all.length; i++)
-                if (!Double.isNaN(all[i]))
-                    avg[k++] = all[i];
-        }
-        double[] minranks = new double[MAX_NUM_TF];
-        int places = 1;
-        //find min value
-        minranks[0] = stat.findMin(avg);
-        for (int i = 1; i < MAX_NUM_TF; i++) {
-            //remove previous value from consideration (only valid for case = 2)
-            int index = MoreArray.getArrayInd(avg, minranks[i - 1]);
-            while (index != -1) {
-                avg = MoreArray.remove(avg, index);
-                index = MoreArray.getArrayInd(avg, minranks[i - 1]);
-            }
-            if (avg.length == 0) {
-                if (debug)
-                    System.out.println("all TF ranks removed");
-                break;
-            }
-            minranks[i] = stat.findMin(avg);
-            places++;
-        }
+        //The columns of the map decide how many places there are: two in a map of two or more
+        //TFs, one in a map of one TF. A map with two places needs two TFs with a mean. A score
+        //from one place is not on the scale of a score from two, so none is given.
+        int places = Math.min(MAX_NUM_TF, all.length);
+        if (valued < places)
+            return new Rank(Double.NaN, "only 1 of the " + all.length + " TFs of the map has a mean rank over the " + data.size() +
+                    " genes of the block that are in it, and the score takes the two smallest", new int[0], data.size(), notfound);
 
-        //the mean over the places that exist; no 0 stands in for a place that does not
-        double[] exist = minranks;
-        if (places < MAX_NUM_TF) {
-            exist = new double[places];
-            System.arraycopy(minranks, 0, exist, 0, places);
+        //The places, by column: the smallest mean, then the smallest mean of the other TFs,
+        //whether or not it equals the first. A mean takes a place from another only when it is
+        //smaller, so of TFs with the same mean the one in the earlier column comes first.
+        int first = -1, second = -1;
+        for (int i = 0; i < all.length; i++) {
+            if (Double.isNaN(all[i]))
+                continue;
+            if (first == -1 || all[i] < all[first]) {
+                second = first;
+                first = i;
+            } else if (second == -1 || all[i] < all[second])
+                second = i;
         }
-        double v = 1.0 - stat.avg(exist);
+        double[] minranks = places == 1 ? new double[]{all[first]} : new double[]{all[first], all[second]};
+
+        //1 minus the mean of the places, as before
+        double v = 1.0 - stat.avg(minranks);
         if (Double.isNaN(v) || Double.isInfinite(v)) {
             String ranks = "";
             for (int i = 0; i < places; i++)
@@ -175,19 +185,8 @@ public class TFCrit {
                     new int[0], data.size(), notfound);
         }
 
-        //the TFs of the places, by their columns in the map; a place that is no number has no TF
-        int[] tfs = new int[places];
-        int named = 0;
-        for (int i = 0; i < places; i++) {
-            int column = MoreArray.getArrayInd(all, minranks[i]);
-            if (column != -1)
-                tfs[named++] = column;
-        }
-        if (named < places) {
-            int[] fewer = new int[named];
-            System.arraycopy(tfs, 0, fewer, 0, named);
-            tfs = fewer;
-        }
+        //the TFs of the places, by their columns in the map
+        int[] tfs = places == 1 ? new int[]{first} : new int[]{first, second};
         return new Rank(v, null, tfs, data.size(), notfound);
     }
 
@@ -198,9 +197,10 @@ public class TFCrit {
      * @param TFtargetmap
      * @param gene_labels
      * @param debug
-     * @return the score, or NaN when the score is undefined: none of the genes of the block is
-     *         in the map, or the result is not a finite number. A caller that needs the reason
-     *         calls rank().
+     * @return the score, or NaN when the score is undefined, for any of the causes rank()
+     *         lists: no gene of the block in the map, no TF with a mean, one TF with a mean in
+     *         a map of two or more, or a result that is not a finite number. A caller that
+     *         needs the reason calls rank().
      */
     public final static double getTF8merRank(int[] genes, SimpleMatrix TFtargetmap, String[] gene_labels, boolean debug) {
         return rank(genes, TFtargetmap, gene_labels, debug).value;
@@ -216,8 +216,8 @@ public class TFCrit {
      * @param debug
      * @return a list of the score, a Double, which is NaN when the score is undefined, and
      *         after it the labels of the TFs that took the places, by their columns in the
-     *         map. There are as many labels as there are places: none when the score is
-     *         undefined, one when there is no second place.
+     *         map: two labels, or one for a map of one TF, and none when the score is
+     *         undefined. Two TFs with the same mean are both named, the earlier column first.
      */
     public final static ArrayList getTF8merRankList(int[] genes, SimpleMatrix TFtargetmap, String[] gene_labels, boolean debug) {
         Rank r = rank(genes, TFtargetmap, gene_labels, debug);
