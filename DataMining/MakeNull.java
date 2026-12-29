@@ -178,6 +178,9 @@ public class MakeNull extends Program {
     this and the number of samples (redrawLimit); a cell in which no sample has a score yet
     has this limit alone. The next redraw a cell needs ends the run.*/
     final static int MIN_REDRAW_LIMIT = 20;
+    /*Whether the value of a sample is weighted: always, for every criterion, as in the miners.
+    The mask that goes with it is that of valueMask.*/
+    final static boolean WEIGH_VALUE = true;
     /*The longest file name, in bytes, that the common file systems take.*/
     final static int MAX_FILE_NAME = 255;
     /*The two reasons for a redraw: R raised an error for the block, or its score is undefined.*/
@@ -1678,10 +1681,9 @@ public class MakeNull extends Program {
                         "\tsize exps " + i + "\tgenes " + j + "\t" + label);
             }
 
-            boolean[] passcrits = Criterion.getExprCritTypes(criterion, true,
-                    assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
+            boolean[] passcrits = valueMask(criterion, assignCrit.CRITmean[CRIT_IND] == 1, debug);
             //the weighted full criterion of this sample: its block is scored, or drawn again until one is
-            double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, true);
+            double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits);
             //after a redraw this is the block that was scored
             VBPInitial = scoredBlock;
             double[] critsraw = scoredCrits;
@@ -1703,7 +1705,7 @@ public class MakeNull extends Program {
             int posFull = ValueBlockListMethods.findPosFull(topNlist, fullcrit, MAX_TOPLIST_LEN);
             if (posFull != -1) {
                 ValueBlock VBPInitialblock = new ValueBlock(VBPInitial[0], VBPInitial[1]);
-                VBPInitialblock.updateCrit(critsraw, true, passcrits, debug);
+                VBPInitialblock.updateCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                 if (posFull < topNlist.size() || topNlist.size() == 0) {
                     topNlist.add(posFull, VBPInitialblock);
                 } else if (topNlist.size() < MAX_TOPLIST_LEN)
@@ -1721,6 +1723,22 @@ public class MakeNull extends Program {
     }
 
     /**
+     * The mask of the value of a sample, for the criterion of a table. With WEIGH_VALUE it is
+     * the one rule for that value, on the chunked and on the unchunked path and wherever the
+     * criterion stands in the run: the test for an undefined component, the combined value and
+     * the value in the ranking file all use it. It is the rule of the miners, which score a
+     * block with Criterion.getExprCritTypes and the mean entry set for a criterion with a mean.
+     *
+     * @param c     the criterion
+     * @param mean  whether the label of the criterion holds a mean
+     * @param debug
+     * @return the entries of ValueBlock.computeFullCrit: the seven expression criteria and TF
+     */
+    final static boolean[] valueMask(Criterion c, boolean mean, boolean debug) {
+        return Criterion.getExprCritTypes(c, WEIGH_VALUE, mean, debug);
+    }
+
+    /**
      * Scores one sample of one table cell. A block that R could not score (a block failure) or
      * whose score is undefined is drawn again and counted, up to the limit of the cell over all
      * its samples (redrawLimit); the next redraw the cell needs ends the run. Nothing stands in
@@ -1728,8 +1746,9 @@ public class MakeNull extends Program {
      * <p/>
      * A score is undefined when a component that enters the combined value is not finite, or
      * when the combined value is not finite. The components are tested before they are
-     * combined, because the sum without weights skips a NaN. Which components enter is decided
-     * by the mask and the weighting the value is computed with (undefinedComponent).
+     * combined, because the plain sum of a mask with no entry skips a NaN. Which components
+     * enter is decided by the mask and the weighting the value is computed with
+     * (undefinedComponent).
      * <p/>
      * The block that was scored and its raw criteria are left in scoredBlock and scoredCrits.
      * A redrawn block is not written back to sampleHash, and a block that was not scored never
@@ -1739,11 +1758,10 @@ public class MakeNull extends Program {
      * @param genes     gene size of the cell
      * @param exps      experiment size of the cell
      * @param ns        sample number
-     * @param passcrits the mask the combined value is computed with
-     * @param weigh     whether the combined value is weighted
+     * @param passcrits the mask the combined value is computed with (valueMask)
      * @return the combined value of the block that was scored; it is finite
      */
-    private double scoreSample(int[][] first, int genes, int exps, int ns, boolean[] passcrits, boolean weigh) {
+    private double scoreSample(int[][] first, int genes, int exps, int ns, boolean[] passcrits) {
         atCell(genes, exps);
         atSample = ns;
         randRedraw = null;
@@ -1753,9 +1771,9 @@ public class MakeNull extends Program {
             atCall = null;
             double[] critsraw = scoreAttempt(block);
             if (critsraw != null) {
-                int bad = undefinedComponent(critsraw, passcrits, weigh);
+                int bad = undefinedComponent(critsraw, passcrits, WEIGH_VALUE);
                 if (bad == -1) {
-                    double fullcrit = ValueBlock.computeFullCrit(critsraw, weigh, passcrits, debug);
+                    double fullcrit = ValueBlock.computeFullCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                     if (MinerFailure.finite(fullcrit)) {
                         scoredBlock = block;
                         scoredCrits = critsraw;
@@ -2215,26 +2233,14 @@ public class MakeNull extends Program {
                         //e.printStackTrace();
                     }
 
-                    boolean[] passcrits = null;
-
-                    if (CRIT_IND > 0) {
-                        passcrits = Criterion.getExprCritTypes(criterion, true,
-                                assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
-                    } else {
-                        passcrits = Criterion.getExprCritTypes(criterion, false, false, debug);
-                    }
-
-                    //compute weighted full criterion
-
-                    boolean weigh = true;
-                    if (label1 != null && label1.toLowerCase().contains("Binary".toLowerCase()))
-                        weigh = false;
+                    //the rule of the value, that of the chunked path too
+                    boolean[] passcrits = valueMask(criterion, assignCrit.CRITmean[CRIT_IND] == 1, debug);
 
                     if (debug)
-                        System.out.println("computeCrit " + label1 + "\t" + weigh);
+                        System.out.println("computeCrit " + label1 + "\t" + WEIGH_VALUE);
 
                     //the full criterion of this sample: its block is scored, or drawn again until one is
-                    double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, weigh);
+                    double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits);
                     //after a redraw this is the block that was scored. It is not written back to
                     //sampleHash, which the criteria of the run share.
                     VBPInitial = scoredBlock;
@@ -2253,7 +2259,7 @@ public class MakeNull extends Program {
                     //System.out.println("posFull " + posFull);
                     if (posFull != -1) {
                         ValueBlock VBPInitialblock = new ValueBlock(VBPInitial[0], VBPInitial[1]);
-                        VBPInitialblock.updateCrit(critsraw, true, passcrits, debug);
+                        VBPInitialblock.updateCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                         if (posFull < topNlist.size() || topNlist.size() == 0) {
                             topNlist.add(posFull, VBPInitialblock);
                             //System.out.println("posFull added " + topNlist.size() + "\t" + fullcrit);

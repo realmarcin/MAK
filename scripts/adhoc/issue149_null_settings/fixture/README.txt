@@ -13,3 +13,9 @@ tests with the matrix of 14 genes of the issue 11 tests:
                      no block has a score.
     ../../issue145_tf_places/fixture/tf_map_second_tf_for_one_gene.txt
                      a block has a score only when it holds g05: 78 of 364 blocks of 3 genes.
+
+The value of a sample (issue 148)
+    two_slots.R      an R methods file that sources the real Miner.R and puts values, worked
+                     out from the block, into chosen slots of the raw criteria. No criterion
+                     that can be passed today has a value in two slots that the old rules
+                     combine in two ways, so a stand-in is needed to see them in a whole run.

@@ -110,6 +110,7 @@ public class Issue149NullSettings {
             nativeFlag = !spec.startsWith("1.") && Integer.parseInt(spec) >= 24;
             if (work.exists() || !work.mkdirs()) throw new IllegalStateException("the work directory exists or cannot be made: " + work);
             limit();
+            rule();
             System.out.println("ISSUE149 NULL SETTINGS SUMMARY pass=" + pass + " fail=" + fail);
             System.exit(fail == 0 ? 0 : 1);
         } catch (Throwable e) {
@@ -333,5 +334,91 @@ public class Issue149NullSettings {
         finished(redrawn, 6);
         asReference(redrawn, "MAXTF", few);
         check(redrawn.label, "the run had redraws", () -> redrawn.redraws() > 0 ? null : "none");
+    }
+
+    // ------------------------------------------------------------------ 2. one rule for the value of a sample
+
+    static String said(Run probe, String start) {
+        for (String s : probe.stdout.split("\n")) if (s.startsWith("ISSUE149 " + start + " ")) return s.substring("ISSUE149 ".length() + start.length() + 1);
+        return null;
+    }
+
+    /* A run with the R methods file that puts values into more slots of the raw criteria. */
+    static Run twoSlots(String theJar, String name, String slots, String crits, String... more) throws Exception {
+        File d = new File(work, name);
+        if (!new File(d, "tables").mkdirs()) throw new IllegalStateException("cannot make " + d);
+        Map<String, String> env = new TreeMap<String, String>();
+        env.put("ISSUE149_MINER_R", minerR);
+        env.put("ISSUE149_SLOTS", slots);
+        String[] all = Arrays.copyOf(more, more.length + 2);
+        all[more.length] = "-source";
+        all[more.length + 1] = new File(scripts, "issue149_null_settings/fixture/two_slots.R").getPath();
+        Run r = task(theJar, name, d, new File(d, "tables/null").getPath(), "1234", crits, env, all);
+        System.out.println(portable("RUN " + name + ": MakeNull with values in slot " + slots + " too, " + crits + (more.length > 0 ? ", " + String.join(" ", more) : "") + ", " + r.ending()));
+        return r;
+    }
+
+    static File tableOf(Run r, String crit, String kind) {
+        return new File(r.dir, "tables/null_abs000_expr_" + crit + "_" + kind + "_1234.txt");
+    }
+
+    /* the ranking file of a criterion */
+    static String ranking(Run r, String crit) throws Exception {
+        return read(new File(r.dir, "tables_top/null__abs000_expr_" + crit + "_1234_top1.txt"));
+    }
+
+    static void sameTables(final Run a, final Run b, final String crit, final String what) {
+        check(a.label, what, () -> {
+            if (!a.ok() || !b.ok()) return a.ending() + " and " + b.ending();
+            for (String kind : new String[]{"median", "0.5IQR"}) if (!read(tableOf(a, crit, kind)).equals(read(tableOf(b, crit, kind)))) return kind + ": " + read(tableOf(a, crit, kind)) + " against " + read(tableOf(b, crit, kind));
+            return null;
+        });
+    }
+
+    static void rule() throws Exception {
+        System.out.println("== 2. One rule for the value of a sample (issue 148) ==");
+        final Run probe = child("rule", work, Arrays.asList(javaBin, "-cp", classes + File.pathSeparator + jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath(), "Issue149RuleProbe"), null, new File(work, "rule.out"), new File(work, "rule.err"));
+        check("rule", "the probe runs to its end", () -> probe.ok() && probe.stdout.contains("ISSUE149 RULE DONE") ? null : probe.ending() + ", " + probe.stderr);
+        int differ = 0;
+        //the case, and its value by the rule of the miners, worked out by hand from 0.5 and 0.25 in the two slots
+        String[][] cases = {{"MEAN slots 0,9", "0.5"}, {"MEAN slots 0,1", "0.75"}, {"MEDRMEAN slots 0,9", "0.5"}, {"MEDCMEAN slots 0,9", "0.5"}, {"MSER slots 1,9", "0.5"}, {"MSER slots 1,2", "0.75"},
+                {"MAXTF slots 9,1", "0.5"}, {"MSER_MEDRMEAN slots 0,1", "0.375"}, {"MSEC_MEDCMEAN slots 0,1", "0.375"}, {"MSE_MEAN slots 0,1", "0.375"}, {"BinaryRMAXTF slots 1,9", "0.25"},
+                {"MSERMAXTF slots 1,9", "0.375"}, {"feat slots 8,0", "0.75"}};
+        for (final String[] c : cases) {
+            final String line = said(probe, "RULE " + c[0]);
+            System.out.println("OBSERVED rule " + c[0] + ": " + line);
+            check("rule", c[0] + ": the method, which is told neither the place of the criterion nor the path, gives " + c[1] + ", the value of the miners", () ->
+                    line != null && line.startsWith("method " + c[1] + " miners " + c[1] + " ") ? null : "" + line);
+            String[] f = line == null ? new String[0] : line.split(" ");
+            if (f.length == 10 && !(f[5].equals(f[7]) && f[7].equals(f[9]))) differ++;
+        }
+        final int differing = differ;
+        check("rule", "the cases reach the difference: for seven of them the rules of before give more than one value", () -> differing == 7 ? null : differing + " cases");
+        final String labels = said(probe, "LABELS");
+        System.out.println("OBSERVED rule labels: " + labels);
+        check("rule", "for every label that -crits passes whole and that gets a table, the mean entry from the label is that of the miners", () -> labels != null && labels.endsWith(" other []") && !labels.startsWith("0 ") ? null : "" + labels);
+
+        //The same through whole runs: a value in the TF slot beside the mean, and a value in the
+        //MSE slot beside the TF score of a label that joins a Binary criterion and MAXTF.
+        final Run first = twoSlots(jar, "two-slots-MEAN-first", "10", "MEAN"), later = twoSlots(jar, "two-slots-MEAN-later", "10", "FEMR_MEAN");
+        final Run chunkedFirst = twoSlots(jar, "two-slots-MEAN-first-chunked", "10", "MEAN", "-chunked", "T");
+        sameTables(first, later, "MEAN", "the median and the 0.5IQR table of MEAN as the first criterion are, byte for byte, those of MEAN as the second, which has the same blocks");
+        sameTables(chunkedFirst, first, "MEAN", "the median and the 0.5IQR table of the chunked run are, byte for byte, those of the unchunked run");
+        check(first.label, "the ranking file of the unchunked run is, byte for byte, that of the chunked run", () -> ranking(first, "MEAN").equals(ranking(chunkedFirst, "MEAN")) ? null : ranking(first, "MEAN") + " against " + ranking(chunkedFirst, "MEAN"));
+        final Run laterChunked = twoSlots(jar, "two-slots-MEAN-later-chunked", "10", "FEMR_MEAN", "-chunked", "T"), laterPlain = makeNull(jar, "one-slot-MEAN-later-chunked", "FEMR_MEAN", "-chunked", "T");
+        sameTables(laterChunked, laterPlain, "MEAN", "chunked and second, the TF slot does not enter MEAN: its two tables are those of the run with the real methods file");
+        final Run plain = makeNull(jar, "one-slot-MEAN-first", "MEAN");
+        sameTables(first, plain, "MEAN", "unchunked and first, the TF slot does not enter MEAN: its two tables are those of the run with the real methods file");
+        final Run binary = twoSlots(jar, "two-slots-BinaryRMAXTF", "2", "BinaryRMAXTF"), binaryChunked = twoSlots(jar, "two-slots-BinaryRMAXTF-chunked", "2", "BinaryRMAXTF", "-chunked", "T");
+        sameTables(binaryChunked, binary, "BinaryR", "the median and the 0.5IQR table of the joined label are, byte for byte, those of the unchunked run");
+
+        //nothing that finishes today changes: the criteria whose mask or weighting is now another
+        for (String crits : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN", "BinaryR", "BinaryRMAXTF", "MEAN_MEDRMEAN_MEDCMEAN_MSER_FEMR", "MAXTF_MEAN"}) {
+            for (String chunked : new String[]{"F", "T"}) {
+                Run r = makeNull(jar, "as-master-" + crits + (chunked.equals("T") ? "-chunked" : ""), crits, "-chunked", chunked);
+                asReference(r, crits, "-chunked", chunked);
+            }
+        }
+        for (String crits : new String[]{"MSER", "feat", "KENDALLR_CORR_EUCR_SPEARMANR", "MSERMAXTF", "MEDRMEANMAXTF"}) asReference(makeNull(jar, "as-master-" + crits, crits), crits);
     }
 }
