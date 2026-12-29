@@ -3075,6 +3075,9 @@ public class MinerFast {
      * @param vbl
      */
     private void testContext(ValueBlockList vbl) {
+        //nothing to check and nothing to build when the checks are off
+        if (!debug)
+            return;
         for (int i = 0; i < vbl.size(); i++) {
             ValueBlockPre vb = (ValueBlockPre) vbl.get(i);
             ValueBlock vbnow = new ValueBlock(vb);
@@ -3959,9 +3962,10 @@ public class MinerFast {
      * Writes the failure report that takes the place of the normal output files. It uses the
      * name stem of output() and holds the reason, the stage and the trajectory so far. It is
      * written to a temporary file and renamed, so a report under its name is complete, and it
-     * replaces the report of an earlier failure. The failure is told where its report is: the
-     * path, or that it could not be written, which is also said on standard output. Nothing is
-     * printed on standard error here, and nothing is thrown.
+     * replaces the report of an earlier failure. Something else at its name, a directory or a
+     * symbolic link, is left as it is, and then there is no report. The failure is told where
+     * its report is: the path, or that it could not be written, which is also said on standard
+     * output. Nothing is printed on standard error here, and nothing is thrown.
      *
      * @param failure
      */
@@ -3969,6 +3973,13 @@ public class MinerFast {
         String path = null;
         try {
             path = reportPath();
+            //Something at the name of the report that is not a regular file, a directory or a
+            //symbolic link, is left and no report is written. It is tested before anything is
+            //written and without following a link: the writer would replace a link.
+            java.nio.file.Path at_name = new java.io.File(path).toPath();
+            if (java.nio.file.Files.exists(at_name, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !java.nio.file.Files.isRegularFile(at_name, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                throw new java.io.IOException("check " + path + ": it exists and is not a regular file, so it is left: it is " +
+                        (java.nio.file.Files.isSymbolicLink(at_name) ? "a symbolic link" : java.nio.file.Files.isDirectory(at_name, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? "a directory" : "neither a file, a directory nor a link"));
             //the first line of the report is the failure line, which names the report itself
             failure.setReport(path);
             StringBuffer sb = new StringBuffer();

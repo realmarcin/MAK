@@ -272,6 +272,8 @@ public class RunMinerBackFast {
                 System.out.println("RunMinerBack creating new Miner no initial");
                 mi = new MinerFast(this);
             }
+            //no list of starts: a miner that is used again does not keep the number of an earlier call
+            mi.setStart(0, 0);
             initAndRun(features);
         }
         //if there are starting blocks
