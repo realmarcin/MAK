@@ -7,10 +7,21 @@ import util.StringUtil;
 import util.TabFile;
 
 import java.io.*;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Interpolate the null distribution real samples.
+ * <p/>
+ * It averages, for each criterion, the median tables and the 0.5IQR tables that the null
+ * tasks (MakeNull runs with different seeds) left in one directory, and writes the two
+ * averages. It does so only when the directory holds a complete set: the checks are in
+ * doDir. Otherwise it writes nothing, prints one failure line on standard error and ends
+ * with status 2. It does not start R.
  * <p/>
  * User: marcin
  * Date: Mar 1, 2010
@@ -21,6 +32,20 @@ public class InterPolateNulls {
     boolean debug = false;
 
     String outf;
+
+    /*The prefix of the null tasks, from -prefix, or null: a table is then taken whatever its name starts with.*/
+    String task_prefix = null;
+    /*The number of null tasks, from -tasks, or -1: a task that left nothing can then not be seen.*/
+    int task_count = -1;
+    /*The tables that were read and checked, by file name. The sums are made from these.*/
+    HashMap<String, double[][]> tables = new HashMap<String, double[][]>();
+
+    final static String SYNTAX = "syntax: java DataMining.InterPolateNulls\n" +
+            "<dir> <outfile prefix> <OPTIONAL debug y/n> <OPTIONAL -prefix 'prefix of the null tasks'> <OPTIONAL -tasks 'number of null tasks'>";
+    /*the stages of the failure line*/
+    final static String ARGUMENTS = "arguments", CHECK = "null tables";
+    /*how the first line of the redraw report of a MakeNull run reads when the run had no failure*/
+    final static String OUTCOME_OK = "outcome\tok";
 
     double[][] rawmean, rawsd;
     double[][] rawmeanspecial, rawsdspecial;
@@ -399,16 +424,89 @@ public class InterPolateNulls {
 
 
     /**
+     * The two forms of before, <dir> <outfile prefix> and the same with a debug flag, and
+     * after them, in any order and each at most once, -prefix with the prefix of the null
+     * tasks and -tasks with their number. Arguments that cannot be read end the process with
+     * the syntax on standard output, one failure line on standard error and status 2.
+     *
      * @param args
      */
     public InterPolateNulls(String[] args) {
         //MoreArray.printArray(args);
-
-        if (args.length == 3)
-            debug = StringUtil.isTrueorYes(args[2]);
+        String wrong = readArguments(args);
+        if (wrong != null) {
+            System.out.println(SYNTAX);
+            refuse(ARGUMENTS, wrong);
+        }
         doDir(args);
-
         System.exit(0);
+    }
+
+    /**
+     * @param args
+     * @return null, or what is wrong with the arguments
+     */
+    private String readArguments(String[] args) {
+        if (args == null)
+            return "there are no arguments";
+        int positional = args.length;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] == null)
+                return "an argument is missing";
+            if (i >= 2 && positional == args.length && (args[i].equals("-prefix") || args[i].equals("-tasks")))
+                positional = i;
+        }
+        if (positional != 2 && positional != 3)
+            return "the directory of the null tables and the prefix of the output files are needed, and one debug flag may follow them: " +
+                    "the number of such arguments is " + positional;
+        if (positional == 3)
+            debug = StringUtil.isTrueorYes(args[2]);
+        boolean prefix_given = false, tasks_given = false;
+        for (int i = positional; i < args.length; i += 2) {
+            String option = args[i];
+            if (!option.equals("-prefix") && !option.equals("-tasks"))
+                return "the option " + option + " is not known";
+            if (i + 1 >= args.length)
+                return "the option " + option + " has no value";
+            String value = args[i + 1];
+            if (option.equals("-prefix")) {
+                if (prefix_given)
+                    return "the option -prefix is given twice";
+                if (value.length() == 0)
+                    return "the option -prefix has an empty value";
+                prefix_given = true;
+                task_prefix = value;
+            } else {
+                if (tasks_given)
+                    return "the option -tasks is given twice";
+                tasks_given = true;
+                try {
+                    task_count = Integer.parseInt(value);
+                } catch (NumberFormatException e) {
+                    task_count = -1;
+                }
+                if (task_count < 1)
+                    return "the option -tasks takes a whole number of at least 1: " + value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Ends the process for an input this tool does not take: one failure line on standard
+     * error, in the format of every MAK failure line, and status 2. The line is printed and
+     * the process is ended here and not through MinerFailure.exitProcess, which ends R and
+     * loads JRI for that: this tool does not start R.
+     *
+     * @param stage
+     * @param reason
+     */
+    private static void refuse(String stage, String reason) {
+        MinerFailure failure = new MinerFailure(MinerFailure.EXIT_BAD_INPUT, stage, reason, null, null, null, null);
+        System.out.flush();
+        System.err.println(failure.line());
+        System.err.flush();
+        System.exit(MinerFailure.EXIT_BAD_INPUT);
     }
 
     /**
@@ -455,13 +553,285 @@ public class InterPolateNulls {
     }
 
     /**
+     * Averages the tables of a directory, when the directory holds a complete set.
+     * <p/>
+     * Names. A file is taken as a table when its name ends in .txt, starts with the prefix of
+     * the null tasks and an underscore when that prefix is given, and holds the label of a
+     * table as before. Every other name is passed by and listed on standard output.
+     * <p/>
+     * The set. Before anything is written:
+     * - the seed of every table is read from the end of its name (label, underscore, seed,
+     * .txt), as MakeNull writes it;
+     * - for every criterion that has a table, the seeds with a median table are the seeds
+     * with a 0.5IQR table, each once, and, when the number of tasks is given, they are the
+     * seeds 1 to that number, the seeds MAKflow gives its tasks;
+     * - the redraw reports of the tasks, which MakeNull writes into the directory beside
+     * the tables whose name is that of the tables directory and "_out", each say "outcome
+     * ok" on their first line; when the number of tasks is given, there is exactly one for
+     * every seed from 1 to that number and none for another seed (with the prefix given, a
+     * report is one of the null tasks when its name starts with the prefix, or when MakeNull
+     * shortened its name and cut that prefix); when it is not given, a
+     * task that left neither a table nor a report cannot be seen, and standard output says
+     * so, but when there are reports, every seed with a table has one;
+     * - every table can be read, holds finite numbers, and has the sizes of the other tables
+     * of its criterion.
+     * <p/>
+     * Everything that fails is collected. If anything did, nothing is written, standard
+     * output lists it, standard error gets one failure line that names all of it, and the
+     * process ends with status 2. Otherwise the averages are made in the order of the
+     * directory listing, as before, and written at the end.
+     *
      * @param args
      */
     private void doDir(String[] args) {
         File dir = new File(args[0]);
-        String[] list = dir.list();
         outf = args[1];
+        if (!dir.exists())
+            refuse(CHECK, "the directory of the null tables does not exist: " + args[0]);
+        if (!dir.isDirectory())
+            refuse(CHECK, "the directory of the null tables is not a directory: " + args[0]);
+        String[] list = dir.list();
+        if (list == null)
+            refuse(CHECK, "the directory of the null tables cannot be read: " + args[0]);
+
+        ArrayList<String> wrong = new ArrayList<String>();
+
+        //the names of the tables, for each label in the order of the directory listing
+        ArrayList<String>[] taken = new ArrayList[labels.length];
+        ArrayList<Long>[] seeds = new ArrayList[labels.length];
+        for (int j = 0; j < labels.length; j++) {
+            taken[j] = new ArrayList<String>();
+            seeds[j] = new ArrayList<Long>();
+        }
+        ArrayList<String> passed = new ArrayList<String>();
+        int count_taken = 0;
+        for (int i = 0; i < list.length; i++) {
+            String name = list[i];
+            if (!name.endsWith(".txt")) {
+                passed.add(name + " (the name does not end in .txt)");
+                continue;
+            }
+            if (task_prefix != null && !name.startsWith(task_prefix + "_")) {
+                passed.add(name + " (the name does not start with " + task_prefix + "_)");
+                continue;
+            }
+            int label = -1, more = 0;
+            for (int j = 0; j < labels.length; j++) {
+                if (takes(name, j)) {
+                    if (label == -1)
+                        label = j;
+                    else
+                        more++;
+                }
+            }
+            if (label == -1) {
+                passed.add(name + " (the name holds no table label)");
+                continue;
+            }
+            if (more > 0) {
+                wrong.add("the name of " + name + " holds more than one table label");
+                continue;
+            }
+            Long seed = seedAfter(name.toUpperCase(), labels[label], ".TXT");
+            if (seed == null) {
+                wrong.add("the seed of the table " + name + " cannot be read: its name does not end in " + labels[label] + ", an underscore, the seed and .txt");
+                continue;
+            }
+            taken[label].add(name);
+            seeds[label].add(seed);
+            count_taken++;
+        }
+        if (count_taken == 0 && wrong.size() == 0)
+            wrong.add("the directory holds no null table" + (task_prefix != null ? " whose name starts with " + task_prefix + "_" : ""));
+
+        //the redraw reports of the tasks: seed, then the names of the reports with that seed
+        TreeMap<Long, ArrayList<String>> reports = new TreeMap<Long, ArrayList<String>>();
+        File report_dir = new File(dir.getPath() + "_out");
+        ArrayList<String> passed_reports = new ArrayList<String>();
+        String[] report_list = null;
+        if (report_dir.exists()) {
+            report_list = report_dir.isDirectory() ? report_dir.list() : null;
+            if (report_list == null)
+                wrong.add("the directory of the redraw reports cannot be read: " + report_dir.getPath());
+        }
+        for (int i = 0; report_list != null && i < report_list.length; i++) {
+            String name = report_list[i];
+            if (!name.endsWith(".txt") || name.indexOf("_redraws_") == -1) {
+                passed_reports.add(name + " (not the name of a redraw report)");
+                continue;
+            }
+            if (task_prefix != null && !name.startsWith(task_prefix + "_") && !isCutReportName(name, task_prefix + "_")) {
+                passed_reports.add(name + " (the name does not start with " + task_prefix + "_)");
+                continue;
+            }
+            Long seed = seedAfter(name, "", ".txt");
+            if (seed == null) {
+                wrong.add("the seed of the redraw report " + name + " cannot be read: its name does not end in an underscore, the seed and .txt");
+                continue;
+            }
+            if (reports.get(seed) == null)
+                reports.put(seed, new ArrayList<String>());
+            reports.get(seed).add(name);
+            String first = null;
+            try {
+                BufferedReader in = new BufferedReader(new FileReader(new File(report_dir, name)));
+                try {
+                    first = in.readLine();
+                } finally {
+                    in.close();
+                }
+            } catch (Throwable e) {
+                wrong.add("the redraw report " + name + " cannot be read: " + MinerFailure.describe(e));
+                continue;
+            }
+            if (!OUTCOME_OK.equals(first))
+                wrong.add("the redraw report of seed " + seed + " does not say outcome ok: the first line of " + name + " is " +
+                        (first == null ? "missing" : "'" + (first.length() > 60 ? first.substring(0, 60) : first).replace('\t', ' ') + "'"));
+        }
+        if (task_count > 0) {
+            TreeSet<Long> none = new TreeSet<Long>();
+            for (long t = 1; t <= task_count; t++)
+                if (reports.get(t) == null)
+                    none.add(t);
+            if (none.size() > 0)
+                wrong.add("there is no redraw report for " + plural(none.size(), "task") + " " + ranges(none) + " of " + task_count +
+                        " in " + report_dir.getPath());
+            for (Long seed : reports.keySet()) {
+                if (seed < 1 || seed > task_count)
+                    wrong.add("there is a redraw report of seed " + seed + ", which is not one of the " + task_count + " tasks: " + reports.get(seed));
+                else if (reports.get(seed).size() > 1)
+                    wrong.add("there are " + reports.get(seed).size() + " redraw reports for task " + seed + ": " + reports.get(seed));
+            }
+        }
+
+        //for every criterion that has a table: the same seeds, each once, for both of its tables
+        TreeSet<Long> seeds_with_tables = new TreeSet<Long>();
+        for (int j = 0; j + 1 < labels.length; j += 2) {
+            if (taken[j].size() == 0 && taken[j + 1].size() == 0)
+                continue;
+            String crit = critlabels[j];
+            TreeSet<Long> median = new TreeSet<Long>(seeds[j + meanindex]), iqr = new TreeSet<Long>(seeds[j + sdindex]);
+            seeds_with_tables.addAll(median);
+            seeds_with_tables.addAll(iqr);
+            for (int k = 0; k < 2; k++) {
+                String kind = k == meanindex ? "median" : "0.5IQR";
+                for (Long seed : new TreeSet<Long>(seeds[j + k])) {
+                    ArrayList<String> same = new ArrayList<String>();
+                    for (int a = 0; a < seeds[j + k].size(); a++)
+                        if (seeds[j + k].get(a).equals(seed))
+                            same.add(taken[j + k].get(a));
+                    if (same.size() > 1)
+                        wrong.add("there are " + same.size() + " " + kind + " tables of " + crit + " for seed " + seed + ": " + same);
+                }
+            }
+            TreeSet<Long> only = new TreeSet<Long>(median);
+            only.removeAll(iqr);
+            if (only.size() > 0)
+                wrong.add("there is no 0.5IQR table of " + crit + " for " + plural(only.size(), "seed") + " " + ranges(only) + ", which " +
+                        (only.size() == 1 ? "has" : "have") + " a median table");
+            only = new TreeSet<Long>(iqr);
+            only.removeAll(median);
+            if (only.size() > 0)
+                wrong.add("there is no median table of " + crit + " for " + plural(only.size(), "seed") + " " + ranges(only) + ", which " +
+                        (only.size() == 1 ? "has" : "have") + " a 0.5IQR table");
+            if (task_count > 0) {
+                TreeSet<Long> all = new TreeSet<Long>(median);
+                all.addAll(iqr);
+                TreeSet<Long> none = new TreeSet<Long>(), beyond = new TreeSet<Long>();
+                for (long t = 1; t <= task_count; t++)
+                    if (!all.contains(t))
+                        none.add(t);
+                for (Long seed : all)
+                    if (seed < 1 || seed > task_count)
+                        beyond.add(seed);
+                if (none.size() > 0)
+                    wrong.add("there is no table of " + crit + " for " + plural(none.size(), "task") + " " + ranges(none) + " of " + task_count);
+                if (beyond.size() > 0)
+                    wrong.add("there are tables of " + crit + " for " + plural(beyond.size(), "seed") + " " + ranges(beyond) +
+                            ", which " + (beyond.size() == 1 ? "is" : "are") + " not among the " + task_count + " tasks");
+            }
+        }
+        //without the number of tasks: where there are reports, every seed with a table has one
+        if (task_count <= 0 && reports.size() > 0) {
+            TreeSet<Long> none = new TreeSet<Long>(seeds_with_tables);
+            none.removeAll(reports.keySet());
+            if (none.size() > 0)
+                wrong.add("there is no redraw report for " + plural(none.size(), "seed") + " " + ranges(none) + ", which " +
+                        (none.size() == 1 ? "has" : "have") + " tables, in " + report_dir.getPath() + ", where other seeds have one");
+        }
+
+        //every table is read once, here, and checked; the sums below are made from what was read
+        for (int j = 0; j + 1 < labels.length; j += 2) {
+            ArrayList<String> read_names = new ArrayList<String>();
+            for (int k = 0; k < 2; k++) {
+                for (int a = 0; a < taken[j + k].size(); a++) {
+                    String name = taken[j + k].get(a);
+                    double[][] t;
+                    try {
+                        t = readTable(new File(dir, name), isSpecial(j + k));
+                    } catch (Throwable e) {
+                        wrong.add("the table " + name + " cannot be read as a table: " + MinerFailure.describe(e));
+                        continue;
+                    }
+                    String bad = checkTable(t, isSpecial(j + k));
+                    if (bad != null) {
+                        wrong.add("the table " + name + " " + bad);
+                        continue;
+                    }
+                    tables.put(name, t);
+                    read_names.add(name);
+                }
+            }
+            //the sizes of the criterion are those most of its tables have, the first of them in a tie
+            String most = null;
+            int most_count = 0;
+            for (int a = 0; a < read_names.size(); a++) {
+                int same = 0;
+                for (int b = 0; b < read_names.size(); b++)
+                    if (sameSizes(tables.get(read_names.get(a)), tables.get(read_names.get(b)), isSpecial(j)))
+                        same++;
+                if (same > most_count) {
+                    most_count = same;
+                    most = read_names.get(a);
+                }
+            }
+            for (int a = 0; a < read_names.size(); a++)
+                if (!sameSizes(tables.get(most), tables.get(read_names.get(a)), isSpecial(j)))
+                    wrong.add("the table " + read_names.get(a) + " has other sizes than most tables of " + critlabels[j] + ", such as " + most);
+        }
+
+        if (wrong.size() > 0) {
+            String reason = wrong.size() + (wrong.size() == 1 ? " thing is" : " things are") + " wrong with the null tables in " + args[0] + ":";
+            for (int i = 0; i < wrong.size(); i++) {
+                System.out.println("NOT COMPLETE " + (i + 1) + ": " + wrong.get(i));
+                reason += " [" + (i + 1) + "] " + wrong.get(i);
+            }
+            System.out.println("nothing is written");
+            refuse(CHECK, reason);
+        }
+
+        //what was taken and what was passed by
+        for (int j = 0; j < labels.length; j++)
+            if (taken[j].size() > 0)
+                System.out.println("taken for " + labels[j] + ": " + taken[j].size() + " files, seeds " + ranges(new TreeSet<Long>(seeds[j])));
+        System.out.println("passed by in " + dir.getPath() + ": " + passed.size() + " names");
+        for (int i = 0; i < passed.size(); i++)
+            System.out.println("passed by: " + passed.get(i));
+        if (report_list == null)
+            System.out.println("redraw reports: there is no directory " + report_dir.getPath() + ", so no report was read");
+        else {
+            System.out.println("redraw reports in " + report_dir.getPath() + ": " + reports.size() + " seeds, each with outcome ok; passed by " + passed_reports.size() + " names");
+            for (int i = 0; i < passed_reports.size(); i++)
+                System.out.println("passed by among the reports: " + passed_reports.get(i));
+        }
+        if (task_count <= 0)
+            System.out.println("the number of null tasks was not given (-tasks): a task that left neither a table nor a redraw report cannot be seen");
+        if (task_prefix == null)
+            System.out.println("the prefix of the null tasks was not given (-prefix): a table is taken whatever its name starts with");
+
         int[] countfiles = new int[2];
+        //the files to write, path and content, written when every average is made
+        ArrayList<Object[]> owed = new ArrayList<Object[]>();
 
         int[][] filecount = new int[labels.length][2];
         for (int j = 0; j < labels.length; j++) {
@@ -478,7 +848,7 @@ public class InterPolateNulls {
             System.out.println("doDir label bf " + labels[j] + "\t" + j
                     + "\t" + (j % 2) + "\t" + meanindex + "\t" + sdindex);
 
-            countfiles = doOneCrit(dir, list, countfiles, j);
+            countfiles = doOneCrit(taken[j], countfiles, j);
             filecount[j][0] = countfiles[0];
             filecount[j][1] = countfiles[1];
             System.out.println("doDir label af " + labels[j] + "\t" + j +
@@ -494,14 +864,12 @@ public class InterPolateNulls {
                     rawmean = stat.norm(rawmean, ((double) countfiles[0]));
                     String[][] strings = MoreArray.toString(rawmean, "", "");
                     String f = outf + critlabels[j] + "_median_raw.txt";
-                    System.out.println("writing " + f);
-                    TabFile.write(strings, f);
+                    owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsd = stat.norm(rawsd, ((double) countfiles[1]));
                     String[][] strings = MoreArray.toString(rawsd, "", "");
                     String f = outf + critlabels[j] + "_0.5IQR_raw.txt";
-                    System.out.println("writing " + f);
-                    TabFile.write(strings, f);
+                    owed.add(new Object[]{f, strings});
                 }
             } else if (rawmeanspecial != null || rawsdspecial != null) {
                 if (countfiles[0] > 0 && j % 2 == meanindex) {
@@ -512,8 +880,7 @@ public class InterPolateNulls {
                     gene_sample_indices = stat.createNaturalNumbers(1, rawmeanspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
                     String f = outf + critlabels[j] + "_median_raw.txt";
-                    System.out.println("writing " + f);
-                    TabFile.write(strings, f);
+                    owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsdspecial = stat.norm(rawsdspecial, ((double) countfiles[1]));
                     String[][] strings = MoreArray.toString(rawsdspecial, "", "");
@@ -522,10 +889,15 @@ public class InterPolateNulls {
                     gene_sample_indices = stat.createNaturalNumbers(1, rawsdspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
                     String f = outf + critlabels[j] + "_0.5IQR_raw.txt";
-                    System.out.println("writing " + f);
-                    TabFile.write(strings, f);
+                    owed.add(new Object[]{f, strings});
                 }
             }
+        }
+
+        for (int i = 0; i < owed.size(); i++) {
+            String f = (String) owed.get(i)[0];
+            System.out.println("writing " + f);
+            TabFile.write((String[][]) owed.get(i)[1], f);
         }
 
         for (int j = 0; j < labels.length; j++) {
@@ -534,112 +906,202 @@ public class InterPolateNulls {
     }
 
     /**
-     * @param dir
-     * @param list
+     * The rule of before for the name of a table: in upper case it holds the label, and,
+     * for a criterion with a table over both sizes, the name itself holds "median" for a
+     * median label and "0.5IQR" for the other.
+     *
+     * @param name
+     * @param j    index of the label
+     * @return true if the name is that of a table with this label
+     */
+    private boolean takes(String name, int j) {
+        if (name.toUpperCase().indexOf(labels[j]) == -1)
+            return false;
+        if (isSpecial(j))
+            return true;
+        return j % 2 == meanindex ? name.indexOf("median") != -1 : name.indexOf("0.5IQR") != -1;
+    }
+
+    /**
+     * @param j index of a label
+     * @return true for a criterion whose null is a vector instead of a matrix
+     */
+    private boolean isSpecial(int j) {
+        for (int i = 0; i < special_crit.length; i++)
+            if (special_crit[i] == j)
+                return true;
+        return false;
+    }
+
+    /**
+     * MakeNull shortens the name of a report that would be longer than a file system takes:
+     * the criteria become their number, "criteria-" and 16 hexadecimal digits, and, if that
+     * is not enough, the output prefix is cut at its end. Such a report does not start with
+     * the prefix of the null tasks, but what is left of its output prefix starts that prefix.
+     *
+     * @param name  the name of a redraw report
+     * @param start the prefix of the null tasks and an underscore
+     * @return true if the name is a shortened one whose output prefix was cut inside start
+     */
+    private static boolean isCutReportName(String name, String start) {
+        int redraws = name.indexOf("_redraws_");
+        if (redraws == -1 || !name.substring(redraws + "_redraws_".length()).matches("[0-9]+criteria-[0-9a-f]{16}_-?[0-9]+\\.txt"))
+            return false;
+        int abs = name.lastIndexOf("_abs", redraws);
+        String left = name.substring(0, abs != -1 ? abs : redraws);
+        return left.length() > 0 && start.startsWith(left);
+    }
+
+    /**
+     * @param name   a file name
+     * @param before what stands before the underscore and the seed
+     * @param ending the ending of the name
+     * @return the seed at the end of the name, or null when the name does not end in
+     *         before, an underscore, a whole number and the ending
+     */
+    private static Long seedAfter(String name, String before, String ending) {
+        Matcher m = Pattern.compile(Pattern.quote(before) + "_(-?[0-9]+)" + Pattern.quote(ending) + "$").matcher(name);
+        if (!m.find())
+            return null;
+        try {
+            return Long.valueOf(m.group(1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads a table the way the sums always read it. A table over both sizes: every cell as
+     * a number, the cell that is no number as NaN. A vector: the first row without its first
+     * cell, the sizes, and the second row without its last cell, the values.
+     *
+     * @param file
+     * @param special true for a vector
+     * @return
+     */
+    private static double[][] readTable(File file, boolean special) {
+        if (!file.isFile())
+            throw new IllegalArgumentException("it is not a regular file");
+        if (!file.canRead())
+            throw new IllegalArgumentException("the file may not be read");
+        if (file.length() == 0)
+            throw new IllegalArgumentException("the file is empty");
+        String[][] g = TabFile.readtoArray(file.getPath());
+        if (g == null || g.length == 0)
+            throw new IllegalArgumentException("the file holds no row");
+        if (!special)
+            return MoreArray.convfromString(g);
+        if (g.length != 2)
+            throw new IllegalArgumentException("a vector table has two rows, this file has " + g.length);
+        String[] ind = g[0];
+        ind = MoreArray.removeEntry(ind, 1);
+        String[] data = g[1];
+        data = MoreArray.removeEntry(data, data.length);
+        String[][] newdata = {ind, data};
+        return MoreArray.convfromString(newdata);
+    }
+
+    /**
+     * @param t       a table as read
+     * @param special true for a vector
+     * @return null, or what is wrong with it: a table over both sizes has a row and a column
+     *         of sizes and at least one cell; every cell that is used is a finite number.
+     *         The first cell of a table over both sizes is empty and is not looked at.
+     */
+    private static String checkTable(double[][] t, boolean special) {
+        if (t == null || t.length < 2 || t[0] == null || t[0].length < (special ? 1 : 2))
+            return "does not hold a table";
+        for (int a = 0; a < t.length; a++) {
+            if (t[a] == null || t[a].length != t[0].length)
+                return "does not hold a table: its rows differ in length";
+            for (int b = 0; b < t[a].length; b++) {
+                if (!special && a == 0 && b == 0)
+                    continue;
+                if (Double.isNaN(t[a][b]) || Double.isInfinite(t[a][b]))
+                    return "holds a cell that is not a finite number, in row " + (a + 1) + ", column " + (b + 1) + " of what is read";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param a
+     * @param b
+     * @param special true for a vector
+     * @return true if the two tables have the same numbers of rows and columns and the same
+     *         sizes in their first row and, for a table over both sizes, their first column
+     */
+    private static boolean sameSizes(double[][] a, double[][] b, boolean special) {
+        if (a.length != b.length || a[0].length != b[0].length)
+            return false;
+        for (int i = special ? 0 : 1; i < a[0].length; i++)
+            if (a[0][i] != b[0][i])
+                return false;
+        for (int i = 1; !special && i < a.length; i++)
+            if (a[i][0] != b[i][0])
+                return false;
+        return true;
+    }
+
+    /**
+     * @param n
+     * @param word
+     * @return the word, or "the" and its plural: "task 3" and "the tasks 3, 5-7"
+     */
+    private static String plural(int n, String word) {
+        return n == 1 ? word : "the " + word + "s";
+    }
+
+    /**
+     * @param numbers
+     * @return the numbers in ascending order, runs written as first-last: 2, 5-7
+     */
+    private static String ranges(TreeSet<Long> numbers) {
+        String s = "";
+        Long from = null, last = null;
+        for (Long n : numbers) {
+            if (last != null && n == last + 1) {
+                last = n;
+                continue;
+            }
+            if (from != null)
+                s += (s.length() == 0 ? "" : ", ") + (from.equals(last) ? "" + from : from + "-" + last);
+            from = n;
+            last = n;
+        }
+        if (from != null)
+            s += (s.length() == 0 ? "" : ", ") + (from.equals(last) ? "" + from : from + "-" + last);
+        return s.length() == 0 ? "none" : s;
+    }
+
+    /**
+     * Adds the tables of one label, in the order given, which is the order of the directory
+     * listing. The tables were read and checked in doDir.
+     *
+     * @param names      the names of the tables of this label
      * @param countfiles
      * @param j
      */
-    private int[] doOneCrit(File dir, String[] list, int[] countfiles, int j) {
-        System.out.println("doOneCrit_start " + j + "\t" + labels[j] + "\t" + list.length);
-        for (int i = 0; i < list.length; i++) {
-            String s = list[i].toUpperCase();
-
-            int index = s.indexOf(labels[j]);
+    private int[] doOneCrit(ArrayList<String> names, int[] countfiles, int j) {
+        System.out.println("doOneCrit_start " + j + "\t" + labels[j] + "\t" + names.size());
+        boolean special = isSpecial(j);
+        for (int i = 0; i < names.size(); i++) {
+            double[][] t = tables.get(names.get(i));
             if (debug)
-                System.out.println("doOneCrit " + index + "\t" + s + "\tlabel-" + labels[j]);
-            if (index != -1) {
-                //exclude special criteria (vector instead of matrix null)
-                int test = -1;
-                try {
-                    test = MoreArray.getArrayInd(special_crit, j);
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-                if (debug) {
-                    System.out.println("doOneCrit " + s + "\t" + labels[j] + "\tindex " + index + "\ttest " + test + "\t" + j);
-                    System.out.println("doOneCrit file recognized " + list[i] + "\t" + labels[j] + "\t" +
-                            (j % 2) + "\t" + meanindex + "\t" + sdindex);
-                }
-                if (test == -1) {
-                    if (debug)
-                        System.out.println("detected regular crit " + (j % 2) + "\tfile " + list[i]);
-                    if (list[i].indexOf("median") != -1 && j % 2 == meanindex) {//j % 2 == meanindex) {
-                        if (rawmean == null) {
-                            rawmean = MoreArray.convfromString(TabFile.readtoArray(dir + "/" + list[i]));
-                            countfiles[0]++;
-                        } else {
-                            double[][] rawexprmeantmp = MoreArray.convfromString(TabFile.readtoArray(dir + "/" + list[i]));
-                            rawmean = Matrix.add(rawmean, rawexprmeantmp);
-                            countfiles[0]++;
-                        }
-                    } else if (list[i].indexOf("0.5IQR") != -1 && j % 2 == sdindex) {//(j % 2 == sdindex) {
-                        String readStr = dir + "/" + list[i];
-                        if (rawsd == null) {
-                            rawsd = MoreArray.convfromString(TabFile.readtoArray(readStr));
-                            countfiles[1]++;
-                        } else {
-                            double[][] rawexprsdtmp = MoreArray.convfromString(TabFile.readtoArray(dir + "/" + list[i]));
-                            rawsd = Matrix.add(rawsd, rawexprsdtmp);
-                            countfiles[1]++;
-                        }
-                    }
-                } else {
-                    if (debug)
-                        System.out.println("detected special crit");
-                    if (j % 2 == meanindex) {
-                        if (rawmeanspecial == null) {
-                            String[][] g = TabFile.readtoArray(dir + "/" + list[i]);
-                            System.out.println("strings " + g.length + "\t" + g[0].length);
-                            System.out.println("strings " + MoreArray.toString(g[0], ","));// + "\t" + strings[0].length);
-                            System.out.println("strings " + MoreArray.toString(g[1], ","));// + "\t" + strings[0].length);
-
-                            String[] ind = g[0];
-                            ind = MoreArray.removeEntry(ind, 1);
-                            String[] data = g[1];
-                            data = MoreArray.removeEntry(data, data.length);
-                            String[][] newdata = {ind, data};
-                            rawmeanspecial = MoreArray.convfromString(newdata);//
-                            countfiles[0]++;
-                        } else {
-                            String[][] g = TabFile.readtoArray(dir + "/" + list[i]);
-
-                            System.out.println("strings " + g.length + "\t" + g[0].length);
-                            System.out.println("strings " + MoreArray.toString(g[0], ","));// + "\t" + strings[0].length);
-                            System.out.println("strings " + MoreArray.toString(g[1], ","));// + "\t" + strings[0].length);
-
-                            String[] ind = g[0];
-                            ind = MoreArray.removeEntry(ind, 1);
-                            String[] data = g[1];
-                            data = MoreArray.removeEntry(data, data.length);
-                            String[][] newdata = {ind, data};
-                            double[][] rawexprmeantmp = MoreArray.convfromString(newdata);
-                            rawmeanspecial = Matrix.add(rawmeanspecial, rawexprmeantmp);
-                            countfiles[0]++;
-                        }
-                    } else if (j % 2 == sdindex) {
-                        String readStr = dir + "/" + list[i];
-                        if (rawsdspecial == null) {
-                            String[][] g = TabFile.readtoArray(readStr);
-                            String[] ind = g[0];
-                            ind = MoreArray.removeEntry(ind, 1);
-                            String[] data = g[1];
-                            data = MoreArray.removeEntry(data, data.length);
-                            String[][] newdata = {ind, data};
-                            rawsdspecial = MoreArray.convfromString(newdata);
-                            countfiles[1]++;
-                        } else {
-                            String[][] g = TabFile.readtoArray(dir + "/" + list[i]);
-                            String[] ind = g[0];
-                            ind = MoreArray.removeEntry(ind, 1);
-                            String[] data = g[1];
-                            data = MoreArray.removeEntry(data, data.length);
-                            String[][] newdata = {ind, data};
-                            double[][] rawexprsdtmp = MoreArray.convfromString(newdata);
-                            rawsdspecial = Matrix.add(rawsdspecial, rawexprsdtmp);
-                            countfiles[1]++;
-                        }
-                    }
-                }
+                System.out.println("doOneCrit file recognized " + names.get(i) + "\t" + labels[j] + "\t" +
+                        (j % 2) + "\t" + meanindex + "\t" + sdindex + "\t" + (special ? "special crit" : "regular crit"));
+            if (j % 2 == meanindex) {
+                if (!special)
+                    rawmean = rawmean == null ? t : Matrix.add(rawmean, t);
+                else
+                    rawmeanspecial = rawmeanspecial == null ? t : Matrix.add(rawmeanspecial, t);
+                countfiles[0]++;
+            } else if (j % 2 == sdindex) {
+                if (!special)
+                    rawsd = rawsd == null ? t : Matrix.add(rawsd, t);
+                else
+                    rawsdspecial = rawsdspecial == null ? t : Matrix.add(rawsdspecial, t);
+                countfiles[1]++;
             }
         }
 
@@ -679,16 +1141,22 @@ public class InterPolateNulls {
 
 
     /**
+     * Runs the tool. Arguments that cannot be read, an incomplete set of tables and a table
+     * that cannot be used end the process in the constructor with one failure line and
+     * status 2. Anything else that escapes is not expected: one failure line and status 1.
+     *
      * @param args
      */
 
     public static void main(String[] args) {
-        if (args.length == 2 || args.length == 3) {
+        try {
             InterPolateNulls rm = new InterPolateNulls(args);
-        } else {
-            System.out.println("syntax: java DataMining.InterPolateNulls\n" +
-                    "<dir> <outfile prefix> <OPTIONAL debug y/n>"
-            );
+        } catch (Throwable e) {
+            e.printStackTrace(System.out);
+            System.out.flush();
+            System.err.println(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, CHECK, MinerFailure.describe(e), null, null, null, e).line());
+            System.err.flush();
+            System.exit(MinerFailure.EXIT_RUN_FAILED);
         }
     }
 
