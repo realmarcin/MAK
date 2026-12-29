@@ -572,7 +572,8 @@ public class InterPolateNulls {
      * report is one of the null tasks when its name starts with the prefix, or when MakeNull
      * shortened its name and cut that prefix); when it is not given, a
      * task that left neither a table nor a report cannot be seen, and standard output says
-     * so, but when there are reports, every seed with a table has one;
+     * so, but when there are reports, every seed with a table has one and every seed with a
+     * report has a table;
      * - every table can be read, holds finite numbers, and has the sizes of the other tables
      * of its criterion.
      * <p/>
@@ -751,13 +752,20 @@ public class InterPolateNulls {
                             ", which " + (beyond.size() == 1 ? "is" : "are") + " not among the " + task_count + " tasks");
             }
         }
-        //without the number of tasks: where there are reports, every seed with a table has one
+        //without the number of tasks: where there are reports, every seed with a table has one,
+        //and every seed with a report has a table
         if (task_count <= 0 && reports.size() > 0) {
             TreeSet<Long> none = new TreeSet<Long>(seeds_with_tables);
             none.removeAll(reports.keySet());
             if (none.size() > 0)
                 wrong.add("there is no redraw report for " + plural(none.size(), "seed") + " " + ranges(none) + ", which " +
                         (none.size() == 1 ? "has" : "have") + " tables, in " + report_dir.getPath() + ", where other seeds have one");
+            //and the other way round: a task that ended and whose tables are not here
+            TreeSet<Long> bare = new TreeSet<Long>(reports.keySet());
+            bare.removeAll(seeds_with_tables);
+            if (bare.size() > 0)
+                wrong.add("there is no table for " + plural(bare.size(), "seed") + " " + ranges(bare) + ", which " +
+                        (bare.size() == 1 ? "has" : "have") + " a redraw report in " + report_dir.getPath());
         }
 
         //every table is read once, here, and checked; the sums below are made from what was read
@@ -767,10 +775,15 @@ public class InterPolateNulls {
                 for (int a = 0; a < taken[j + k].size(); a++) {
                     String name = taken[j + k].get(a);
                     double[][] t;
+                    String[] why = new String[1];
                     try {
-                        t = readTable(new File(dir, name), isSpecial(j + k));
+                        t = readTable(new File(dir, name), isSpecial(j + k), why);
                     } catch (Throwable e) {
                         wrong.add("the table " + name + " cannot be read as a table: " + MinerFailure.describe(e));
+                        continue;
+                    }
+                    if (t == null) {
+                        wrong.add("the table " + name + " " + why[0]);
                         continue;
                     }
                     String bad = checkTable(t, isSpecial(j + k));
@@ -782,7 +795,7 @@ public class InterPolateNulls {
                     read_names.add(name);
                 }
             }
-            //the sizes of the criterion are those most of its tables have, the first of them in a tie
+            //the sizes of the criterion are those that more than half of its tables have
             String most = null;
             int most_count = 0;
             for (int a = 0; a < read_names.size(); a++) {
@@ -795,9 +808,20 @@ public class InterPolateNulls {
                     most = read_names.get(a);
                 }
             }
-            for (int a = 0; a < read_names.size(); a++)
-                if (!sameSizes(tables.get(most), tables.get(read_names.get(a)), isSpecial(j)))
-                    wrong.add("the table " + read_names.get(a) + " has other sizes than most tables of " + critlabels[j] + ", such as " + most);
+            if (most_count * 2 > read_names.size()) {
+                //more than half of the tables have these sizes: each other table is named
+                for (int a = 0; a < read_names.size(); a++)
+                    if (!sameSizes(tables.get(most), tables.get(read_names.get(a)), isSpecial(j)))
+                        wrong.add("the table " + read_names.get(a) + " has other sizes than most tables of " + critlabels[j] + ", such as " + most);
+            } else {
+                //no sizes are those of more than half: one thing, with two tables that differ
+                for (int a = 0; a < read_names.size(); a++)
+                    if (!sameSizes(tables.get(most), tables.get(read_names.get(a)), isSpecial(j))) {
+                        wrong.add("the tables of " + critlabels[j] + " do not have the same sizes, and no sizes are those of more than half of them: " +
+                                most + " and " + read_names.get(a) + " differ");
+                        break;
+                    }
+            }
         }
 
         //what was taken and what was passed by: said for a directory that is refused, too
@@ -822,6 +846,8 @@ public class InterPolateNulls {
 
         if (report_list == null)
             System.out.println("redraw reports: there is no directory " + report_dir.getPath() + ", so no report was read");
+        else if (reports.size() == 0)
+            System.out.println("redraw reports: no redraw report was found in " + report_dir.getPath() + "; passed by " + passed_reports.size() + " names");
         else
             System.out.println("redraw reports in " + report_dir.getPath() + ": " + reports.size() + " seeds, each with outcome ok; passed by " + passed_reports.size() + " names");
         if (task_count <= 0)
@@ -908,13 +934,19 @@ public class InterPolateNulls {
     /**
      * The rule of before for the name of a table: in upper case it holds the label, and,
      * for a criterion with a table over both sizes, the name itself holds "median" for a
-     * median label and "0.5IQR" for the other.
+     * median label and "0.5IQR" for the other. With the prefix of the null tasks given, the
+     * part of the name after the prefix and its underscore is looked at; without it the whole
+     * name, as before, so that a prefix that holds a label gets the directory refused.
      *
      * @param name
      * @param j    index of the label
      * @return true if the name is that of a table with this label
      */
     private boolean takes(String name, int j) {
+        //with the prefix of the null tasks given, the label is looked for after the prefix and its
+        //underscore: a prefix may hold the words of a label itself
+        if (task_prefix != null && name.startsWith(task_prefix + "_"))
+            name = name.substring(task_prefix.length() + 1);
         if (name.toUpperCase().indexOf(labels[j]) == -1)
             return false;
         if (isSpecial(j))
@@ -934,22 +966,39 @@ public class InterPolateNulls {
     }
 
     /**
-     * MakeNull shortens the name of a report that would be longer than a file system takes:
-     * the criteria become their number, "criteria-" and 16 hexadecimal digits, and, if that
-     * is not enough, the output prefix is cut at its end. Such a report does not start with
-     * the prefix of the null tasks, but what is left of its output prefix starts that prefix.
+     * MakeNull shortens the name of a report that would be longer than a file system takes
+     * (MakeNull.reportName): the criteria become their number, "criteria-" and 16 hexadecimal
+     * digits, and, if that is not enough, the output prefix is cut at its end, to the most
+     * whole characters with which the name has at most MakeNull.MAX_FILE_NAME bytes. Such a
+     * report does not start with the prefix of the null tasks. It is taken as one of theirs
+     * only when MakeNull could have cut it from an output prefix that starts with the prefix
+     * of the null tasks and an underscore:
+     * - the whole name is what is left of the output prefix, "_abs", the digits of the abs
+     * setting, "_redraws_", the criteria in the digest form, an underscore, the seed, ".txt";
+     * - what is left is a start of the prefix with its underscore, and shorter than it;
+     * - the name is at the limit: with the next character of the prefix it would have more
+     * than MakeNull.MAX_FILE_NAME bytes.
+     * A report with the criteria in the digest form and its prefix whole, left by another
+     * run whose prefix is a start of this one, is therefore not taken.
      *
      * @param name  the name of a redraw report
      * @param start the prefix of the null tasks and an underscore
      * @return true if the name is a shortened one whose output prefix was cut inside start
      */
     private static boolean isCutReportName(String name, String start) {
-        int redraws = name.indexOf("_redraws_");
-        if (redraws == -1 || !name.substring(redraws + "_redraws_".length()).matches("[0-9]+criteria-[0-9a-f]{16}_-?[0-9]+\\.txt"))
+        Matcher m = Pattern.compile("^(.*)_abs[0-9]+_redraws_[0-9]+criteria-[0-9a-f]{16}_-?[0-9]+\\.txt$", Pattern.DOTALL).matcher(name);
+        if (!m.matches())
             return false;
-        int abs = name.lastIndexOf("_abs", redraws);
-        String left = name.substring(0, abs != -1 ? abs : redraws);
-        return left.length() > 0 && start.startsWith(left);
+        String left = m.group(1);
+        if (left.length() == 0 || left.length() >= start.length() || !start.startsWith(left))
+            return false;
+        try {
+            //the character MakeNull would have kept next, had it fitted
+            String next = new String(Character.toChars(start.codePointAt(left.length())));
+            return name.getBytes("UTF-8").length + next.getBytes("UTF-8").length > MakeNull.MAX_FILE_NAME;
+        } catch (java.io.UnsupportedEncodingException e) {
+            return false;
+        }
     }
 
     /**
@@ -973,28 +1022,41 @@ public class InterPolateNulls {
     /**
      * Reads a table the way the sums always read it. A table over both sizes: every cell as
      * a number, the cell that is no number as NaN. A vector: the first row without its first
-     * cell, the sizes, and the second row without its last cell, the values. Rows after the
-     * second are not read, as before.
+     * cell, the sizes, and the second row without its last cell, the values. A vector has
+     * exactly two rows; a file under the label of a vector criterion with another number of
+     * rows is not read as one.
      *
      * @param file
      * @param special true for a vector
-     * @return
+     * @param why     takes, in its first place, what is wrong with a file that is no table
+     * @return the table, or null when the file is no table
      */
-    private static double[][] readTable(File file, boolean special) {
-        if (!file.isFile())
-            throw new IllegalArgumentException("it is not a regular file");
-        if (!file.canRead())
-            throw new IllegalArgumentException("the file may not be read");
-        if (file.length() == 0)
-            throw new IllegalArgumentException("the file is empty");
+    private static double[][] readTable(File file, boolean special, String[] why) {
+        if (!file.isFile()) {
+            why[0] = "is not a regular file";
+            return null;
+        }
+        if (!file.canRead()) {
+            why[0] = "may not be read";
+            return null;
+        }
+        if (file.length() == 0) {
+            why[0] = "is an empty file";
+            return null;
+        }
         String[][] g = TabFile.readtoArray(file.getPath());
-        if (g == null || g.length == 0)
-            throw new IllegalArgumentException("the file holds no row");
+        if (g == null || g.length == 0) {
+            why[0] = "holds no row";
+            return null;
+        }
         if (!special)
             return MoreArray.convfromString(g);
-        //the first two rows, as always: the chunked path of MakeNull writes more rows under these labels
-        if (g.length < 2)
-            throw new IllegalArgumentException("a vector table has a row of sizes and a row of values, this file has " + g.length + " row");
+        //Two rows, no more: a table over both sizes under the label of a vector criterion, as
+        //the chunked path of MakeNull writes one, would be read as a vector of its second row.
+        if (g.length != 2) {
+            why[0] = "has " + g.length + (g.length == 1 ? " row" : " rows") + " where a table under the label of a vector criterion has two, a row of sizes and a row of values";
+            return null;
+        }
         String[] ind = g[0];
         ind = MoreArray.removeEntry(ind, 1);
         String[] data = g[1];
@@ -1154,10 +1216,19 @@ public class InterPolateNulls {
         try {
             InterPolateNulls rm = new InterPolateNulls(args);
         } catch (Throwable e) {
-            e.printStackTrace(System.out);
-            System.out.flush();
-            System.err.println(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, CHECK, MinerFailure.describe(e), null, null, null, e).line());
-            System.err.flush();
+            //the line first, and each step by itself: a trace that cannot be printed costs neither the line nor the status
+            try {
+                System.err.println(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, CHECK, MinerFailure.describe(e), null, null, null, e).line());
+                System.err.flush();
+            } catch (Throwable e2) {
+                //the status still follows
+            }
+            try {
+                e.printStackTrace(System.out);
+                System.out.flush();
+            } catch (Throwable e2) {
+                //the status still follows
+            }
             System.exit(MinerFailure.EXIT_RUN_FAILED);
         }
     }

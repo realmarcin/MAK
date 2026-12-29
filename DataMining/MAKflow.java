@@ -487,6 +487,7 @@ public class MAKflow {
                     System.out.println("ERROR: InterPolateNulls ended with status " + interpolate_status + " and the null tables in " + localpath + input +
                             " were not interpolated. Its output, with the line that says why, is in " +
                             localpath + (stdout ? output + "InterPolateNulls.out" : scriptbox + interpolate_shell + ".out") +
+                            (stdout ? "; what the shell itself printed is in " + localpath + scriptbox + interpolate_shell + ".out" : "") +
                             ". Please check whether every task of the MakeNull task file was successfully run.\nExiting now...");
                     System.exit(1);
                 }
