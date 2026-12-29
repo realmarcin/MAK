@@ -20,7 +20,9 @@
  *             not scored in R for the TF and the feature criterion, so the run prints them
  *             with -debug and the direct calculation is made from that.
  *          E. Gene sizes whose steps end on the largest size, and steps that pass it.
- *          F. A criterion with nonull in its label is passed by.
+ *          F. A criterion with nonull in its label is passed by: alone, after an ordinary
+ *             criterion and before one, without the input of its criterion, and the
+ *             interaction criterion, whose input cannot be loaded at all.
  *          G. A redraw in a chunked cell.
  *          The same checks run against any MAK jar; an older jar is expected to fail many.
  *          For each chunked run an OBSERVED line says what the jar under test did.
@@ -245,6 +247,18 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
             if (!read(fa).equals(read(fb))) return "the tables named " + kind + " differ";
         }
         return null;
+    }
+
+    /*A run of an ordinary criterion and a criterion that is passed by leaves the files of the
+    chunked run of the ordinary criterion alone, and no other.*/
+    static void onlyTheOrdinary(final Run r, final Run alone) {
+        check(r, "the four tables and the ranking file of the ordinary criterion are written, those of its chunked run alone byte for byte, and nothing for the other", new Test() {
+            public String run() throws Exception {
+                if (r.filesBesideReport().size() != 5 || !r.filesBesideReport().equals(alone.filesBesideReport())) return r.filesBesideReport().toString();
+                for (String f : alone.filesBesideReport()) if (!read(new File(r.dir, f)).equals(read(new File(alone.dir, f)))) return f + " differs";
+                return null;
+            }
+        });
     }
 
     /*the gene sizes that head a table, as text*/
@@ -511,16 +525,32 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
         observe(beside);
         endsWith(beside, 0);
         evaluations(beside, SAMPLES);
-        check(beside, "the four tables and the ranking file of the ordinary criterion are written, those of its chunked run alone byte for byte, and nothing for the other", new Test() {
-            public String run() throws Exception {
-                Run alone = chunkedOf.get("MSER");
-                if (beside.filesBesideReport().size() != 5 || !beside.filesBesideReport().equals(alone.filesBesideReport())) return beside.filesBesideReport().toString();
-                for (String f : alone.filesBesideReport()) if (!read(new File(beside.dir, f)).equals(read(new File(alone.dir, f)))) return f + " differs";
-                return null;
-            }
-        });
+        onlyTheOrdinary(beside, chunkedOf.get("MSER"));
         reportIs(beside, "ok", new String[0], "MEANnonull");
         noFailureLine(beside);
+        //The label that is passed by stands first: nothing is drawn for it, so the ordinary
+        //criterion after it draws the blocks of its run alone.
+        final Run first = run(new Spec("nonull-before-an-ordinary-criterion-chunked", "MEANnonull_MSER").chunked());
+        observe(first);
+        endsWith(first, 0);
+        evaluations(first, SAMPLES);
+        onlyTheOrdinary(first, chunkedOf.get("MSER"));
+        reportIs(first, "ok", new String[0], "MEANnonull");
+        noFailureLine(first);
+        //The interaction criterion with nonull. MakeNull has no way to load interaction data, so a
+        //run that scored it could not end well: being passed by is what makes it run. No input
+        //is given for it, and none is asked for.
+        final Run interNonull = run(new Spec("nonull-interaction-criterion-alone-chunked", "internonull").chunked());
+        observe(interNonull);
+        endsWith(interNonull, 0);
+        evaluations(interNonull, 0);
+        check(interNonull, "no table and no ranking file is written for it", new Test() {
+            public String run() {
+                return interNonull.filesBesideReport().isEmpty() ? null : interNonull.filesBesideReport().toString();
+            }
+        });
+        reportIs(interNonull, "ok", new String[0], "internonull");
+        noFailureLine(interNonull);
         //the start-up checks use the same rule: a criterion that is passed by needs no input
         final Run needsNone = run(new Spec("nonull-feature-criterion-needs-no-matrix-chunked", "featnonull").chunked());
         observe(needsNone);

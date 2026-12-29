@@ -377,7 +377,7 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         refusedRun(new Spec("tf-criterion-with-too-few-gene-labels", "MAXTF").arg("-inTF", FIXTURE11 + "/tf_map.txt").arg("-genes", few)
                         .setup(head(FIXTURES + "/expr_main_geneids.txt", 10, "ten_geneids.txt")),
                 "-genes " + few + ": it has 10 gene labels and the expression matrix of -intxt has " + GENES + " genes", "absent");
-        //a criterion that is passed by needs no input: the unchunked path scores nothing for it
+        //a criterion that is passed by needs no input: nothing is scored for it, on either path
         final Run featPassed = run(new Spec("feature-criterion-that-is-passed-by-needs-no-matrix", "featnonull").arg("-debug", "n"));
         observe(featPassed);
         clean(featPassed, "featnonull");
