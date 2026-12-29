@@ -265,8 +265,10 @@ public class Issue145TFPlaces extends Issue98TFRuns {
         //The blocks of a run are not written anywhere for the TF criterion. They are drawn
         //again here, with the sampler of MakeNull and the seed of the run, and scored: that
         //these are the blocks of the run shows in their scores, which are the values of the
-        //run. Four runs: two unchunked ones, with the seeds 1234 and 1, and two chunked ones
-        //in which the TF criterion comes second, after MSER and after the feature criterion.
+        //run. Seven runs: two unchunked ones, with the seeds 1234 and 1, and five chunked ones
+        //in which the TF criterion comes second: after MSER with the seeds 1234, 1, 2 and 3,
+        //and after the feature criterion. They are the runs of the earlier suites on this map
+        //whose TF tables can change, by their seed and their passes.
         drawnAgain(nullAll, values(nullAll), "1234", "tf-of-all", 0);
         final Run nullSeed1 = makeNull("makenull-every-gene-in-the-map-seed-1", mapAll, "-seed", "1");
         observeNull(nullSeed1);
@@ -274,6 +276,13 @@ public class Issue145TFPlaces extends Issue98TFRuns {
         final Run chunkedAfterMser = makeNull("makenull-every-gene-in-the-map-chunked-after-MSER", mapAll, "-chunked", "T", "-crits", "MSER_MAXTF", "-debug", "y");
         observeNull(chunkedAfterMser);
         drawnAgain(chunkedAfterMser, printedValues(chunkedAfterMser), "1234", "all,tf", 3);
+        //the three chunked null tasks of the issue 99 tests: MSER and then the TF criterion, with the seeds 1, 2 and 3
+        final int[] tiesOfSeed = {2, 1, 0};
+        for (int seed = 1; seed <= 3; seed++) {
+            final Run task = makeNull("makenull-every-gene-in-the-map-chunked-after-MSER-seed-" + seed, mapAll, "-chunked", "T", "-crits", "MSER_MAXTF", "-debug", "y", "-seed", "" + seed);
+            observeNull(task);
+            drawnAgain(task, printedValues(task), "" + seed, "all,tf", tiesOfSeed[seed - 1]);
+        }
         final Run chunkedAfterFeat = makeNull("makenull-every-gene-in-the-map-chunked-after-feat", mapAll, "-chunked", "T", "-crits", "feat_MAXTF", "-debug", "y", "-infeat", new File(fixture11, "feat_main.txt").getPath());
         observeNull(chunkedAfterFeat);
         drawnAgain(chunkedAfterFeat, printedValues(chunkedAfterFeat), "1234", "tf,tf", 1);
