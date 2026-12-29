@@ -473,13 +473,24 @@ public class MAKflow {
                     System.exit(1);
                 }
 
-                String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix;
+                //the prefix and the number of the null tasks of level 2: InterPolateNulls takes only their
+                //tables and writes nothing unless every one of them left its tables and a report with outcome ok
+                String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix +
+                        " -prefix " + nullprefix + " -tasks " + maxnulljobs;
                 if (stdout)
                     interpolate += " &> " + output + "InterPolateNulls.out";
 
                 String interpolate_shell = "runInterpolate.sh";
 
-                runCmd(interpolate, scriptbox, interpolate_shell);
+                int interpolate_status = runCmdStatus(interpolate, scriptbox, interpolate_shell);
+                if (interpolate_status != 0) {
+                    System.out.println("ERROR: InterPolateNulls ended with status " + interpolate_status + " and the null tables in " + localpath + input +
+                            " were not interpolated. Its output, with the line that says why, is in " +
+                            localpath + (stdout ? output + "InterPolateNulls.out" : scriptbox + interpolate_shell + ".out") +
+                            (stdout ? "; what the shell itself printed is in " + localpath + scriptbox + interpolate_shell + ".out" : "") +
+                            ". Please check whether every task of the MakeNull task file was successfully run.\nExiting now...");
+                    System.exit(1);
+                }
             }
             setLevel += 1;
             long end = System.currentTimeMillis();
@@ -2976,6 +2987,34 @@ public class MAKflow {
      */
     private static void printLevelLabels(int levelnumber) {
         System.out.println(labels[levelnumber]);
+    }
+
+    /**
+     * Writes a command into a script, runs the script and waits for it, like runCmd, and
+     * returns its exit status. What the script prints goes to the file beside it whose name
+     * is that of the script and ".out".
+     *
+     * @param cmd
+     * @param scriptbox
+     * @param scriptname
+     * @return the exit status of the script, or -1 when it could not be run
+     */
+    private int runCmdStatus(String cmd, String scriptbox, String scriptname) {
+
+        TextFile.write(cmd, scriptbox + scriptname);
+        Process p = null;
+
+        try {
+            ProcessBuilder pb = new ProcessBuilder("bash", scriptbox + scriptname);
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(new File(scriptbox + scriptname + ".out"));
+            p = pb.start();
+            return p.waitFor();
+        } catch (Exception ex) {
+            if (p != null) p.destroy();
+            System.out.println(ex);
+            return -1;
+        }
     }
 
     /**

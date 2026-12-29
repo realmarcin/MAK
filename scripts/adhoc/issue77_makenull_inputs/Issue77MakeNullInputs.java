@@ -18,11 +18,12 @@
  *             one failure line that names the file, the report with the outcome failed, the
  *             complete files of earlier steps kept, and no temporary file left;
  *          C. the new fields of the report;
- *          D. the temporary files: MakeNull gives each a name that InterPolateNulls, which
- *             takes every file of the tables directory whose name holds a table label, does
- *             not take (InterPolateNulls is run on a directory with such leftovers and
- *             without), and what util.StrictFile does step by step, asked through reflection
- *             because the older jars have no such class.
+ *          D. the temporary files: MakeNull gives each a name that InterPolateNulls does not
+ *             take (InterPolateNulls is run on a directory with such leftovers and without;
+ *             until issue 118 it took every file of the tables directory whose name holds a
+ *             table label, and since then only names that end in .txt), and what
+ *             util.StrictFile does step by step, asked through reflection because the older
+ *             jars have no such class.
  *          The same checks run against any MAK jar; an older jar is expected to fail many.
  *          For each run an OBSERVED line says what the jar under test did, with the work
  *          directory written as WORK so that the lines of two jars can be compared.
@@ -656,8 +657,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         OUT.println("== D. InterPolateNulls and a temporary file that a killed run left ==");
         //The tables of two ordinary criteria and of the feature criterion, as a run directory
         //of MAKflow would hold them. InterPolateNulls is run on them as they are, with a
-        //leftover temporary file of every file under the name MakeNull gives it, and, as a
-        //control, with a leftover that keeps the name of its table.
+        //leftover temporary file of every file under the name MakeNull gives it, and with a
+        //leftover that keeps the name of its table and ends in .part.
         final File ipn = new File(WORK, "interpolate-nulls");
         final File plain = new File(ipn, "tables-plain"), withParts = new File(ipn, "tables-with-leftovers"), control = new File(ipn, "tables-with-a-named-leftover");
         final List<String> finals = new ArrayList<String>();
@@ -696,10 +697,13 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 return written(new File(ipn, "out-with-leftovers")).equals(written(new File(ipn, "out-plain"))) && written(new File(ipn, "out-plain")).length() > 0 ? null : "the output differs";
             }
         });
-        check(ipnRun, "the control: a leftover that keeps the name of its table is taken as one more median table, and the output differs, so this test can see a temporary file that is taken", new Test() {
+        //Until issue 118 this was the control that showed a leftover being taken: a file with the
+        //name of a table and the ending .part was one more median table, and the output differed.
+        //InterPolateNulls now takes only names that end in .txt, so this leftover is passed by too.
+        check(ipnRun, "a leftover that keeps the name of its table and ends in .part is passed by: InterPolateNulls takes the same files and writes the same output, byte for byte, as without it", new Test() {
             public String run() throws Exception {
-                if (!countsControl.contains("EXPR_MSER_MEDIAN 'mean' files 2")) return countsControl;
-                return written(new File(ipn, "out-with-a-named-leftover")).equals(written(new File(ipn, "out-plain"))) ? "the output is the same" : null;
+                if (!countsControl.equals(countsPlain)) return countsControl;
+                return written(new File(ipn, "out-with-a-named-leftover")).equals(written(new File(ipn, "out-plain"))) && written(new File(ipn, "out-plain")).length() > 0 ? null : "the output differs";
             }
         });
 
