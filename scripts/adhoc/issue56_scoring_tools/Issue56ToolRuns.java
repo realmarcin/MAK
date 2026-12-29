@@ -467,7 +467,7 @@ public class Issue56ToolRuns {
                         + r.count(r.stdout, "MAK FAILED") + " on standard output]");
         // the call is compared exactly: the call of another criterion does not match
         String format = "^MAK FAILED exit=1; sequence=none; stage=scoring in " + Pattern.quote(t.name) + "; reason=" + reason + "; "
-                + "call=" + Pattern.quote(t.call) + "; block=" + Pattern.quote(String.valueOf(block)) + "; R error=" + rerror + "$";
+                + "call=" + Pattern.quote(t.call) + "; block=" + Pattern.quote(String.valueOf(block)) + "; R error=" + rerror + "; start=none; report=none$";
         check(errLines.length == 1 && Pattern.compile(format).matcher(line).matches(),
                 what + ": the line names the tool, the failed block, the reason, the exact R call of its criterion and R's error [" + line + "]");
         // every other line on standard error is one a valid run prints too
@@ -617,7 +617,7 @@ public class Issue56ToolRuns {
                         + caughtLine.replace("ISSUE56 PROBE EARLIER FAILURE CAUGHT ", "") + "]");
         String[] earlierLines = earlier.lines(earlier.stderr, "MAK FAILED");
         check(earlier.ended && earlier.exit == 1 && earlierLines.length == 1 && Pattern.compile("^MAK FAILED exit=1; sequence=none; stage=scoring in EvaluateAllStarts; "
-                        + "reason=java\\.lang\\.NullPointerException.*; call=none; block=1,2,3,4,9/1,2,3; R error=none$").matcher(earlierLines[0]).matches(),
+                        + "reason=java\\.lang\\.NullPointerException.*; call=none; block=1,2,3,4,9/1,2,3; R error=none; start=none; report=none$").matcher(earlierLines[0]).matches(),
                 "EvaluateAllStarts after an earlier failed evaluation: a failure before the scoring call starts is reported for its own block and with no R call ["
                         + (earlier.ended ? "exit " + earlier.exit : "stopped by the test") + "; " + (earlierLines.length == 1 ? earlierLines[0] : earlierLines.length + " failure lines") + "]");
 
@@ -638,7 +638,7 @@ public class Issue56ToolRuns {
                 Run h = run(helper, helpers[i][0] + "-helper-" + mode, "none", 0, mode.equals("unformattable") ? "64m" : null);
                 String expect = "^MAK FAILED exit=1; sequence=none; " + (mode.equals("plain") ? "stage=scoring in " + helpers[i][0] + "; reason=" + thrown + "; call=none; block=1,2,3/4,5"
                         : mode.equals("failure") ? "stage=scoring in " + helpers[i][0] + "; reason=issue 56 helper probe; call=probe\\.call\\(\\); block=1,2,3/4,5"
-                        : "stage=outside the search; reason=" + thrown + "; call=none; block=none") + "; R error=none$";
+                        : "stage=outside the search; reason=" + thrown + "; call=none; block=none") + "; R error=none; start=none; report=none$";
                 String[] lines = h.lines(h.stderr, "MAK FAILED");
                 int traces = h.count(h.stdout, "\tat DataMining.Issue56HelperProbe.main(");
                 boolean reached = h.marker("ISSUE56 HELPER PROBE CALLING " + mode) && !h.marker("ISSUE56 HELPER PROBE RETURNED");

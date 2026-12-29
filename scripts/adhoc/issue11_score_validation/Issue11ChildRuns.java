@@ -312,11 +312,13 @@ public class Issue11ChildRuns {
         return m.find() ? m.group(1) : null;
     }
 
-    /* The fields of a failure line, or null if the line is not in the fixed format. */
+    /* The fields of a failure line, or null if the line is not in the fixed format: the seven
+       fields up to the R error, then the start and the report, which the line has since issue
+       54 and which are null for a line without them. The R error ends where those two begin. */
     static String[] fields(String line) {
-        Matcher m = Pattern.compile("^MAK FAILED exit=(\\d+); sequence=(.*?); stage=(.*?); reason=(.*?); call=(.*?); block=(.*?); R error=(.*)$").matcher(line);
+        Matcher m = Pattern.compile("^MAK FAILED exit=(\\d+); sequence=(.*?); stage=(.*?); reason=(.*?); call=(.*?); block=(.*?); R error=(.*?)(?:; start=([^;]*); report=([^;]*))?$").matcher(line);
         if (!m.matches()) return null;
-        return new String[]{m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7)};
+        return new String[]{m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7), m.group(8), m.group(9)};
     }
 
     /* The trajectory rows of a failure report: the lines after "trajectory so far" and its
@@ -347,7 +349,11 @@ public class Issue11ChildRuns {
         boolean done = !r.timedOut;
         check(done && r.exit == 1, what + " exits 1 " + r.seen());
         String[] lines = r.errLines();
-        boolean one = done && lines.length == 1 && Pattern.compile(linePattern).matcher(lines[0]).matches();
+        // Since issue 54 the line of a failed miner run ends with the start and with the path of
+        // its report, as the parameter file gives the output directory: the run directory, or
+        // the regulon directory of a series, which is relative to where the series runs.
+        String tail = "; start=1 of 1; report=" + Pattern.quote((r.out.equals(r.dir) ? r.dir.getPath() : r.out.getName()) + "/" + REPORT);
+        boolean one = done && lines.length == 1 && Pattern.compile(linePattern + tail).matcher(lines[0]).matches();
         check(one, what + " writes one line to standard error in the fixed format [" + (lines.length == 0 ? "nothing" : lines[0]) + "]");
         String report = r.report();
         String[] f = lines.length == 1 ? fields(lines[0]) : null;
@@ -642,7 +648,7 @@ public class Issue11ChildRuns {
         check(doneS && startup.exit == 1, "run with an exception after R has started exits 1 within the time limit " + startup.seen());
         String[] sl = startup.errLines();
         check(doneS && sl.length == 1 && Pattern.compile("MAK FAILED exit=1; sequence=none; stage=outside the search; "
-                        + "reason=java\\.lang\\.NullPointerException.*; call=none; block=none; R error=none").matcher(sl[0]).matches(),
+                        + "reason=java\\.lang\\.NullPointerException.*; call=none; block=none; R error=none; start=none; report=none").matcher(sl[0]).matches(),
                 "run with an exception after R has started writes one failure line [" + (sl.length == 0 ? "nothing" : sl[0]) + "]");
         check(doneS && startup.exit == 1 && startup.normalWritten().equals("none"),
                 "run with an exception after R has started writes none of the normal output files [" + startup.normalWritten() + (doneS ? "" : "; the run was killed") + "]");
