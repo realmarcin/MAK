@@ -5,8 +5,13 @@
  *        #113 and #114 where those change what a run does: the report has two more lines and
  *        one more column, a run with fewer than two samples for a cell or without the input
  *        of its criterion is refused at start-up, and a clean run that cannot write its report
- *        ends with status 3. The run and the helpers of this file are also used by
- *        ../issue77_makenull_inputs/Issue77MakeNullInputs.java.
+ *        ends with status 3. Changed for #75, #76, #96 and #100 where those change what a
+ *        chunked run does: a cell is the summary of its own samples under the right name,
+ *        every criterion is sampled at the largest gene size, a special criterion gets the
+ *        vector tables and the names of the unchunked path, and a criterion with nonull in
+ *        its label is passed by. The run and the helpers of this file are also used by
+ *        ../issue77_makenull_inputs/Issue77MakeNullInputs.java and
+ *        ../issue75_chunked_tables/Issue75ChunkedTables.java.
  * Purpose: Child-process tests of DataMining.MakeNull with real JRI on the synthetic fixture.
  *          Each run starts MakeNull as its own process with the R methods file
  *          fixture/inject_makenull.R, which records every evaluation of Critp.final and, where
@@ -14,9 +19,9 @@
  *          its exit status, standard output and error, the tables, the values file, the
  *          ranking file, the redraw report and the record of the evaluations. A clean
  *          unchunked table is compared with a direct calculation in R (fixture/direct_stats.R).
- *          A chunked table is compared between jars; one chunked run is also compared with a
- *          direct calculation of what the chunked code writes today, which is not what its
- *          table names say (issues 75 and 96, not changed here).
+ *          The chunked path gives the tables of the unchunked path since issues 75, 76, 96
+ *          and 100, whose own tests are in ../issue75_chunked_tables; here one chunked table
+ *          is compared with the direct calculation as well.
  *          The same checks run against any MAK jar; an older jar is expected to fail many.
  *          So that they fail there for the right reason, the criterion of an evaluation is
  *          taken from the arguments of the R call, and the evaluations are grouped into
@@ -89,7 +94,6 @@ public class Issue4165MakeNullRuns {
     static final String NO_ENGINE = "MAKENULL TEST EXIT HOOK engine=absent";
     static final String CALL_MSER = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=2,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=1,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     static final String CALL_FEMR = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=2,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=2,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
-    static final String CALL_MEANNONULL = "Critp.final(Ic,Jc,nullMeanData,nullMSEData,nullRegData,nullBinaryData,nullKendData,nullCorData,nullEucData,nullSpearData,nullInteractData,useNull=c(FALSE,FALSE,FALSE,FALSE,FALSE,FALSE,FALSE),ECindex=-1,ERegindex=-1,KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=TRUE,MeanARCind=1,ARCind=-1,RegARCind=-1,BinaryARCind=-1,InterI=FALSE,Invert=0,meanOnly=1,useAbs=c(0,0,0),frxnsign=F)";
     /*The arguments of the evaluations of MSER and of FEMR as the R methods file records them:
     every scalar argument that selects the criterion, as name=value. An evaluation belongs to
     a criterion when its record is this text, field for field.*/
@@ -191,8 +195,8 @@ public class Issue4165MakeNullRuns {
         }
 
         String prefix(String crit) {
-            //the chunked path writes the tables of a special criterion under the ordinary names
-            return (isSpecial(crit) && !chunked ? outPrefix + "_expr_" : outPrefix + "_abs" + abs + "_expr_") + crit + "_";
+            //a special criterion has no abs setting in the names of its files, on both paths (issue 76)
+            return (isSpecial(crit) ? outPrefix + "_expr_" : outPrefix + "_abs" + abs + "_expr_") + crit + "_";
         }
 
         File table(String crit, String kind) {
@@ -204,7 +208,7 @@ public class Issue4165MakeNullRuns {
         }
 
         File top(String crit) {
-            return new File(dir, "tables_top/" + (isSpecial(crit) && !chunked ? outPrefix + "_expr_" : outPrefix + "__abs" + abs + "_expr_") + crit + "_" + SEED + "_top1.txt");
+            return new File(dir, "tables_top/" + (isSpecial(crit) ? outPrefix + "_expr_" : outPrefix + "__abs" + abs + "_expr_") + crit + "_" + SEED + "_top1.txt");
         }
 
         /*where the name rule puts the report of this run*/
@@ -434,7 +438,8 @@ public class Issue4165MakeNullRuns {
 
         final Run cleanC = run(new Spec("clean-chunked", "MSER").chunked());
         cleanChunked(cleanC, SAMPLES);
-        chunkedTablesAsWritten(cleanC);
+        //a chunked table holds what its name says, computed from the samples of its own cell
+        tablesAreDirect(cleanC);
         keep(cleanC);
 
         final Run cleanTwo = run(new Spec("clean-unchunked-two-criteria", "MSER_FEMR"));
@@ -473,12 +478,12 @@ public class Issue4165MakeNullRuns {
         }
         observeSlots(single);
 
-        //In a chunked run only the first criterion is sampled at the largest gene size: the
-        //flag that ends the gene loop is not reset between criteria. The second criterion
-        //therefore has 48 samples, not 64, and the last column of its tables stays 0. This is
-        //so on every jar and is not changed here; the run records it.
+        //In a chunked run every criterion is sampled at the largest gene size (issue 100). Before,
+        //only the first was: the flag that ends the gene loop was not reset between criteria,
+        //so the second criterion had 48 samples, not 64, and the last column of its tables
+        //stayed 0. The run records what the jar does.
         final Run chunkedTwo = run(new Spec("clean-chunked-two-criteria", "MSER_FEMR").chunked());
-        cleanChunked(chunkedTwo, SAMPLES + 3 * 4 * NSAMP);
+        cleanChunked(chunkedTwo, 2 * SAMPLES);
         observeChunkedSecond(chunkedTwo);
         keep(chunkedTwo);
 
@@ -758,19 +763,37 @@ public class Issue4165MakeNullRuns {
         refused(noFeat, "the criterion feat needs a feature matrix, and there is no -infeat", "absent");
 
         OUT.println("== undefined components: the test follows the mask and the weighting of the value ==");
-        //The chunked path runs the MEAN labels with nonull. R is asked for the mean, the mask of
-        //the value has no entry set, so the value is the plain sum, which skips a NaN.
+        //A label with nonull is passed by on the chunked path as on the unchunked one (issue 114,
+        //and for the chunked path the decision made with issues 75 to 100): nothing is scored
+        //for it and no table is written. Before, the chunked path ran these labels, and they
+        //were the one way to the plain sum on that path: R was asked for the mean, the mask of
+        //the value had no entry set, so the value was the plain sum, which skips a NaN.
         for (String label : new String[]{"MEANnonull", "MEDRMEANnonull", "MEDCMEANnonull"}) {
-            Run clean = run(new Spec("clean-chunked-" + label, label).chunked());
-            cleanChunked(clean, SAMPLES);
-            keep(clean);
-            Run nan = run(new Spec("nan-once-chunked-" + label, label).chunked().inject("nan", "blocks:7").slot(1));
-            redrawOnce(nan, clean, "undefined", "expr_MEAN", "NaN");
+            final Run passed = run(new Spec("clean-chunked-" + label, label).chunked());
+            endsWith(passed, 0);
+            evaluations(passed, 0);
+            check(passed, "a criterion with nonull in its label is passed by on the chunked path: no table and no ranking file", new Test() {
+                public String run() {
+                    return passed.filesBesideReport().isEmpty() ? null : passed.filesBesideReport().toString();
+                }
+            });
+            reportIs(passed, "ok", new String[0], label);
+            noFailureLine(passed);
         }
-        final Run meanAlways = run(new Spec("nan-always-chunked-MEANnonull", "MEANnonull").chunked().inject("nan", "all").slot(1));
-        failed(meanAlways, LIMIT + 1, "MakeNull, criterion MEANnonull, genes 3, experiments 3, sample 0, redraws in the cell 20",
-                "the component expr_MEAN is undefined (NaN), and the cell has had its 20 redraws", CALL_MEANNONULL, meanAlways.calls.isEmpty() ? "" : last(meanAlways).block(), null);
-        reportIs(meanAlways, "failed", new String[]{"!MEANnonull\t3\t3\t0\t20\tnone"});
+        //One redraw under the plain sum on the chunked path, with a label that is not passed by:
+        //BinaryR. The mask of the value has no entry for the Binary criterion, so the value is
+        //the plain sum, and a NaN in the slot of another component makes the score undefined.
+        final Run cleanBinary = run(new Spec("clean-chunked-BinaryR", "BinaryR").chunked());
+        cleanChunked(cleanBinary, SAMPLES);
+        final Run nanBinary = run(new Spec("nan-once-chunked-BinaryR", "BinaryR").chunked().inject("nan", "blocks:7").slot(1));
+        redrawOnce(nanBinary, cleanBinary, "undefined", "expr_MEAN", "NaN");
+        //The plain sum on the chunked path when every block is undefined: the feature
+        //criterion, whose mask has no entry set. A block of one gene has no pair of genes, so
+        //its feature score is undefined, and every block of that size is.
+        final Run featOneChunked = run(new Spec("feature-criterion-from-one-gene-chunked", "feat").chunked().genes(1, 4).arg("-infeat", FIXTURE11 + "/feat_main.txt"));
+        failed(featOneChunked, 0, "MakeNull, criterion feat, genes 1, experiments 6, sample 0, redraws in the cell 20",
+                "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
+        reportIs(featOneChunked, "failed", new String[]{"!feat\t1\t6\t0\t20\tnone"});
 
         //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
         //combined by the plain sum; the NaN is in the slot of another component.
@@ -1011,8 +1034,8 @@ public class Issue4165MakeNullRuns {
                     return null;
                 }
             });
-            //The values of the samples are on disk for the unchunked run only. A chunked table holds
-            //sums over all cells so far (issue 75), so its entries differ even for a constant score.
+            //The values of the samples are on disk for the unchunked run only: the chunked path
+            //writes no values file.
             if (!chunked)
                 check(tf, "the values in the values file, one for each sample, are not all the same and none is 1.0", new Test() {
                     public String run() throws Exception {
@@ -1368,7 +1391,8 @@ public class Issue4165MakeNullRuns {
         noFailureLine(r);
     }
 
-    /*A clean chunked run. Its tables are compared between jars, not with a direct calculation.*/
+    /*A clean chunked run: its evaluations, its files and its report. The values of its tables
+    are checked in ../issue75_chunked_tables.*/
     static void cleanChunked(final Run r, int expected) {
         endsWith(r, 0);
         evaluations(r, expected);
@@ -1675,41 +1699,6 @@ public class Issue4165MakeNullRuns {
                         if (!same(direct.get(cell)[0], median.get(cell))) return r.crits[k] + " median of cell " + cell + ": " + median.get(cell) + ", R gives " + direct.get(cell)[0];
                         if (!same(direct.get(cell)[1], iqr.get(cell))) return r.crits[k] + " IQR of cell " + cell + ": " + iqr.get(cell) + ", R gives " + direct.get(cell)[1];
                     }
-                }
-                return null;
-            }
-        });
-    }
-
-    /*What the chunked path writes today, computed directly in R from the scores R returned.
-    It is not what the names of its tables say, and this is so on every jar: a cell is
-    computed from the values of all cells so far (issue 75), and the pair of median and IQR
-    goes into the tables named mean and sd while the pair of mean and SD goes into the tables
-    named median and 0.5IQR (issue 96). The check records that; nothing here changes it.*/
-    static void chunkedTablesAsWritten(final Run r) {
-        check(r, "what the chunked code writes, computed directly in R: the tables named mean and sd hold median() and IQR() of the values of all cells so far, and the tables named median and 0.5IQR hold their mean and standard deviation over the sample count of one cell", new Test() {
-            public String run() throws Exception {
-                String crit = r.crits[0];
-                List<List<Call>> samples = allSamples(r);
-                if (samples.size() != SAMPLES) return samples.size() + " samples";
-                Map<String, List<Double>> soFar = new LinkedHashMap<String, List<Double>>();
-                List<Double> values = new ArrayList<Double>();
-                for (List<Call> s : samples) {
-                    Call c = accepted(s);
-                    if (c == null) return "a sample without a score";
-                    values.add(c.second[SLOT.get(crit)]);
-                    soFar.put(c.cell(), new ArrayList<Double>(values));
-                }
-                if (soFar.size() != CELLS) return soFar.size() + " cells";
-                Map<String, double[]> direct = direct(r, crit + "-all-cells-so-far", soFar, NSAMP);
-                Map<String, Double> mean = table(r.table(crit, "mean")), sd = table(r.table(crit, "sd")), median = table(r.table(crit, "median")), iqr = table(r.table(crit, "0.5IQR"));
-                for (String cell : soFar.keySet()) {
-                    double[] d = direct.get(cell);
-                    if (!same(d[0], mean.get(cell))) return "cell " + cell + ": the table named mean holds " + mean.get(cell) + ", the median so far is " + d[0];
-                    if (!same(d[1], sd.get(cell))) return "cell " + cell + ": the table named sd holds " + sd.get(cell) + ", the IQR so far is " + d[1];
-                    //the Java sums run in the order of a hash map, so the last digits can differ
-                    if (!close(d[2], median.get(cell))) return "cell " + cell + ": the table named median holds " + median.get(cell) + ", R gives " + d[2];
-                    if (!close(d[3], iqr.get(cell))) return "cell " + cell + ": the table named 0.5IQR holds " + iqr.get(cell) + ", R gives " + d[3];
                 }
                 return null;
             }

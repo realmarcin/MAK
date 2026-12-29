@@ -242,7 +242,8 @@ public class Issue98TFRuns {
     // ------------------------------------------------------------------ MakeNull
 
     /* One MakeNull run with the criterion MAXTF and a TF map: gene sizes 3 to 6, four samples
-       for a size, the seed 1234. */
+       for a size, the seed 1234. An option given in more replaces the one of the standard
+       command, or is added to it. */
     static Run makeNull(String name, String map, String... more) throws Exception {
         File d = new File(work, name);
         if (!new File(d, "tables").mkdirs()) throw new IllegalStateException("cannot create " + d);
@@ -250,7 +251,11 @@ public class Issue98TFRuns {
         cmd.addAll(Arrays.asList("DataMining.MakeNull", "-source", minerR, "-intxt", new File(fixtures, "expr_main.txt").getPath(), "-inR", new File(fixtures, "expr_main.Rdata").getPath(),
                 "-out", new File(d, "tables").getPath() + "/null", "-gmin", "3", "-gmax", "6", "-emin", "3", "-emax", "6", "-nsamp", "4",
                 "-genes", new File(fixtures, "expr_main_geneids.txt").getPath(), "-seed", "1234", "-crits", "MAXTF", "-inTF", map, "-frxnsign", "F", "-abs", "0,0,0", "-debug", "n"));
-        cmd.addAll(Arrays.asList(more));
+        for (int a = 0; a + 1 < more.length; a += 2) {
+            int at = cmd.indexOf(more[a]);
+            if (at != -1) cmd.set(at + 1, more[a + 1]);
+            else cmd.addAll(Arrays.asList(more[a], more[a + 1]));
+        }
         Run r = child(name, d, cmd, new File(d, "stdout.log"), new File(d, "stderr.log"));
         System.out.println(portable("RUN " + name + ": MakeNull, MAXTF, -inTF " + map + (more.length > 0 ? ", " + String.join(" ", more) : "") + ", " + r.ending()));
         return r;
@@ -299,7 +304,11 @@ public class Issue98TFRuns {
         return n;
     }
 
-    /* the cells of one table of a run, without the labels of the sizes, sorted; the table is found by a part of its name */
+    /* The cells of one table of a run, without the labels of the sizes, sorted; the table is
+       found by a part of its name. A table of two lines is a vector, the form of a TF table:
+       its second line holds values only. A table of more lines is over both sizes, the form
+       the chunked path gave a TF table before issue 76: each line after the first starts
+       with a size. */
     static List<Double> cells(Run r, String part) throws Exception {
         List<Double> l = new ArrayList<Double>();
         for (String n : r.files("tables")) {
@@ -307,7 +316,7 @@ public class Issue98TFRuns {
             String[] lines = read(new File(r.dir, "tables/" + n)).split("\n");
             for (int k = 1; k < lines.length; k++) {
                 String[] f = lines[k].split("\t");
-                for (int c = 1; c < f.length; c++) if (f[c].trim().length() > 0) l.add(Double.parseDouble(f[c].trim()));
+                for (int c = lines.length == 2 ? 0 : 1; c < f.length; c++) if (f[c].trim().length() > 0) l.add(Double.parseDouble(f[c].trim()));
             }
         }
         java.util.Collections.sort(l);
@@ -688,8 +697,10 @@ public class Issue98TFRuns {
             return f[3].equals("the component minTF is undefined (NaN): the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are Infinity, and the cell has had its 20 redraws")
                     && report.startsWith("outcome\tfailed\n") && nullInfinite.files("tables").isEmpty() ? null : nullInfinite.line();
         });
-        //the chunked path draws its blocks through the same rule
-        final Run nullPartChunked = makeNull("makenull-five-genes-in-the-map-chunked", mapPart, "-chunked", "T");
+        //The chunked path draws its blocks through the same rule. A TF criterion is sampled at the
+        //largest experiment size only, on the chunked path as well since issue 76: four cells.
+        //With twelve samples for a cell some of its draws have no gene in the map.
+        final Run nullPartChunked = makeNull("makenull-five-genes-in-the-map-chunked", mapPart, "-chunked", "T", "-nsamp", "12");
         observeNull(nullPartChunked);
         check(nullPartChunked.label, "the chunked run ends with exit 0 and a report with outcome ok; its draws without a gene in the map were drawn again, each redraw says so, and the report counts them", () -> {
             if (nullPartChunked.timedOut || nullPartChunked.exit != 0 || nullPartChunked.errLines().length != 0) return nullPartChunked.ending() + ", " + nullPartChunked.errLines().length + " lines on standard error";
@@ -703,28 +714,28 @@ public class Issue98TFRuns {
         //The tables of that run are summaries of scores that differ, so they cannot show whether a
         //draw that scored 1.0 went in. This map can: its five genes have the same ranks, 0.5, 0.75
         //and 1.0, which are exact in binary, so every block with a gene in the map scores exactly
-        //0.375. In a chunked run the values of all cells so far stay in one map (read in
-        //MakeNull.doChunked): the table named median holds their sum over the four samples of a
-        //cell, and the table named mean holds their median. With sixteen cells the first is
-        //0.375 times 1 to 16. One value of 1.0 among them moves that sum off these numbers.
-        final Run nullSameChunked = makeNull("makenull-five-equal-genes-in-the-map-chunked", new File(testDir, "fixture/tf_map_five_same.txt").getPath(), "-chunked", "T");
+        //0.375. Each cell is the summary of its own twelve values (issue 75), under the right
+        //name (issue 96): the median and the mean of a cell are 0.375 and its IQR and standard
+        //deviation are 0. One value of 1.0 in a cell moves its mean and its standard deviation.
+        final Run nullSameChunked = makeNull("makenull-five-equal-genes-in-the-map-chunked", new File(testDir, "fixture/tf_map_five_same.txt").getPath(), "-chunked", "T", "-nsamp", "12");
         observeNull(nullSameChunked);
-        System.out.println("OBSERVED " + nullSameChunked.label + ", the cells of its tables, sorted: median " + cells(nullSameChunked, "_MAXTF_median_") + "; mean " + cells(nullSameChunked, "_MAXTF_mean_") + "; sd " + cells(nullSameChunked, "_MAXTF_sd_"));
+        System.out.println("OBSERVED " + nullSameChunked.label + ", the cells of its tables, sorted: median " + cells(nullSameChunked, "_MAXTF_median_") + "; 0.5IQR " + cells(nullSameChunked, "_MAXTF_0.5IQR_")
+                + "; mean " + cells(nullSameChunked, "_MAXTF_mean_") + "; sd " + cells(nullSameChunked, "_MAXTF_sd_"));
         check(nullSameChunked.label, "the chunked run ends with exit 0, nothing on standard error and a report with outcome ok, and its draws without a gene in the map were drawn again", () -> {
             if (nullSameChunked.timedOut || nullSameChunked.exit != 0 || nullSameChunked.errLines().length != 0) return nullSameChunked.ending() + ", " + nullSameChunked.errLines().length + " lines on standard error";
             String report = reportOf(nullSameChunked);
             return report != null && report.startsWith("outcome\tok\n") && !redrawLines(nullSameChunked).isEmpty() ? null : redrawLines(nullSameChunked).size() + " redraws";
         });
-        check(nullSameChunked.label, "no draw that scored 1.0 went into its tables: every score of this map is exactly 0.375, and the sixteen cells of the table named median, which holds the sum of all values so far over the four samples of a cell, are 0.375 times 1 to 16", () -> {
-            List<Double> c = cells(nullSameChunked, "_MAXTF_median_");
-            if (c.size() != 16) return c.size() + " cells";
-            for (int k = 0; k < 16; k++) if (c.get(k) != 0.375 * (k + 1)) return "cell " + (k + 1) + " in their order is " + c.get(k) + ", not " + 0.375 * (k + 1);
+        check(nullSameChunked.label, "no draw that scored 1.0 went into its tables: every score of this map is exactly 0.375, and each of the four cells of the tables named median and mean is 0.375", () -> {
+            List<Double> median = cells(nullSameChunked, "_MAXTF_median_"), mean = cells(nullSameChunked, "_MAXTF_mean_");
+            if (median.size() != 4 || mean.size() != 4) return median.size() + " and " + mean.size() + " cells";
+            for (int k = 0; k < 4; k++) if (median.get(k) != 0.375 || mean.get(k) != 0.375) return "a cell of median is " + median.get(k) + ", one of mean is " + mean.get(k);
             return null;
         });
-        check(nullSameChunked.label, "the table named mean, which holds the median of all values so far, has 0.375 in each of its sixteen cells, and the table named sd has 0.0", () -> {
-            List<Double> mean = cells(nullSameChunked, "_MAXTF_mean_"), sd = cells(nullSameChunked, "_MAXTF_sd_");
-            if (mean.size() != 16 || sd.size() != 16) return mean.size() + " and " + sd.size() + " cells";
-            for (int k = 0; k < 16; k++) if (mean.get(k) != 0.375 || sd.get(k) != 0.0) return "a cell of mean is " + mean.get(k) + ", one of sd is " + sd.get(k);
+        check(nullSameChunked.label, "each of the four cells of the tables named 0.5IQR and sd is 0.0: the values of a cell are all the same", () -> {
+            List<Double> iqr = cells(nullSameChunked, "_MAXTF_0.5IQR_"), sd = cells(nullSameChunked, "_MAXTF_sd_");
+            if (iqr.size() != 4 || sd.size() != 4) return iqr.size() + " and " + sd.size() + " cells";
+            for (int k = 0; k < 4; k++) if (iqr.get(k) != 0.0 || sd.get(k) != 0.0) return "a cell of 0.5IQR is " + iqr.get(k) + ", one of sd is " + sd.get(k);
             return null;
         });
 

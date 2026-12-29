@@ -605,13 +605,14 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 return onlyPassed.filesBesideReport().isEmpty() ? null : onlyPassed.filesBesideReport().toString();
             }
         });
-        //the chunked path is left as it is: it passes no criterion by and writes its tables
-        final Run chunkedNonull = run(new Spec("nonull-criterion-chunked-is-not-passed-by", "MEANnonull").chunked());
+        //the chunked path has the same rule since issues 75 to 100: it passes the criterion by
+        //and writes no table for it. Before, it scored it and wrote its tables.
+        final Run chunkedNonull = run(new Spec("nonull-criterion-chunked-is-passed-by", "MEANnonull").chunked());
         observe(chunkedNonull);
-        clean(chunkedNonull, "none");
-        check(chunkedNonull, "the chunked path writes the four tables and the ranking file of a criterion with nonull in its label", new Test() {
+        clean(chunkedNonull, "MEANnonull");
+        check(chunkedNonull, "the chunked path writes its report and no other file for a criterion with nonull in its label", new Test() {
             public String run() {
-                return chunkedNonull.filesBesideReport().size() == 5 ? null : chunkedNonull.filesBesideReport().toString();
+                return chunkedNonull.filesBesideReport().isEmpty() ? null : chunkedNonull.filesBesideReport().toString();
             }
         });
 
