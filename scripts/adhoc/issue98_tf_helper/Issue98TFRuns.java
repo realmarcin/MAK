@@ -516,7 +516,10 @@ public class Issue98TFRuns {
         System.out.println(portable("OBSERVED " + r.label + ": " + r.ending() + "; files written " + r.files("out").size() + blocks + "; lines on standard error " + lines.length + "; the first: " + (lines.length == 0 ? "none" : lines[0])));
     }
 
-    static void tests() throws Exception {
+    /* Reads where the jar, the fixtures and the work directory are, and makes the work
+       directory. The tests of issue 145 (../issue145_tf_places) call it for the helpers of
+       this class. */
+    static void setUp() throws Exception {
         jar = new File(need("issue98.jar")).getCanonicalPath();
         jriDir = new File(need("issue98.jriDir")).getCanonicalPath();
         work = new File(need("issue98.work")).getCanonicalFile();
@@ -532,6 +535,10 @@ public class Issue98TFRuns {
         if (!work.mkdirs()) throw new IllegalStateException("cannot create " + work);
         keep = new File(work, "keep");
         if (!keep.mkdirs()) throw new IllegalStateException("cannot create " + keep);
+    }
+
+    static void tests() throws Exception {
+        setUp();
         final String mapAll = new File(fixture11, "tf_map.txt").getPath(), mapNone = new File(testDir, "fixture/tf_map_none.txt").getPath(),
                 mapPart = new File(testDir, "fixture/tf_map_part.txt").getPath(), mapOne = new File(testDir, "fixture/tf_map_one.txt").getPath();
 
@@ -594,12 +601,17 @@ public class Issue98TFRuns {
         helper("infinity-in-a-cell", "0.4999999999999999 bits 3fdffffffffffffe", "[0.4999999999999999, t1, t3]", "none");
         //an infinite rank in a TF that is not among the smallest is passed over, as before; in the one TF of a map it leaves no finite score
         helper("one-tf-with-infinity", NAN, "[NaN]", "the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are Infinity");
-        //no second place: the mean is over the place that exists, 1 - m, where it was 1 - m / 2
+        //a map of one TF has one place: the score is 1 - m, where it was 1 - m / 2
         helper("one-tf", "0.7999999999999999 bits 3fe9999999999999", "[0.7999999999999999, t1]", "none");
-        helper("every-tf-at-one-mean", "0.5 bits 3fe0000000000000", "[0.5, t1]", "none");
-        helper("two-tfs-tied", "0.5 bits 3fe0000000000000", "[0.5, t1]", "none");
-        //two TFs tied at the smallest mean and a third: the third takes the second place, as before
-        helper("two-of-three-tfs-tied-at-the-smallest-mean", "0.34999999999999987 bits 3fd6666666666664", "[0.34999999999999987, t1, t3]", "none");
+        //Ties count since issue 145: the second place is the second smallest mean, whether or not
+        //it equals the first. TFs at one mean m score 1 - m as before, and the list now names
+        //the two that take the places, the earlier column first, where it named one.
+        helper("every-tf-at-one-mean", "0.5 bits 3fe0000000000000", "[0.5, t1, t2]", "none");
+        helper("two-tfs-tied", "0.5 bits 3fe0000000000000", "[0.5, t1, t2]", "none");
+        //Two TFs tied at the smallest mean, 0.5, and a third at 0.8: the tied TF takes the second
+        //place and the score is 1 - 0.5. Before, both tied TFs were taken away, the third took
+        //the second place, and the score was 1 - (0.5 + 0.8) / 2.
+        helper("two-of-three-tfs-tied-at-the-smallest-mean", "0.5 bits 3fe0000000000000", "[0.5, t1, t2]", "none");
 
         System.out.println("== 2. MakeNull with the criterion MAXTF ==");
         final Run nullAll = makeNull("makenull-every-gene-in-the-map", mapAll);
@@ -870,8 +882,10 @@ public class Issue98TFRuns {
             String missing = missing(annotInside, "1", true) + missing(annotInside, "2", true);
             return missing.length() == 0 && annotInside.files("out").size() == 20 ? null : "missing:" + missing + "; files " + annotInside.files("out").size();
         });
-        check(annotInside.label, "the TF cloud of the first block names t2 and t3, and that of the second t1 and t2: the TFs of the two places", () ->
-                cloud(annotInside, "1").equals("[t2_, _t3]") && cloud(annotInside, "2").equals("[t1_, _t2]") ? null : cloud(annotInside, "1") + " and " + cloud(annotInside, "2"));
+        //In the second block, the genes 2, 3 and 5, t1 and t3 have the same mean rank, a third, and
+        //it is the smallest. Since issue 145 both take a place; before, t2 took the second.
+        check(annotInside.label, "the TF cloud of the first block names t2 and t3, and that of the second t1 and t3: the TFs of the two places", () ->
+                cloud(annotInside, "1").equals("[t2_, _t3]") && cloud(annotInside, "2").equals("[t1_, _t3]") ? null : cloud(annotInside, "1") + " and " + cloud(annotInside, "2"));
         File keepAnnot = new File(keep, "annotate-two-blocks-in-the-map");
         keepAnnot.mkdirs();
         for (String n : annotInside.files("out")) Files.copy(new File(annotInside.dir, "out/" + n).toPath(), new File(keepAnnot, n).toPath());
@@ -889,9 +903,9 @@ public class Issue98TFRuns {
             String missing = missing(annotOutside, "2", false);
             return missing.length() == 0 ? null : "missing:" + missing;
         });
-        check(annotOutside.label, "the run goes on: the block after it has its ten files, and its TF cloud names t1 and t2", () -> {
+        check(annotOutside.label, "the run goes on: the block after it has its ten files, and its TF cloud names t1 and t3", () -> {
             String missing = missing(annotOutside, "3", true);
-            return missing.length() == 0 && cloud(annotOutside, "3").equals("[t1_, _t2]") ? null : "missing:" + missing + "; the cloud holds " + cloud(annotOutside, "3");
+            return missing.length() == 0 && cloud(annotOutside, "3").equals("[t1_, _t3]") ? null : "missing:" + missing + "; the cloud holds " + cloud(annotOutside, "3");
         });
         check(annotOutside.label, "the two blocks inside the map have the files of the run without the block between them, byte for byte (the first line of the text data, which holds the number of the block, apart)", () -> {
             String[][] pairs = {{"1", "1"}, {"3", "2"}};
