@@ -291,6 +291,10 @@ public class AnnotateSet {
             len = data.length();
         }
 
+        //An empty text has no first character. A block whose TF score is undefined has no TF
+        //label, so its text is empty here: it stays empty, and no file is written for it.
+        if (data.length() == 0)
+            return data;
         if (data.charAt(0) == '\n') {
             System.out.println("removing firstApply char \\n");
             data = data.substring(1);
