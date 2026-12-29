@@ -973,7 +973,8 @@ public class InterPolateNulls {
     /**
      * Reads a table the way the sums always read it. A table over both sizes: every cell as
      * a number, the cell that is no number as NaN. A vector: the first row without its first
-     * cell, the sizes, and the second row without its last cell, the values.
+     * cell, the sizes, and the second row without its last cell, the values. Rows after the
+     * second are not read, as before.
      *
      * @param file
      * @param special true for a vector
@@ -991,8 +992,9 @@ public class InterPolateNulls {
             throw new IllegalArgumentException("the file holds no row");
         if (!special)
             return MoreArray.convfromString(g);
-        if (g.length != 2)
-            throw new IllegalArgumentException("a vector table has two rows, this file has " + g.length);
+        //the first two rows, as always: the chunked path of MakeNull writes more rows under these labels
+        if (g.length < 2)
+            throw new IllegalArgumentException("a vector table has a row of sizes and a row of values, this file has " + g.length + " row");
         String[] ind = g[0];
         ind = MoreArray.removeEntry(ind, 1);
         String[] data = g[1];

@@ -769,11 +769,15 @@ public class Issue99NullTaskRuns {
             write(new File(t, aVector), String.join("\n", lines) + "\n");
         });
         incomplete(full(vectorWord), 1, "[1] the table " + aVector + " holds a cell that is not a finite number, in row 2, column 2 of what is read");
+        //a vector is read from its first two rows, as before: a third row is not read
         final File vectorRows = caseOf("a-vector-with-three-rows", made, (t, r) -> {
             String s = read(new File(t, aVector));
-            write(new File(t, aVector), s + s.split("\n")[1] + "\n");
+            write(new File(t, aVector), s + "a third row, which is not read\n");
         });
-        incomplete(full(vectorRows), 1, "[1] the table " + aVector + " cannot be read as a table: ");
+        for (final Run r : new Run[]{full(vectorRows), two(vectorRows)})
+            sameFiles(r, c2, "a vector table is read from its first two rows, as before: the files are those of the complete directory");
+        final File vectorOneRow = caseOf("a-vector-with-one-row", made, (t, r) -> write(new File(t, aVector), read(new File(t, aVector)).split("\n")[0] + "\n"));
+        incomplete(full(vectorOneRow), 1, "[1] the table " + aVector + " cannot be read as a table: ");
         final File shorter = caseOf("a-table-with-a-row-less", made, (t, r) -> {
             String[] lines = read(new File(t, aMedian)).split("\n");
             write(new File(t, aMedian), String.join("\n", Arrays.copyOf(lines, lines.length - 1)) + "\n");
@@ -813,6 +817,30 @@ public class Issue99NullTaskRuns {
         });
         incomplete(severalRun, 3, "[1] the redraw report of seed 1 does not say outcome ok: ", "[2] there is no 0.5IQR table of MSER for seed 2, which has a median table",
                 "[3] the table " + table(PREFIX, 3, 2, "median") + " ");
+
+        System.out.println("== 7b. Tables of the chunked path of MakeNull ==");
+        //The chunked path writes a table over both sizes under the label of a vector criterion.
+        //InterPolateNulls reads such a table as it always did, from its first two rows, so a
+        //complete directory of chunked tasks gives the files it gave before. What those tables
+        //hold is not judged here. The averages of the test assume a vector of two rows, so the
+        //files are compared with those of the reference jar only.
+        final File chunkedMade = new File(work, "made-chunked");
+        if (!new File(chunkedMade, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + chunkedMade);
+        final Run[] chunkedTasks = new Run[3];
+        for (int seed = 1; seed <= 3; seed++) chunkedTasks[seed - 1] = makeNull(chunkedMade, PREFIX, seed, "MSER_MAXTF", "-chunked", "T");
+        final File chunkedVector = new File(chunkedMade, TABLES + "/" + PREFIX + "_1_abs000_expr_MAXTF_median_1.txt");
+        final int chunkedRows = chunkedVector.isFile() ? read(chunkedVector).split("\n").length : 0;
+        System.out.println("OBSERVED three chunked MakeNull tasks with MSER and MAXTF: " + chunkedTasks[0].ending() + ", " + chunkedTasks[1].ending() + ", " + chunkedTasks[2].ending()
+                + "; rows of the median table of MAXTF of the first task: " + chunkedRows);
+        check("chunked-tables", "three chunked MakeNull tasks with MSER and MAXTF end with exit 0, and their median table of MAXTF has more than two rows", () ->
+                chunkedTasks[0].exit == 0 && chunkedTasks[1].exit == 0 && chunkedTasks[2].exit == 0 && chunkedRows > 2 ? null : chunkedRows + " rows");
+        final File chunked = caseOf("chunked-tables", chunkedMade, null);
+        int chunkedTag = 0;
+        for (final Run r : new Run[]{two(chunked), full(chunked)}) {
+            check(r.label, "the run ends by itself with exit 0 and nothing on standard error, and writes the two files of MSER and of MAXTF", () ->
+                    !r.timedOut && r.exit == 0 && r.errLines().length == 0 && r.files.size() == 4 && r.inputUnchanged ? null : r.ending() + ", files " + r.files);
+            asReference(r, chunked, "chunked-" + (chunkedTag++));
+        }
 
         System.out.println("== 8. The directory and the arguments ==");
         final File emptyDir = caseOf("empty-directory", made, (t, r) -> {
