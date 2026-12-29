@@ -6,11 +6,12 @@
 #          be run against the shipped jar, a baseline build and a candidate build. It makes
 #          the fixture files, compiles the test sources against the jar, and runs one stage:
 #          Issue98TFRuns, which starts Issue98HelperProbe for every case of the helper, and
-#          MakeNull, RunMiner and, through Issue98FastRun, MinerFast with TF maps, as child
-#          processes. Only the synthetic fixture
+#          MakeNull, RunMiner, through Issue98FastRun MinerFast, and AnnotateSet with TF maps,
+#          as child processes. Only the synthetic fixture
 #          is used: the expression matrix, the parameter template, the TF map that holds
 #          every gene, the TF null table and the script that makes the Rdata file are those
-#          of the issue 11 tests, read in place; the other TF maps are in fixture/.
+#          of the issue 11 tests, read in place; the other TF maps are in fixture/, and the made-up inputs of
+#          AnnotateSet in fixture/annotate/.
 # Inputs:  $1 MAK_JAR   jar under test
 #          $2 JRI_DIR   directory holding JRI.jar and the JRI native library (rJava/jri)
 #          $3 WORK_DIR  new or empty directory outside any git checkout
@@ -86,7 +87,7 @@ echo "date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "sha256 jar under test: $(shasum -a 256 "$MAK_JAR" | cut -d' ' -f1)  $(basename "$MAK_JAR")"
 echo "sha256 JRI.jar: $(shasum -a 256 "$JRI_DIR/JRI.jar" | cut -d' ' -f1)"
 echo "sha256 Miner.R: $(shasum -a 256 "$MINER_R" | cut -d' ' -f1)"
-for f in "${SOURCES[@]}" "$HERE"/fixture/*; do
+for f in "${SOURCES[@]}" "$HERE"/fixture/*.txt "$HERE"/fixture/annotate/*.txt; do
     echo "sha256 test file: $(shasum -a 256 "$f" | cut -d' ' -f1)  ${f#"$HERE"/}"
 done
 for f in "${SHARED[@]}"; do

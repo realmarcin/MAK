@@ -31,7 +31,8 @@ public class Issue98HelperProbe {
 
     static final String[] CASES = {"valid", "valid-other-order", "no-labels", "null-label", "index-past-the-labels", "index-zero", "no-map", "map-without-labels",
             "one-gene-in-the-map", "no-gene-in-the-map", "nan-in-one-cell", "tf-without-a-value-first", "tf-without-a-value-in-the-middle", "tf-without-a-value-last",
-            "tf-without-a-value-is-the-only-one", "map-without-the-first-tf", "map-without-the-middle-tf", "map-without-the-last-tf", "infinity-in-a-cell", "one-tf-with-infinity", "one-tf", "every-tf-at-one-mean", "two-of-three-tfs-tied-at-the-smallest-mean", "two-tfs-tied"};
+            "tf-without-a-value-is-the-only-one", "map-without-the-first-tf", "map-without-the-middle-tf", "map-without-the-last-tf", "infinity-in-a-cell", "one-tf-with-infinity", "one-tf", "every-tf-at-one-mean", "two-of-three-tfs-tied-at-the-smallest-mean", "two-tfs-tied",
+            "no-list-of-genes", "empty-list-of-genes", "tf-with-both-infinities"};
 
     static SimpleMatrix map(double[][] rows, String[] tfs, String[] genes) {
         return new SimpleMatrix(rows, tfs, genes);
@@ -103,6 +104,13 @@ public class Issue98HelperProbe {
             m = map(new double[][]{{0.25, 0.5, 0.9}, {0.5, 0.25, 0.8}, {0.75, 0.75, 0.7}, {0.9, 0.9, 0.9}}, three, GENES);
         } else if (name.equals("two-tfs-tied")) {
             m = map(new double[][]{{0.25, 0.5}, {0.5, 0.25}, {0.75, 0.75}, {0.9, 0.9}}, new String[]{"t1", "t2"}, GENES);
+        } else if (name.equals("no-list-of-genes")) {
+            genes = null;
+        } else if (name.equals("empty-list-of-genes")) {
+            genes = new int[0];
+        } else if (name.equals("tf-with-both-infinities")) {
+            //the first TF has both infinities among the genes of the block: their sum is no number, so the TF has no mean
+            m = map(new double[][]{{INF, 0.4, 0.9}, {-INF, 0.5, 0.8}, {0.3, 0.6, 0.7}, {0.9, 0.9, 0.9}}, three, GENES);
         } else {
             System.out.println("no such case: " + name);
             System.exit(2);

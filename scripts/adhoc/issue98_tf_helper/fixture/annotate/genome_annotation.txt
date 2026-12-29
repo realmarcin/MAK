@@ -1,0 +1,15 @@
+c1	c2	c3	c4	c5	c6	c7	gene	name	c10	c11	cog	c13	tigr	role
+x	x	x	x	x	x	x	g01	n01	x	x	COG0	x	family0	role0: made up
+x	x	x	x	x	x	x	g02	n02	x	x	COG1	x	family1	role1: made up
+x	x	x	x	x	x	x	g03	n03	x	x	COG2	x	family0	role2: made up
+x	x	x	x	x	x	x	g04	n04	x	x	COG0	x	family1	role3: made up
+x	x	x	x	x	x	x	g05	n05	x	x	COG1	x	family0	role0: made up
+x	x	x	x	x	x	x	g06	n06	x	x	COG2	x	family1	role1: made up
+x	x	x	x	x	x	x	g07	n07	x	x	COG0	x	family0	role2: made up
+x	x	x	x	x	x	x	g08	n08	x	x	COG1	x	family1	role3: made up
+x	x	x	x	x	x	x	g09	n09	x	x	COG2	x	family0	role0: made up
+x	x	x	x	x	x	x	g10	n10	x	x	COG0	x	family1	role1: made up
+x	x	x	x	x	x	x	g11	n11	x	x	COG1	x	family0	role2: made up
+x	x	x	x	x	x	x	g12	n12	x	x	COG2	x	family1	role3: made up
+x	x	x	x	x	x	x	g13	n13	x	x	COG0	x	family0	role0: made up
+x	x	x	x	x	x	x	g14	n14	x	x	COG1	x	family1	role1: made up

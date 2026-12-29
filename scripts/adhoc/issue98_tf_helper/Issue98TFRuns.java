@@ -11,6 +11,9 @@
 //        3. RunMiner with a TF map and the TF null table of the issue 11 tests: a valid run, a
 //           start block with no gene in the map, and a search that reaches such a block; and
 //           MinerFast itself, through Issue98FastRun, on the last two.
+//        4. AnnotateSet on small made-up inputs (fixture/annotate), with the TF map of five
+//           genes: a list of two blocks inside the map, and the same with a block outside
+//           the map between them.
 //        The same checks run against any MAK jar; an older jar is expected to fail many. For
 //        each run an OBSERVED line says what the jar under test did, with the directories of
 //        the test run written as words.
@@ -296,6 +299,21 @@ public class Issue98TFRuns {
         return n;
     }
 
+    /* the cells of one table of a run, without the labels of the sizes, sorted; the table is found by a part of its name */
+    static List<Double> cells(Run r, String part) throws Exception {
+        List<Double> l = new ArrayList<Double>();
+        for (String n : r.files("tables")) {
+            if (!n.contains(part)) continue;
+            String[] lines = read(new File(r.dir, "tables/" + n)).split("\n");
+            for (int k = 1; k < lines.length; k++) {
+                String[] f = lines[k].split("\t");
+                for (int c = 1; c < f.length; c++) if (f[c].trim().length() > 0) l.add(Double.parseDouble(f[c].trim()));
+            }
+        }
+        java.util.Collections.sort(l);
+        return l;
+    }
+
     static void observeNull(Run r) throws Exception {
         String report = reportOf(r);
         List<String> v = values(r);
@@ -444,6 +462,51 @@ public class Issue98TFRuns {
         });
     }
 
+    // ------------------------------------------------------------------ AnnotateSet
+
+    /* the ten files of a block that is annotated in full; the first is the TF cloud */
+    static final String[] ANNOTATION = {"_TFEXP_cloud.txt", "_data.txt", "_geneids.txt", "_textdata.txt", "_TF_cloud.txt", "_GO_cloud.txt", "_TIGR_cloud.txt", "_PATH_cloud.txt", "_experiments_cloud.txt", "_experiments.txt"};
+
+    /* One run of AnnotateSet on the made-up inputs of fixture/annotate, with a list of blocks and a TF map. */
+    static Run annotate(String name, String blocks, String map) throws Exception {
+        File d = new File(work, name), a = new File(testDir, "fixture/annotate");
+        if (!new File(d, "out").mkdirs()) throw new IllegalStateException("cannot create " + d);
+        List<String> cmd = javaWithR();
+        cmd.addAll(Arrays.asList("DataMining.func.AnnotateSet", "-bic", new File(a, blocks).getPath(), "-expr", new File(fixtures, "expr_main.txt").getPath(), "-tab", new File(a, "genome_annotation.txt").getPath(),
+                "-GOT", new File(a, "go_terms.txt").getPath(), "-goyeast", new File(a, "go_genes.txt").getPath(), "-TFEXP", map, "-TFREF", new File(a, "tf_reference.txt").getPath(),
+                "-PATH", new File(a, "pathways.txt").getPath(), "-out", new File(d, "out").getPath()));
+        Run r = child(name, d, cmd, new File(d, "stdout.log"), new File(d, "stderr.log"));
+        System.out.println(portable("RUN " + name + ": AnnotateSet, blocks " + blocks + ", -TFEXP " + map + ", " + r.ending() + ", files written " + r.files("out").size()));
+        return r;
+    }
+
+    /* the files a block lacks, of its ten, or of the nine without the TF cloud */
+    static String missing(Run r, String block, boolean withCloud) {
+        String s = "";
+        for (int k = withCloud ? 0 : 1; k < ANNOTATION.length; k++) if (!new File(r.dir, "out/" + block + ANNOTATION[k]).isFile()) s += " " + block + ANNOTATION[k];
+        return s;
+    }
+
+    /* the lines of the TF cloud of a block, or "no file" */
+    static String cloud(Run r, String block) throws Exception {
+        File f = new File(r.dir, "out/" + block + "_TFEXP_cloud.txt");
+        if (!f.isFile()) return "no file";
+        List<String> l = new ArrayList<String>();
+        for (String s : read(f).split("\n")) if (s.length() > 0) l.add(s);
+        return l.toString();
+    }
+
+    static void observeAnnotate(Run r) throws Exception {
+        String[] lines = r.errLines();
+        String blocks = "";
+        for (String b : new String[]{"1", "2", "3"}) {
+            int n = 0;
+            for (String name : r.files("out")) if (name.startsWith(b + "_")) n++;
+            if (n > 0) blocks += "; block " + b + ": " + n + " files, TF cloud " + cloud(r, b);
+        }
+        System.out.println(portable("OBSERVED " + r.label + ": " + r.ending() + "; files written " + r.files("out").size() + blocks + "; lines on standard error " + lines.length + "; the first: " + (lines.length == 0 ? "none" : lines[0])));
+    }
+
     static void tests() throws Exception {
         jar = new File(need("issue98.jar")).getCanonicalPath();
         jriDir = new File(need("issue98.jriDir")).getCanonicalPath();
@@ -481,6 +544,10 @@ public class Issue98TFRuns {
                 "threw java.lang.IllegalArgumentException: " + PREFIX + "there is no TF map");
         helper("map-without-labels", "threw java.lang.IllegalArgumentException: " + PREFIX + "the TF map has no gene labels", "threw java.lang.IllegalArgumentException: " + PREFIX + "the TF map has no gene labels",
                 "threw java.lang.IllegalArgumentException: " + PREFIX + "the TF map has no gene labels");
+        helper("no-list-of-genes", "threw java.lang.IllegalArgumentException: " + PREFIX + "the block has no list of genes", "threw java.lang.IllegalArgumentException: " + PREFIX + "the block has no list of genes",
+                "threw java.lang.IllegalArgumentException: " + PREFIX + "the block has no list of genes");
+        //a list of no genes is a block, and none of its genes is in the map: undefined, not thrown
+        helper("empty-list-of-genes", NAN, "[NaN]", String.format(NO_GENE, 0));
         //one gene of the block in the map: the score is made from that gene, as before
         helper("one-gene-in-the-map", "0.75 bits 3fe8000000000000", "[0.75, t1, t2]", "none");
         //no gene in the map: undefined, where it was the best score there is
@@ -505,6 +572,14 @@ public class Issue98TFRuns {
                 return a != null && a.equals(b) && la != null && la.equals(lb) ? null : a + " and " + la + ", against " + b + " and " + lb;
             });
         }
+        //A TF whose ranks for the block hold both infinities has no mean either, since their sum is
+        //no number: it is left out in the same way.
+        helper("tf-with-both-infinities", "0.34999999999999987 bits 3fd6666666666664", "[0.34999999999999987, t2, t3]", "none");
+        check("helper tf-with-both-infinities", "the score and the list are those of the map without that TF, map-without-the-first-tf, as this jar gives them", () -> {
+            String a = said(HELPER.get("tf-with-both-infinities"), "tf-with-both-infinities", "score"), b = said(HELPER.get("map-without-the-first-tf"), "map-without-the-first-tf", "score");
+            String la = said(HELPER.get("tf-with-both-infinities"), "tf-with-both-infinities", "list"), lb = said(HELPER.get("map-without-the-first-tf"), "map-without-the-first-tf", "list");
+            return a != null && a.equals(b) && la != null && la.equals(lb) ? null : a + " and " + la + ", against " + b + " and " + lb;
+        });
         //no TF with a value: there is no place at all
         helper("tf-without-a-value-is-the-only-one", NAN, "[NaN]", "no TF of the map has a value for any of the 3 genes of the block that are in it");
         helper("infinity-in-a-cell", "0.4999999999999999 bits 3fdffffffffffffe", "[0.4999999999999999, t1, t3]", "none");
@@ -625,6 +700,34 @@ public class Issue98TFRuns {
             return undefinedInReport(report) == redraws.size() ? null : redraws.size() + " redraws, the report counts " + undefinedInReport(report);
         });
 
+        //The tables of that run are summaries of scores that differ, so they cannot show whether a
+        //draw that scored 1.0 went in. This map can: its five genes have the same ranks, 0.5, 0.75
+        //and 1.0, which are exact in binary, so every block with a gene in the map scores exactly
+        //0.375. In a chunked run the values of all cells so far stay in one map (read in
+        //MakeNull.doChunked): the table named median holds their sum over the four samples of a
+        //cell, and the table named mean holds their median. With sixteen cells the first is
+        //0.375 times 1 to 16. One value of 1.0 among them moves that sum off these numbers.
+        final Run nullSameChunked = makeNull("makenull-five-equal-genes-in-the-map-chunked", new File(testDir, "fixture/tf_map_five_same.txt").getPath(), "-chunked", "T");
+        observeNull(nullSameChunked);
+        System.out.println("OBSERVED " + nullSameChunked.label + ", the cells of its tables, sorted: median " + cells(nullSameChunked, "_MAXTF_median_") + "; mean " + cells(nullSameChunked, "_MAXTF_mean_") + "; sd " + cells(nullSameChunked, "_MAXTF_sd_"));
+        check(nullSameChunked.label, "the chunked run ends with exit 0, nothing on standard error and a report with outcome ok, and its draws without a gene in the map were drawn again", () -> {
+            if (nullSameChunked.timedOut || nullSameChunked.exit != 0 || nullSameChunked.errLines().length != 0) return nullSameChunked.ending() + ", " + nullSameChunked.errLines().length + " lines on standard error";
+            String report = reportOf(nullSameChunked);
+            return report != null && report.startsWith("outcome\tok\n") && !redrawLines(nullSameChunked).isEmpty() ? null : redrawLines(nullSameChunked).size() + " redraws";
+        });
+        check(nullSameChunked.label, "no draw that scored 1.0 went into its tables: every score of this map is exactly 0.375, and the sixteen cells of the table named median, which holds the sum of all values so far over the four samples of a cell, are 0.375 times 1 to 16", () -> {
+            List<Double> c = cells(nullSameChunked, "_MAXTF_median_");
+            if (c.size() != 16) return c.size() + " cells";
+            for (int k = 0; k < 16; k++) if (c.get(k) != 0.375 * (k + 1)) return "cell " + (k + 1) + " in their order is " + c.get(k) + ", not " + 0.375 * (k + 1);
+            return null;
+        });
+        check(nullSameChunked.label, "the table named mean, which holds the median of all values so far, has 0.375 in each of its sixteen cells, and the table named sd has 0.0", () -> {
+            List<Double> mean = cells(nullSameChunked, "_MAXTF_mean_"), sd = cells(nullSameChunked, "_MAXTF_sd_");
+            if (mean.size() != 16 || sd.size() != 16) return mean.size() + " and " + sd.size() + " cells";
+            for (int k = 0; k < 16; k++) if (mean.get(k) != 0.375 || sd.get(k) != 0.0) return "a cell of mean is " + mean.get(k) + ", one of sd is " + sd.get(k);
+            return null;
+        });
+
         System.out.println("== 3. The miner with a TF map and the TF null table ==");
         final Run valid = miner("miner-every-gene-in-the-map", mapAll, "1,2,3,4/1,2,3");
         observeMiner(valid);
@@ -674,7 +777,8 @@ public class Issue98TFRuns {
         });
         //MinerFast itself: the command RunMinerFast runs Miner (issue 45), so these two runs start
         //the class of the tests that builds RunMinerBackFast.
-        final Run fastReached = miner("fast-search-reaches-a-block-outside-the-map", mapOne, "5,6,7,8,9,10/1,2,3,4", true, true, 0, false);
+        //From this starting block the search of master leaves the map in MinerFast as well.
+        final Run fastReached = miner("fast-search-reaches-a-block-outside-the-map", mapOne, "1,5/1,2,3", true, true, 0, false);
         observeMiner(fastReached);
         ranFast(fastReached);
         searchWentOn(fastReached, "5");
@@ -682,6 +786,12 @@ public class Issue98TFRuns {
         observeMiner(fastOutside);
         ranFast(fastOutside);
         undefinedInMiner(fastOutside, "starting block", "the TF score of the block is undefined: " + String.format(NO_GENE, 4), "6,7,8,9/1,2,3");
+        //A score that is undefined for another cause, in a miner: the one TF of the map has an
+        //infinite rank for every gene, so the starting block has no finite score. Master builds
+        //the R call with -Infinity in it, which R cannot read.
+        final Run infiniteStart = miner("miner-start-block-with-an-infinite-rank", new File(testDir, "fixture/tf_map_infinite_rank.txt").getPath(), "1,2,3,4/1,2,3");
+        observeMiner(infiniteStart);
+        undefinedInMiner(infiniteStart, "starting block", "the TF score of the block is undefined: the mean ranks of its 4 genes in the TF map give no finite score: the smallest mean ranks found are Infinity", "1,2,3,4/1,2,3");
         //A lookup that cannot be made, at a candidate: six gene labels for the fourteen genes, and
         //a starting block inside them. A candidate that adds a later gene is thrown by the helper.
         //That is not an undefined score: it ends the run.
@@ -738,6 +848,54 @@ public class Issue98TFRuns {
             if (shortLabels.timedOut || shortLabels.exit != 1 || f == null) return shortLabels.ending() + ", " + shortLabels.errLines().length + " lines on standard error";
             return f[2].equals("starting block") && f[3].equals("java.lang.IllegalArgumentException: " + PREFIX + "gene 4 of the block is outside the 3 gene labels") && f[5].equals("1,2,3,4/1,2,3")
                     && new File(shortDir, REPORT).isFile() ? null : shortLabels.line();
+        });
+
+        System.out.println("== 4. AnnotateSet with the TF map of five genes ==");
+        //Two blocks inside the map: each gets its ten files, with the two TFs of its places in the TF cloud.
+        final Run annotInside = annotate("annotate-two-blocks-in-the-map", "blocks_inside.txt", mapPart);
+        observeAnnotate(annotInside);
+        check(annotInside.label, "the run ends by itself with exit 0 and nothing on standard error, and each of the two blocks has its ten files", () -> {
+            if (annotInside.timedOut || annotInside.exit != 0 || annotInside.errLines().length != 0) return annotInside.ending() + ", " + annotInside.errLines().length + " lines on standard error";
+            String missing = missing(annotInside, "1", true) + missing(annotInside, "2", true);
+            return missing.length() == 0 && annotInside.files("out").size() == 20 ? null : "missing:" + missing + "; files " + annotInside.files("out").size();
+        });
+        check(annotInside.label, "the TF cloud of the first block names t2 and t3, and that of the second t1 and t2: the TFs of the two places", () ->
+                cloud(annotInside, "1").equals("[t2_, _t3]") && cloud(annotInside, "2").equals("[t1_, _t2]") ? null : cloud(annotInside, "1") + " and " + cloud(annotInside, "2"));
+        File keepAnnot = new File(keep, "annotate-two-blocks-in-the-map");
+        keepAnnot.mkdirs();
+        for (String n : annotInside.files("out")) Files.copy(new File(annotInside.dir, "out/" + n).toPath(), new File(keepAnnot, n).toPath());
+
+        //The same two blocks with a block outside the map between them. That block has no TF
+        //label: it gets no TF cloud and its other files, and the run goes on to the next block.
+        final Run annotOutside = annotate("annotate-a-block-outside-the-map-between-two-inside", "blocks_three.txt", mapPart);
+        observeAnnotate(annotOutside);
+        check(annotOutside.label, "the run ends by itself with exit 0 and nothing on standard error", () ->
+                !annotOutside.timedOut && annotOutside.exit == 0 && annotOutside.errLines().length == 0 ? null
+                        : annotOutside.ending() + ", " + annotOutside.errLines().length + " lines on standard error" + (annotOutside.errLines().length > 0 ? ": " + annotOutside.errLines()[0] : ""));
+        check(annotOutside.label, "the block outside the map, the second, gets no file 2_TFEXP_cloud.txt", () ->
+                new File(annotOutside.dir, "out/2_TFEXP_cloud.txt").exists() ? "the file is there and holds " + cloud(annotOutside, "2") : null);
+        check(annotOutside.label, "that block has its nine other files", () -> {
+            String missing = missing(annotOutside, "2", false);
+            return missing.length() == 0 ? null : "missing:" + missing;
+        });
+        check(annotOutside.label, "the run goes on: the block after it has its ten files, and its TF cloud names t1 and t2", () -> {
+            String missing = missing(annotOutside, "3", true);
+            return missing.length() == 0 && cloud(annotOutside, "3").equals("[t1_, _t2]") ? null : "missing:" + missing + "; the cloud holds " + cloud(annotOutside, "3");
+        });
+        check(annotOutside.label, "the two blocks inside the map have the files of the run without the block between them, byte for byte (the first line of the text data, which holds the number of the block, apart)", () -> {
+            String[][] pairs = {{"1", "1"}, {"3", "2"}};
+            for (String[] p : pairs)
+                for (String n : ANNOTATION) {
+                    File a = new File(annotOutside.dir, "out/" + p[0] + n), b = new File(annotInside.dir, "out/" + p[1] + n);
+                    if (!a.isFile() || !b.isFile()) return p[0] + n + " or " + p[1] + n + " is missing";
+                    String ta = read(a), tb = read(b);
+                    if (n.equals("_textdata.txt")) {
+                        ta = ta.substring(ta.indexOf('\n') + 1);
+                        tb = tb.substring(tb.indexOf('\n') + 1);
+                    }
+                    if (!ta.equals(tb)) return p[0] + n + " differs from " + p[1] + n;
+                }
+            return null;
         });
 
         System.out.println("== every run ==");
