@@ -14,14 +14,16 @@ import java.security.MessageDigest;
 /**
  * Writes a text file so that its final name never holds a partial file. The text goes to a
  * temporary file in the directory of the target, every error of the write and of the close is
- * thrown, the size of the temporary file is compared with what was written, and only then is
- * the file renamed to its final name.
+ * thrown, the operating system is asked to put the file on disk, the size of the temporary
+ * file is compared with what was written, and only then is the file renamed to its final name.
+ * The rename itself is not synced: after a loss of power the final name can be missing or
+ * still be the older file, but it does not hold part of a file.
  * <p/>
  * TextFile.write and DelimFile.write print an IOException and return, so their caller cannot
  * tell a file that was written from one that was not. They are left as they are. Here every
  * failure is an IOException whose message starts with the step that failed (open, write,
- * close, check, rename or delete) and the file it failed on, and the caller decides what the
- * failure means.
+ * sync, close, check, rename or delete) and the file it failed on, and the caller decides what
+ * the failure means.
  * <p/>
  * The text is encoded as TextFile.write encodes it, with the default charset, so a caller that
  * moves from there to here writes the same bytes.
@@ -113,7 +115,8 @@ public final class StrictFile {
      * @return the temporary file, complete
      * @throws IOException when something that is not a regular file is at the temporary path
      *                     (it is left as it is), when the temporary path is the final path,
-     *                     or when the file could not be opened, written, closed or checked.
+     *                     or when the file could not be opened, written, synced, closed or
+     *                     checked.
      *                     A file that was opened here is then removed; one that could not
      *                     be opened is left; a removal that fails is named in the message
      */
@@ -132,25 +135,33 @@ public final class StrictFile {
         if (sameFile(temp, new File(path)))
             throw new IOException("open " + part + ": the temporary file is the final file " + path);
         byte[] data = text.getBytes();
-        java.io.OutputStream out = null;
+        java.nio.channels.FileChannel out = null;
         //only a file that was opened here is removed after a failure
         boolean opened = false;
         try {
             try {
-                //the open does not follow a link either, should one appear after the test above
-                out = Files.newOutputStream(p, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                //the open does not follow a link either, should one appear after the test above.
+                //A channel, so that the file can be synced through what was opened this way.
+                out = java.nio.channels.FileChannel.open(p, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                 opened = true;
             } catch (IOException e) {
                 throw failed("open", part, e);
             }
             try {
-                out.write(data);
-                out.flush();
+                java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(data);
+                while (buffer.hasRemaining())
+                    out.write(buffer);
             } catch (IOException e) {
                 throw failed("write", part, e);
             }
-            java.io.OutputStream closing = out;
+            try {
+                //the data and the size of the file are on disk before the file gets its final name
+                out.force(true);
+            } catch (IOException e) {
+                throw failed("sync", part, e);
+            }
+            java.nio.channels.FileChannel closing = out;
             out = null;
             try {
                 closing.close();
@@ -290,7 +301,7 @@ public final class StrictFile {
     }
 
     /**
-     * @param step open, write, close or rename
+     * @param step open, write, sync, close or rename
      * @param file what the step was working on
      * @param e    what it threw
      * @return the failure with the step and the file in front

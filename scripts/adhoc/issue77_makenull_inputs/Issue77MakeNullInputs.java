@@ -297,7 +297,8 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 "MakeNull takes 22 to 36 arguments and was given 2", "absent");
         Spec dangling = new Spec("last-option-without-a-value", "MSER");
         dangling.args.add("-debug");
-        refusedRun(dangling, "the arguments cannot be read; the last option may have no value: *", "absent");
+        //the reason has a semicolon in the source; since issue 54 the line shows a comma for it
+        refusedRun(dangling, "the arguments cannot be read, the last option may have no value: *", "absent");
         refusedRun(new Spec("no-source", "MSER").replace("-source", null).arg("-debug", "n"), "-source is missing: the R methods file", "absent");
         refusedRun(new Spec("no-intxt", "MSER").replace("-intxt", null).arg("-debug", "n"), "-intxt is missing: the expression matrix as text", "absent");
         refusedRun(new Spec("no-inR", "MSER").replace("-inR", null).arg("-debug", "n"), "-inR is missing: the expression matrix as an R data file", "absent");

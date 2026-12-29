@@ -247,6 +247,8 @@ public class RunMinerBack {
                 mi.initStoreVarforRun();
                 //System.out.println("RunMinerBack run else "+i+" initStoreVarforRun");
                 System.out.println("RunMinerBack init_block_list != null run mi.run " + i);
+                //which start of how many: for a failure of this run and for the names of its temporary files
+                mi.setStart(i + 1, blocks.size());
                 mi.run();
                 //System.out.println("RunMinerBack run else "+i+" run");
             }
@@ -269,6 +271,8 @@ public class RunMinerBack {
                 System.out.println("RunMinerBack creating new Miner no initial");
                 mi = new Miner(this);
             }
+            //no list of starts: a miner that is used again does not keep the number of an earlier call
+            mi.setStart(0, 0);
             initAndRun(features);
         }
         //if there are starting blocks
@@ -280,6 +284,7 @@ public class RunMinerBack {
                     mi = new Miner(this);
                 }
                 orig_prm.INIT_BLOCKS = (ArrayList[]) blocks.get(i);
+                mi.setStart(i + 1, blocks.size());
                 initAndRun(features);
             }
         }

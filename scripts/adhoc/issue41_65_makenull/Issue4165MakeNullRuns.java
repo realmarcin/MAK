@@ -1045,15 +1045,18 @@ public class Issue4165MakeNullRuns {
         //the run owes, so a run with no other failure ends with exit 3, not 1 (issue 77).
         final String reportInTheWay = "tables_out/" + reportName("null", "000", new String[]{"MSER"}, SEED);
         final Run noReport = run(new Spec("report-cannot-be-written", "MSER").directoryAt(reportInTheWay));
-        check(noReport, "a run that cannot write its report ends by itself with exit 3, and says so on standard error beside one failure line that names the report", new Test() {
+        //Since issue 54 the failure line is the one line of the failure on standard error: it
+        //says report=unwritable, and why is on standard output.
+        check(noReport, "a run that cannot write its report ends by itself with exit 3 and one failure line that names the report and ends in start=none and report=unwritable; why is on standard output once, and nothing else is on standard error", new Test() {
             public String run() {
                 if (!noReport.endedByItself || noReport.exit != 3) return ending(noReport);
                 int said = 0;
-                for (String s : noReport.err) if (s.startsWith("MakeNull could not write its redraw report: ")) said++;
-                if (said != 1 || noReport.failureLines().size() != 1) return said + " lines about the report, " + noReport.failureLines().size() + " failure lines";
+                for (String s : noReport.out) if (s.startsWith("MakeNull could not write its redraw report: ")) said++;
+                for (String s : noReport.err) if (!s.startsWith("WARNING: ") && !s.startsWith("MAK FAILED") && s.length() > 0) return "on standard error: " + s;
+                if (said != 1 || noReport.failureLines().size() != 1) return said + " lines about the report on standard output, " + noReport.failureLines().size() + " failure lines";
                 String line = noReport.failureLines().get(0);
                 Map<String, String> f = failureFields(line);
-                return f != null && f.get("exit").equals("3") && f.get("sequence").equals("none")
+                return f != null && "none".equals(f.get("start")) && "unwritable".equals(f.get("report")) && f.get("exit").equals("3") && f.get("sequence").equals("none")
                         && f.get("stage").equals("MakeNull, criterion none, genes none, experiments none, sample none, redraws in the cell none")
                         && f.get("reason").startsWith("could not write the redraw report: java.io.IOException: ") && f.get("reason").contains(reportInTheWay)
                         && f.get("call").equals("none") && f.get("block").equals("none") && f.get("R error").equals("none") ? null : line;
@@ -1548,6 +1551,13 @@ public class Issue4165MakeNullRuns {
                 return now.equals(INPUTS) ? null : "an input file changed: " + now + " against " + INPUTS;
             }
         });
+        check(r, "the failure line ends in start=none and report=none: a refused run has no report", new Test() {
+            public String run() {
+                if (r.failureLines().isEmpty()) return "no line";
+                Map<String, String> f = failureFields(r.failureLines().get(0));
+                return f != null && "none".equals(f.get("start")) && "none".equals(f.get("report")) ? null : r.failureLines().get(0);
+            }
+        });
         check(r, engine.equals("absent") ? "R was not started" : "R is ended when the process exits", new Test() {
             public String run() {
                 String want = engine.equals("absent") ? NO_ENGINE : ENDED;
@@ -1752,16 +1762,17 @@ public class Issue4165MakeNullRuns {
     /*A run that fails: it ends by itself with exit 1 after the given number of evaluations,
     with one failure line in the fixed format. A reason that ends in * is the start of the
     reason, and a block given as * is any block. rerror null means the field reads none; otherwise the field starts with "Error"
-    and ends with the given text. alsoOnStderr is the start of the one other line standard
-    error may hold, or null.*/
+    and ends with the given text. unwritable is null for a run that wrote its report, whose path
+    the line then gives; for a run that could not write it, it is the start of the line with
+    which standard output says why, and the line then reads report=unwritable.*/
     static void failed(final Run r, final int evaluations, final String stage, final String reason, final String call,
-                       final String block, final String rerror, final String alsoOnStderr) {
-        failed(1, r, evaluations, stage, reason, call, block, rerror, alsoOnStderr);
+                       final String block, final String rerror, final String unwritable) {
+        failed(1, r, evaluations, stage, reason, call, block, rerror, unwritable);
     }
 
     /*The same for a failure with another exit status: 3 for a file that could not be written.*/
     static void failed(final int code, final Run r, final int evaluations, final String stage, final String reason, final String call,
-                       final String block, final String rerror, final String alsoOnStderr) {
+                       final String block, final String rerror, final String unwritable) {
         check(r, "the run ends by itself, inside the time allowed", new Test() {
             public String run() {
                 return r.endedByItself ? null : ending(r);
@@ -1797,18 +1808,31 @@ public class Issue4165MakeNullRuns {
                 return ok ? null : line;
             }
         });
-        check(r, "standard error holds nothing else that a clean run does not print" + (alsoOnStderr == null ? "" : ", apart from the line about the report"), new Test() {
+        check(r, "standard error holds nothing else that a clean run does not print", new Test() {
             public String run() {
-                int also = 0;
                 for (String s : r.err) {
                     if (s.startsWith("WARNING: ") || s.startsWith("MAK FAILED") || s.length() == 0) continue;
-                    if (alsoOnStderr != null && s.startsWith(alsoOnStderr)) {
-                        also++;
-                        continue;
-                    }
                     return s;
                 }
-                return alsoOnStderr == null || also == 1 ? null : also + " lines about the report";
+                return null;
+            }
+        });
+        //Since issue 54 the line says where the report of the failure is, and MakeNull has no start.
+        check(r, unwritable == null ? "the failure line ends in start=none and in report= with the path of the report the run wrote, which has the outcome failed"
+                : "the failure line ends in start=none and report=unwritable, and standard output says once why the report could not be written", new Test() {
+            public String run() throws Exception {
+                if (r.failureLines().isEmpty()) return "no line";
+                String line = r.failureLines().get(0);
+                Map<String, String> f = failureFields(line);
+                if (f == null || !"none".equals(f.get("start")) || f.get("report") == null) return line;
+                if (unwritable != null) {
+                    int said = 0;
+                    for (String s : r.out) if (s.startsWith(unwritable)) said++;
+                    return f.get("report").equals("unwritable") && said == 1 ? null : said + " lines on standard output, " + line;
+                }
+                File wrote = r.wrote();
+                if (wrote == null) return "no report among " + r.filesIn("tables_out");
+                return f.get("report").equals(wrote.getPath()) && read(wrote).startsWith("outcome\tfailed\n") ? null : line;
             }
         });
         check(r, "R is ended when the process exits", new Test() {

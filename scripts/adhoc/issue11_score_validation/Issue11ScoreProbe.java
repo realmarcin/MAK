@@ -1086,7 +1086,7 @@ public class Issue11ScoreProbe {
             got = "threw " + t;
             line = "none";
         }
-        check("null".equals(got) && line.equals("MAK FAILED exit=1; sequence=none; stage=probe; reason=null; call=none; block=1,2/3; R error=none"),
+        check("null".equals(got) && line.equals("MAK FAILED exit=1; sequence=none; stage=probe; reason=null; call=none; block=1,2/3; R error=none; start=none; report=none"),
                 "a missing throwable is described by the fixed text null, and a failure made from it gives its line [" + got + "; " + line + "]");
     }
 
