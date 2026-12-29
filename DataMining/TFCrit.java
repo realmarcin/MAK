@@ -17,9 +17,14 @@ import java.util.ArrayList;
  * that could not be computed. What cannot be looked up is thrown; a score that cannot be
  * computed is undefined, which rank() says with its reason and getTF8merRank with NaN.
  * <p/>
- * A limit: where the map has empty cells, the number of TFs that have a mean rank differs
- * from block to block, so one block chooses its two smallest among more TFs than another.
- * The null of the criterion is taken by the number of genes only, not by that number.
+ * Limits, where the map has empty cells:
+ * - The number of TFs that have a mean rank differs from block to block, so one block
+ *   chooses its two smallest among more TFs than another.
+ * - A TF with values for few of the genes of a block has a mean that spreads more than one
+ *   with values for all of them, so it is among the two smallest more often.
+ * - The null of the criterion is taken by the number of genes of the block. It follows
+ *   neither the number of those genes that are in the map nor the number of TFs that have a
+ *   mean for them.
  * <p/>
  * User: marcin
  * Date: Oct 20, 2010
@@ -81,8 +86,10 @@ public class TFCrit {
      * smallest mean, and the second is the smallest mean of the other TFs, whether or not it
      * equals the first. Of TFs with the same mean the one in the earlier column takes the
      * place. The score is 1 minus the mean of the two places, so two TFs at one mean m give
-     * 1 - m, a small change of a rank makes a small change of the score, and a better rank
-     * never lowers it.
+     * 1 - m, a small change of a rank makes a small change of the score, and a rank that
+     * gets smaller never lowers it. That holds for a rank that is there. An empty cell that
+     * gets a rank can lower the score, because the mean of its TF then counts a value that
+     * it left out before.
      * <p/>
      * The number of columns of the map decides how many places there are, not the number of
      * TFs that have a mean for the block. A map of two or more TFs has two places and needs
@@ -94,8 +101,7 @@ public class TFCrit {
      * - the map has two or more TFs and one of them only has a mean for those genes, or
      * - the result is not a finite number, as with an infinite rank in one of the places.
      * <p/>
-     * A limit: with empty cells in the map the number of TFs that have a mean differs by
-     * block, so the two smallest are chosen among more TFs for one block than for another.
+     * The limits that come with empty cells in the map are in the comment of the class.
      * <p/>
      * What cannot be looked up is thrown as an IllegalArgumentException that says what is
      * missing: no genes, no gene labels, a gene of the block outside the labels or without a
