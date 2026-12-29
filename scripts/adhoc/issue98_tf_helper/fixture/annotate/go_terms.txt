@@ -1,0 +1,2 @@
+GO:1	term one
+GO:2	term two

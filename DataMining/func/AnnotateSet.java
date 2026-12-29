@@ -291,6 +291,10 @@ public class AnnotateSet {
             len = data.length();
         }
 
+        //An empty text has no first character. A block whose TF score is undefined has no TF
+        //label, so its text is empty here: it stays empty, and no file is written for it.
+        if (data.length() == 0)
+            return data;
         if (data.charAt(0) == '\n') {
             System.out.println("removing firstApply char \\n");
             data = data.substring(1);
@@ -459,8 +463,10 @@ public class AnnotateSet {
         System.out.print(".");
         ValueBlock v = (ValueBlock) BIC.get(i);
 
+        //the list holds the score and then a label for every place that exists: none when the
+        //score is undefined, as for a block with no gene in the TF map, which then gets no label
         ArrayList get = TFCrit.getTF8merRankList(v.genes, TFtargetmap, expr_data.ylabels, false);
-        if (((String) get.get(1)).length() > 1)
+        if (get.size() > 1 && ((String) get.get(1)).length() > 1)
             TFlabel = (String) get.get(1);
         for (int g = 2; g < get.size(); g++) {
             if (((String) get.get(g)).length() > 1)

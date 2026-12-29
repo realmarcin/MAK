@@ -198,6 +198,8 @@ public class MakeNull extends Program {
     /*Why the last scoring attempt gave no score: the kind, the reason and R's error text.*/
     int attemptKind;
     String attemptReason, attemptRError;
+    /*Why the TF score of the block of this attempt is undefined, or null: from the TF helper, for the reason of the redraw.*/
+    String tfUndefined;
     /*The block that was scored for the last sample, and its raw criteria.*/
     int[][] scoredBlock;
     double[] scoredCrits;
@@ -1872,7 +1874,8 @@ public class MakeNull extends Program {
                     attemptReason = "the combined value is undefined (" + fullcrit + ")";
                 } else {
                     attemptReason = "the component " + ValueBlock_STATIC.criteria_labels[bad] +
-                            " is undefined (" + critsraw[bad] + ")";
+                            " is undefined (" + critsraw[bad] + ")" +
+                            (bad == ValueBlock_STATIC.TF_IND && tfUndefined != null ? ": " + tfUndefined : "");
                 }
                 attemptKind = UNDEFINED;
                 attemptRError = null;
@@ -1916,6 +1919,7 @@ public class MakeNull extends Program {
      */
     private double[] scoreAttempt(int[][] block) {
         double[] critsraw = null;
+        tfUndefined = null;
         //get R criteria values, skip if PPI or TF
         if (CRIT_MASTER_IND != 166 && CRIT_MASTER_IND != 167 &&
                 CRIT_MASTER_IND != 41 && CRIT_MASTER_IND != 40 &&
@@ -2437,9 +2441,13 @@ public class MakeNull extends Program {
      */
     private double[] critMaxTF(int[][] VBPInitial, double[] critsraw) {
         if (TFtargetmap != null) {
-            double pass = TFCrit.getTF8merRank(VBPInitial[0], TFtargetmap, gene_labels, debug);
+            //An undefined score is NaN here, with its reason kept for the redraw: the rule of
+            //scoreSample draws the block again and counts it. What cannot be looked up is
+            //thrown by the helper and ends the run.
+            TFCrit.Rank rank = TFCrit.rank(VBPInitial[0], TFtargetmap, gene_labels, debug);
             //System.out.println("computeCritSpecial MaxTF " + pass);
-            critsraw[ValueBlock_STATIC.TF_IND] = pass;
+            critsraw[ValueBlock_STATIC.TF_IND] = rank.value;
+            tfUndefined = rank.undefined;
         }
         return critsraw;
     }

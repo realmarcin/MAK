@@ -1,0 +1,12 @@
+g01	n01	x	P	process 1	GO:1
+g01	n01	x	F	function 1	GO:11
+g02	n02	x	P	process 0	GO:2
+g02	n02	x	F	function 2	GO:12
+g03	n03	x	P	process 1	GO:3
+g03	n03	x	F	function 0	GO:13
+g04	n04	x	P	process 0	GO:4
+g04	n04	x	F	function 1	GO:14
+g05	n05	x	P	process 1	GO:5
+g05	n05	x	F	function 2	GO:15
+g06	n06	x	P	process 0	GO:6
+g06	n06	x	F	function 0	GO:16

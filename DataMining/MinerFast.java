@@ -2873,7 +2873,19 @@ public class MinerFast {
                     throw MinerFailure.score("could not assign Jc in R", null, curIc, curJc, null, null);
 
                 /*TODO : This loops over the rows of preCriteria (rows=no.Ids) and sums them. Should allow a weighted sum */
-                double[] cur_pCritDouble = getCriteriaForBlock(curIc, curJc, rmb.irv.prm.precrit)[0];
+                double[] cur_pCritDouble;
+                try {
+                    cur_pCritDouble = getCriteriaForBlock(curIc, curJc, rmb.irv.prm.precrit)[0];
+                } catch (MinerFailure undefined) {
+                    //A candidate whose TF score is undefined enters no ranking: it is skipped and
+                    //counted, like one whose combined score is not finite. Every other failure
+                    //of the scoring ends the run.
+                    if (!undefined.isUndefinedTF())
+                        throw undefined;
+                    ComputeCrit.clearRecord();
+                    undefined_candidates++;
+                    continue;
+                }
                 if (debug_createPreCritTopList) {
                     System.out.println("getTopList VBPCandidate rmb.irv.prm.precrit " + rmb.irv.prm.precrit.crit);
                     util.MoreArray.printArray(cur_pCritDouble);
@@ -3178,7 +3190,18 @@ public class MinerFast {
             boolean retjri2 = rmb.irv.Rengine.assign("Jc", vbnow.exps);
             if (!retjri2)
                 throw MinerFailure.score("could not assign Jc in R", null, vbnow.genes, vbnow.exps, null, null);
-            getFinalCriteriaForBlock(vbnow);
+            try {
+                getFinalCriteriaForBlock(vbnow);
+            } catch (MinerFailure undefined) {
+                //the same for the full criterion: only an undefined TF score is passed by
+                if (!undefined.isUndefinedTF())
+                    throw undefined;
+                ComputeCrit.clearRecord();
+                undefined_candidates++;
+                vbl.remove(i);
+                i--;
+                continue;
+            }
             //a candidate whose full score is undefined enters no ranking: it is skipped and counted
             if (!MinerFailure.finite(vbnow.full_criterion)) {
                 undefined_candidates++;

@@ -1,0 +1,6 @@
+path0	x	x	n01
+path1	x	x	n02
+path0	x	x	n03
+path1	x	x	n04
+path0	x	x	n05
+path1	x	x	n06
