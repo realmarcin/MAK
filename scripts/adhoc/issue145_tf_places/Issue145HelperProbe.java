@@ -2,7 +2,7 @@
 // Issue: realmarcin/MAK #145 (the TF score is 1 minus the mean of the two smallest mean ranks,
 //        ties included, and undefined when a map of two or more TFs has a mean for one).
 // Purpose: Calls DataMining.TFCrit.getTF8merRank and getTF8merRankList of the jar on the class
-//        path directly and prints what came back. Four modes:
+//        path directly and prints what came back. Five modes:
 //        case      one map given on the command line and one block; the score with its
 //                  bits, the list, and the reason of an undefined score.
 //        monotone  a grid of full maps of one gene and three TFs with ranks that are exact
@@ -11,27 +11,32 @@
 //                  and those that lower the score.
 //        random    maps of five genes and four TFs with a value in every cell, from a fixed
 //                  seed, and the block of the first three genes. Prints the score and the
-//                  list for each, and compares the score with the rule worked out here.
+//                  list for each, and compares both with the rule worked out here.
 //        subsets   every block of genes of a map file with 14 genes, g01 to g14. Prints the
 //                  score and the list for each, counts the blocks with a tie of the two
 //                  smallest means and those with one TF with a mean, and compares the score
-//                  with the rule worked out here.
+//                  and the list with the rule worked out here.
 //        draws     the blocks MakeNull draws on the fixture, drawn again here with its sampler
 //                  (DataMining.SampleBlocks) and the seed of a run: gene sizes 3 to 6,
 //                  experiment sizes 3 to 6, four samples for a cell. A plan says what the
 //                  run draws, pass by pass, from one random stream: "all" for a pass over
 //                  every cell (an ordinary criterion of a chunked run, which is not
-//                  printed), "tf" for a pass over the four cells of the largest experiment
-//                  size (a special criterion of a chunked run), and "tf-of-all" for a pass
+//                  printed), "special" for a pass over the four cells of the largest
+//                  experiment size that is not printed (a special criterion of a chunked
+//                  run that comes before the TF criterion), "tf" for such a pass that is
+//                  printed (the TF criterion of a chunked run), and "tf-of-all" for a pass
 //                  over every cell of which the blocks of the largest experiment size are
 //                  printed (an unchunked run, whose TF criterion scores those). For each
 //                  printed block: its genes, the score and the list, and whether the two
-//                  smallest means are tied.
+//                  smallest means are tied; the score and the list are compared with the
+//                  rule worked out here.
 //        The rule worked out here is that of the issue: the mean rank of each TF over the
-//        genes of the block, summed in the order of the genes; a map of two or more TFs
-//        needs two with a mean and scores 1 minus the mean of the two smallest, ties
-//        included; a map of one TF scores 1 minus its mean; a result that is not finite is
-//        undefined.
+//        genes of the block, summed in the order of the genes; the TFs that have a mean are
+//        sorted by their mean and then by their column; a map of two or more TFs needs two
+//        with a mean and scores 1 minus the mean of the first two, which the list names in
+//        that order; a map of one TF scores 1 minus its mean; a result that is not finite
+//        is undefined, and its list holds the NaN alone. It is worked out by sorting, where
+//        TFCrit finds the two places in one pass, so that one error cannot be in both.
 // Inputs: case NAME BLOCK ROWS, where BLOCK is the genes of the block, counted from 1 and
 //        separated by commas, and ROWS the rows of the map, one for a gene, separated by
 //        slashes, each a list of ranks separated by commas (NaN, Inf and -Inf are read);
@@ -78,11 +83,20 @@ public class Issue145HelperProbe {
         return v + " bits " + Long.toHexString(Double.doubleToLongBits(v));
     }
 
-    /* The rule of the issue, worked out here: the score, or NaN when it is undefined. tie
-       gets whether the two smallest means are equal, and one whether one TF only has a mean
-       in a map of two or more. */
-    static double rule(double[][] rows, int[] genes, boolean[] tie, boolean[] one) {
-        int k = rows[0].length;
+    /* What the rule of the issue gives for a block, worked out here. */
+    static final class Ruled {
+        /* the score, or NaN when it is undefined */
+        double score = Double.NaN;
+        /* the list the list form owes: the score and the labels of the TFs of the places, or the NaN alone */
+        String list = "[NaN]";
+        /* whether the two smallest means are equal, and whether one TF only has a mean in a map of two or more */
+        boolean tie, one;
+    }
+
+    /* The rule of the issue, worked out here by sorting: the TFs that have a mean, in the
+       order of their mean and then of their column; the first two take the places. */
+    static Ruled rule(double[][] rows, int[] genes) {
+        final int k = rows[0].length;
         double[] sum = new double[k];
         int[] n = new int[k];
         for (int g : genes)
@@ -91,22 +105,29 @@ public class Issue145HelperProbe {
                     sum[j] += rows[g - 1][j];
                     n[j]++;
                 }
-        double a = Double.NaN, b = Double.NaN;
-        int valued = 0;
+        final double[] mean = new double[k];
+        ArrayList<Integer> order = new ArrayList<Integer>();
         for (int j = 0; j < k; j++) {
-            double m = sum[j] / n[j];
-            if (Double.isNaN(m)) continue;
-            valued++;
-            if (Double.isNaN(a) || m < a) {
-                b = a;
-                a = m;
-            } else if (Double.isNaN(b) || m < b) b = m;
+            mean[j] = sum[j] / n[j];
+            if (!Double.isNaN(mean[j])) order.add(j);
         }
-        if (tie != null) tie[0] = valued >= 2 && a == b;
-        if (one != null) one[0] = k >= 2 && valued == 1;
-        if (valued == 0 || (k >= 2 && valued < 2)) return Double.NaN;
-        double v = k == 1 ? 1.0 - a : 1.0 - (a + b) / 2;
-        return Double.isNaN(v) || Double.isInfinite(v) ? Double.NaN : v;
+        java.util.Collections.sort(order, new java.util.Comparator<Integer>() {
+            public int compare(Integer a, Integer b) {
+                if (mean[a] < mean[b]) return -1;
+                if (mean[a] > mean[b]) return 1;
+                return a - b;
+            }
+        });
+        Ruled r = new Ruled();
+        int valued = order.size();
+        r.tie = valued >= 2 && mean[order.get(0)] == mean[order.get(1)];
+        r.one = k >= 2 && valued == 1;
+        if (valued == 0 || r.one) return r;
+        double v = k == 1 ? 1.0 - mean[order.get(0)] : 1.0 - (mean[order.get(0)] + mean[order.get(1)]) / 2;
+        if (Double.isNaN(v) || Double.isInfinite(v)) return r;
+        r.score = v;
+        r.list = "[" + v + ", t" + (order.get(0) + 1) + (k == 1 ? "" : ", t" + (order.get(1) + 1)) + "]";
+        return r;
     }
 
     /* the list form, with the lines it prints kept off standard output */
@@ -178,10 +199,8 @@ public class Issue145HelperProbe {
                         to[j]--;
                         double[][] before = {{level[at[0]], level[at[1]], level[at[2]]}}, after = {{level[to[0]], level[to[1]], level[to[2]]}};
                         double was = TFCrit.getTF8merRank(genes, map(before), labels, false), is = TFCrit.getTF8merRank(genes, map(after), labels, false);
-                        boolean[] tie = new boolean[1];
-                        rule(after, genes, tie, null);
                         steps++;
-                        if (tie[0]) ontoTie++;
+                        if (rule(after, genes).tie) ontoTie++;
                         if (!(is >= was)) {
                             lower++;
                             if (first.equals("none"))
@@ -196,22 +215,24 @@ public class Issue145HelperProbe {
         Random rand = new Random(seed);
         String[] labels = labels("g", 5, false);
         int[] genes = {1, 2, 3};
-        int ties = 0, off = 0;
+        int ties = 0, off = 0, offList = 0;
         for (int k = 1; k <= count; k++) {
             double[][] rows = new double[5][4];
             for (int i = 0; i < 5; i++) for (int j = 0; j < 4; j++) rows[i][j] = rand.nextDouble();
-            boolean[] tie = new boolean[1];
-            double want = rule(rows, genes, tie, null);
-            if (tie[0]) {
+            Ruled want = rule(rows, genes);
+            if (want.tie) {
                 ties++;
                 continue;
             }
             SimpleMatrix m = map(rows);
             double v = TFCrit.getTF8merRank(genes, m, labels, false);
-            if (!same(v, want)) off++;
-            OUT.println("ISSUE145 RANDOM " + k + " " + bits(v) + " " + list(genes, m, labels));
+            String l = "" + list(genes, m, labels);
+            if (!same(v, want.score)) off++;
+            if (!l.equals(want.list)) offList++;
+            OUT.println("ISSUE145 RANDOM " + k + " " + bits(v) + " " + l);
         }
-        OUT.println("ISSUE145 RANDOM-SUMMARY maps " + count + "; left out for a tie of the two smallest means " + ties + "; scores that are not, bit for bit, those of the rule worked out here " + off);
+        OUT.println("ISSUE145 RANDOM-SUMMARY maps " + count + "; left out for a tie of the two smallest means " + ties + "; scores that are not, bit for bit, those of the rule worked out here " + off
+                + "; lists that are not those of that rule " + offList);
     }
 
     static void subsets(String file) {
@@ -220,7 +241,7 @@ public class Issue145HelperProbe {
         for (int i = 0; i < m.xlabels.length; i++) m.xlabels[i] = m.xlabels[i].replace("\"", "");
         String[] labels = labels("g", 14, true);
         double[][] rows = rowsByGene(m, labels);
-        int blocks = 0, ties = 0, ones = 0, undefined = 0, off = 0;
+        int blocks = 0, ties = 0, ones = 0, undefined = 0, off = 0, offList = 0;
         String firstTie = "none", firstOne = "none";
         for (int mask = 1; mask < (1 << 14); mask++) {
             int[] genes = new int[Integer.bitCount(mask)];
@@ -231,24 +252,25 @@ public class Issue145HelperProbe {
                     genes[n++] = g + 1;
                     ids += (ids.length() == 0 ? "" : ",") + (g + 1);
                 }
-            boolean[] tie = new boolean[1], one = new boolean[1];
-            double want = rule(rows, genes, tie, one);
+            Ruled want = rule(rows, genes);
             double v = TFCrit.getTF8merRank(genes, m, labels, false);
+            String l = "" + list(genes, m, labels);
             blocks++;
-            if (tie[0]) {
+            if (want.tie) {
                 ties++;
                 if (firstTie.equals("none")) firstTie = ids;
             }
-            if (one[0]) {
+            if (want.one) {
                 ones++;
                 if (firstOne.equals("none")) firstOne = ids;
             }
-            if (Double.isNaN(want)) undefined++;
-            if (!same(v, want)) off++;
-            OUT.println("ISSUE145 SUBSET " + ids + " " + bits(v) + " " + list(genes, m, labels));
+            if (Double.isNaN(want.score)) undefined++;
+            if (!same(v, want.score)) off++;
+            if (!l.equals(want.list)) offList++;
+            OUT.println("ISSUE145 SUBSET " + ids + " " + bits(v) + " " + l);
         }
         OUT.println("ISSUE145 SUBSETS-SUMMARY blocks " + blocks + "; with a tie of the two smallest means " + ties + ", the first " + firstTie + "; with one TF with a mean in a map of two or more " + ones + ", the first " + firstOne
-                + "; undefined by the rule worked out here " + undefined + "; scores that are not, bit for bit, those of that rule " + off);
+                + "; undefined by the rule worked out here " + undefined + "; scores that are not, bit for bit, those of that rule " + off + "; lists that are not those of that rule " + offList);
     }
 
     /* the rows of a map of 14 genes by the genes of the data; a gene that is not in the map has no value */
@@ -272,11 +294,13 @@ public class Issue145HelperProbe {
         //the sampler of MakeNull, with its limits for missing values and one random stream for the run
         SampleBlocks sb = new SampleBlocks(MINER_STATIC.DEFAULT_percent_allowed_missing_in_block, MINER_STATIC.DEFAULT_percent_allowed_missing_genes,
                 MINER_STATIC.DEFAULT_percent_allowed_missing_exps, data.length, data[0].length, new Random(seed), data, false);
-        int printed = 0, ties = 0, off = 0;
+        int printed = 0, ties = 0, off = 0, offList = 0;
         String tied = "";
         String[] passes = plan.split(",");
         for (int p = 0; p < passes.length; p++) {
-            boolean all = !passes[p].equals("tf"), print = !passes[p].equals("all");
+            if (!passes[p].equals("all") && !passes[p].equals("special") && !passes[p].equals("tf") && !passes[p].equals("tf-of-all"))
+                throw new IllegalArgumentException("no such pass: " + passes[p]);
+            boolean all = passes[p].equals("all") || passes[p].equals("tf-of-all"), print = passes[p].startsWith("tf");
             for (int g = 3; g <= 6; g++)
                 for (int e = all ? 3 : 6; e <= 6; e++)
                     for (int s = 0; s < 4; s++) {
@@ -288,19 +312,21 @@ public class Issue145HelperProbe {
                         java.util.Arrays.sort(genes);
                         String ids = "";
                         for (int x : genes) ids += (ids.length() == 0 ? "" : ",") + x;
-                        boolean[] tie = new boolean[1];
-                        double want = rule(rows, block[0], tie, null);
+                        Ruled want = rule(rows, block[0]);
                         double v = TFCrit.getTF8merRank(block[0], m, labels, false);
+                        String l = "" + list(block[0], m, labels);
                         printed++;
-                        if (tie[0]) {
+                        if (want.tie) {
                             ties++;
-                            tied += (tied.length() == 0 ? "" : "; ") + "pass " + (p + 1) + ", " + g + " genes, sample " + s + ": the genes " + ids + " score " + v + " " + list(block[0], m, labels);
+                            tied += (tied.length() == 0 ? "" : "; ") + "pass " + (p + 1) + ", " + g + " genes, sample " + s + ": the genes " + ids + " score " + v + " " + l;
                         }
-                        if (!same(v, want)) off++;
-                        OUT.println("ISSUE145 DRAW pass " + (p + 1) + " genes " + g + " sample " + s + " block " + ids + " " + bits(v) + " " + list(block[0], m, labels) + (tie[0] ? " tie" : ""));
+                        if (!same(v, want.score)) off++;
+                        if (!l.equals(want.list)) offList++;
+                        OUT.println("ISSUE145 DRAW pass " + (p + 1) + " genes " + g + " sample " + s + " block " + ids + " " + bits(v) + " " + l + (want.tie ? " tie" : ""));
                     }
         }
-        OUT.println("ISSUE145 DRAWS-SUMMARY blocks " + printed + "; with a tie of the two smallest means " + ties + (ties == 0 ? "" : " (" + tied + ")") + "; scores that are not, bit for bit, those of the rule worked out here " + off);
+        OUT.println("ISSUE145 DRAWS-SUMMARY blocks " + printed + "; with a tie of the two smallest means " + ties + (ties == 0 ? "" : " (" + tied + ")") + "; scores that are not, bit for bit, those of the rule worked out here " + off
+                + "; lists that are not those of that rule " + offList);
     }
 
     public static void main(String[] args) {

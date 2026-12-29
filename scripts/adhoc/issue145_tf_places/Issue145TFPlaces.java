@@ -162,23 +162,37 @@ public class Issue145TFPlaces extends Issue98TFRuns {
         helper145("both-infinities-in-one-of-two-tfs", "1,2", "Inf,0.4/-Inf,0.5", Double.NaN, "", only(2, 2));
         //an infinite second place: no finite score, with the reason of before
         helper145("an-infinite-second-place", "1", "0.2,Inf", Double.NaN, "", "the mean ranks of its 1 genes in the TF map give no finite score: the smallest mean ranks found are 0.2, Infinity");
+        //both means infinite, of one sign: no finite score, and the reason names both places, where it named one
+        helper145("both-means-infinite", "1", "Inf,Inf", Double.NaN, "", "the mean ranks of its 1 genes in the TF map give no finite score: the smallest mean ranks found are Infinity, Infinity");
         //an infinite rank in a third TF is passed over, as before
         helper145("an-infinite-third-mean", "1", "0.2,0.5,Inf", 1.0 - (0.2 + 0.5) / 2, "t1, t2", "none");
+
+        //A rank that gets smaller never lowers the score (the grid below). An empty cell that gets
+        //a rank can: the first TF has the rank 0.1 for one gene and none for the other, a mean
+        //of 0.1; with 0.15 in the empty cell its mean is 0.125.
+        helper145("an-empty-cell", "1,2", "0.1,0.2/NaN,0.2", 1.0 - (0.1 / 1 + (0.2 + 0.2) / 2) / 2, "t1, t2", "none");
+        helper145("the-empty-cell-with-a-rank", "1,2", "0.1,0.2/0.15,0.2", 1.0 - ((0.1 + 0.15) / 2 + (0.2 + 0.2) / 2) / 2, "t1, t2", "none");
+        check("helper the-empty-cell-with-a-rank", "a rank in the cell that was empty lowers the score, by 0.0125: the mean of its TF now counts it", () -> {
+            String a = said145(CASES.get("an-empty-cell"), "an-empty-cell", "score"), b = said145(CASES.get("the-empty-cell-with-a-rank"), "the-empty-cell-with-a-rank", "score");
+            if (a == null || b == null || a.startsWith("threw") || b.startsWith("threw")) return a + " and " + b;
+            double d = Double.parseDouble(a.split(" ")[0]) - Double.parseDouble(b.split(" ")[0]);
+            return Math.abs(d - 0.0125) < 1e-12 ? null : "the scores are " + a.split(" ")[0] + " and " + b.split(" ")[0];
+        });
 
         System.out.println("== 2. Better ranks, random maps, and every block of the maps of the runs ==");
         final Run mono = probe145("monotone", "monotone");
         final String monoLine = line145(mono, "ISSUE145 MONOTONE ");
         System.out.println("RUN helper monotone: " + mono.ending());
         System.out.println("OBSERVED helper monotone: " + mono.ending() + "; " + (monoLine == null ? "no line" : monoLine.substring("ISSUE145 MONOTONE ".length())));
-        check("helper monotone", "a better rank never lowers the score: of 300 steps that lower one rank by one level, 90 of them onto a tie of the two smallest means, none lowers the score", () ->
+        check("helper monotone", "a rank that gets smaller never lowers the score: of 300 steps that lower one rank of a full map by one level, 90 of them onto a tie of the two smallest means, none lowers the score", () ->
                 mono.exit == 0 && monoLine != null && monoLine.startsWith("ISSUE145 MONOTONE steps 300; steps that end on a tie of the two smallest means 90; steps that lower the score 0; ") ? null : mono.ending() + ", " + monoLine);
 
         final Run rand = probe145("random", "random", "145", "2000");
         final String randLine = line145(rand, "ISSUE145 RANDOM-SUMMARY ");
         System.out.println("RUN helper random: seed 145, 2000 maps, " + rand.ending());
         System.out.println("OBSERVED helper random: " + rand.ending() + "; " + (randLine == null ? "no line" : randLine.substring("ISSUE145 RANDOM-SUMMARY ".length())));
-        check("helper random", "2000 random maps with a value in every cell, none of them with a tie of the two smallest means: every score is, bit for bit, that of the rule worked out in the probe", () ->
-                rand.exit == 0 && "ISSUE145 RANDOM-SUMMARY maps 2000; left out for a tie of the two smallest means 0; scores that are not, bit for bit, those of the rule worked out here 0".equals(randLine) ? null : rand.ending() + ", " + randLine);
+        check("helper random", "2000 random maps with a value in every cell, none of them with a tie of the two smallest means: every score is, bit for bit, that of the rule worked out in the probe by sorting, and every list names its two TFs", () ->
+                rand.exit == 0 && "ISSUE145 RANDOM-SUMMARY maps 2000; left out for a tie of the two smallest means 0; scores that are not, bit for bit, those of the rule worked out here 0; lists that are not those of that rule 0".equals(randLine) ? null : rand.ending() + ", " + randLine);
         //the scores and the lists, for the comparison of two jars
         StringBuilder kept = new StringBuilder();
         for (String s : rand.stdout.split("\n")) if (s.startsWith("ISSUE145 RANDOM ")) kept.append(s).append('\n');
@@ -194,8 +208,8 @@ public class Issue145TFPlaces extends Issue98TFRuns {
             final String subLine = line145(sub, "ISSUE145 SUBSETS-SUMMARY ");
             System.out.println("RUN helper subsets-" + m[0] + ": " + sub.ending());
             System.out.println("OBSERVED helper subsets-" + m[0] + ": " + sub.ending() + "; " + (subLine == null ? "no line" : subLine.substring("ISSUE145 SUBSETS-SUMMARY ".length())));
-            check("helper subsets-" + m[0], "every one of the 16383 blocks of genes of the map has, bit for bit, the score of the rule worked out in the probe", () ->
-                    sub.exit == 0 && subLine != null && subLine.startsWith("ISSUE145 SUBSETS-SUMMARY blocks 16383; ") && subLine.endsWith("; scores that are not, bit for bit, those of that rule 0") ? null : sub.ending() + ", " + subLine);
+            check("helper subsets-" + m[0], "every one of the 16383 blocks of genes of the map has, bit for bit, the score of the rule worked out in the probe by sorting, and the list of that rule", () ->
+                    sub.exit == 0 && subLine != null && subLine.startsWith("ISSUE145 SUBSETS-SUMMARY blocks 16383; ") && subLine.endsWith("; scores that are not, bit for bit, those of that rule 0; lists that are not those of that rule 0") ? null : sub.ending() + ", " + subLine);
             StringBuilder lines = new StringBuilder();
             for (String s : sub.stdout.split("\n")) if (s.startsWith("ISSUE145 SUBSET ")) lines.append(s).append('\n');
             write(new File(keep, "subsets-" + m[0] + ".txt"), lines.toString());
@@ -285,7 +299,8 @@ public class Issue145TFPlaces extends Issue98TFRuns {
         }
         final Run chunkedAfterFeat = makeNull("makenull-every-gene-in-the-map-chunked-after-feat", mapAll, "-chunked", "T", "-crits", "feat_MAXTF", "-debug", "y", "-infeat", new File(fixture11, "feat_main.txt").getPath());
         observeNull(chunkedAfterFeat);
-        drawnAgain(chunkedAfterFeat, printedValues(chunkedAfterFeat), "1234", "tf,tf", 1);
+        //the pass of the feature criterion is drawn and not printed
+        drawnAgain(chunkedAfterFeat, printedValues(chunkedAfterFeat), "1234", "special,tf", 1);
 
         System.out.println("== 4. The miner ==");
         //The second TF has a value for g05 only, and a poor one: a block with g05 has a mean
@@ -421,7 +436,7 @@ public class Issue145TFPlaces extends Issue98TFRuns {
         }
         final int foundTies = tied;
         System.out.println("OBSERVED " + r.label + ", its TF blocks drawn again: " + d.ending() + "; blocks " + drawn.size() + "; with a tie of the two smallest means " + tied + (tied == 0 ? "" : ": " + shown)
-                + "; " + (summary == null ? "no summary" : summary.substring(summary.lastIndexOf("; ") + 2)));
+                + "; " + (summary == null ? "no summary" : summary.substring(summary.indexOf("ISSUE145 DRAWS-SUMMARY ") + 23, summary.indexOf(";")) + " printed" + summary.substring(summary.indexOf("; scores that are not"))));
         check(r.label, "the " + 16 + " TF values of the run are the scores of the 16 blocks drawn again with the sampler of MakeNull and the seed of the run, value for value when both are sorted", () -> {
             if (r.exit != 0 || d.exit != 0 || runValues.size() != 16 || drawn.size() != 16) return r.ending() + ", " + runValues.size() + " values; the probe: " + d.ending() + ", " + drawn.size() + " blocks";
             List<Double> a = new ArrayList<Double>(), b = new ArrayList<Double>(drawn);
@@ -430,8 +445,8 @@ public class Issue145TFPlaces extends Issue98TFRuns {
             java.util.Collections.sort(b);
             return a.equals(b) ? null : "the run has " + a + ", the blocks drawn again score " + b;
         });
-        check(r.label, ties + " of those blocks " + (ties == 1 ? "has" : "have") + " a tie of the two smallest means, and every block has, bit for bit, the score of the rule worked out in the probe", () ->
-                foundTies == ties && summary != null && summary.endsWith("; scores that are not, bit for bit, those of the rule worked out here 0") ? null : foundTies + " with a tie; " + summary);
+        check(r.label, ties + " of those blocks " + (ties == 1 ? "has" : "have") + " a tie of the two smallest means, the probe prints the 16 blocks of the TF criterion and no other, and every block has, bit for bit, the score of the rule worked out in the probe by sorting, and its list", () ->
+                foundTies == ties && summary != null && summary.startsWith("ISSUE145 DRAWS-SUMMARY blocks 16; ") && summary.endsWith("; scores that are not, bit for bit, those of the rule worked out here 0; lists that are not those of that rule 0") ? null : foundTies + " with a tie; " + summary);
     }
 
     /* the values of a values file, each with the number of times it stands there */
