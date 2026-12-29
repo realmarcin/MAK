@@ -173,9 +173,11 @@ public class MakeNull extends Program {
 
     boolean[] neednull;
 
-    /*The most redraws one table cell may need. A cell is one criterion at one gene size and
-    one experiment size. The next redraw a cell needs ends the run.*/
-    final static int MAX_REDRAWS_PER_CELL = 20;
+    /*The redraws a table cell may have at least, whatever its number of samples. A cell is one
+    criterion at one gene size and one experiment size. The limit of a cell is the larger of
+    this and the number of samples (redrawLimit); a cell in which no sample has a score yet
+    has this limit alone. The next redraw a cell needs ends the run.*/
+    final static int MIN_REDRAW_LIMIT = 20;
     /*The longest file name, in bytes, that the common file systems take.*/
     final static int MAX_FILE_NAME = 255;
     /*The two reasons for a redraw: R raised an error for the block, or its score is undefined.*/
@@ -1720,9 +1722,9 @@ public class MakeNull extends Program {
 
     /**
      * Scores one sample of one table cell. A block that R could not score (a block failure) or
-     * whose score is undefined is drawn again and counted, up to MAX_REDRAWS_PER_CELL redraws
-     * for the cell over all its samples; the next redraw the cell needs ends the run. Nothing
-     * stands in for a score, and each attempt evaluates the R call once.
+     * whose score is undefined is drawn again and counted, up to the limit of the cell over all
+     * its samples (redrawLimit); the next redraw the cell needs ends the run. Nothing stands in
+     * for a score, and each attempt evaluates the R call once.
      * <p/>
      * A score is undefined when a component that enters the combined value is not finite, or
      * when the combined value is not finite. The components are tested before they are
@@ -1781,8 +1783,9 @@ public class MakeNull extends Program {
             //one that ends the run
             if (attemptRError != null && redrawFirstError.get(cell) == null)
                 redrawFirstError.put(cell, attemptRError);
-            if (had >= MAX_REDRAWS_PER_CELL)
-                throw MinerFailure.score(attemptReason + ", and the cell has had its " + MAX_REDRAWS_PER_CELL + " redraws",
+            int limit = redrawLimit(ns, num_samples);
+            if (had >= limit)
+                throw MinerFailure.score(attemptReason + ", and the cell has had its " + limit + " redraws" + whichLimit(ns, num_samples),
                         atCall, block[0], block[1], attemptRError, null);
             if (counts == null) {
                 counts = new int[2];
@@ -1797,6 +1800,32 @@ public class MakeNull extends Program {
             atCall = null;
             block = redrawBlock(genes, exps, ns);
         }
+    }
+
+    /**
+     * The redraws a cell may have when one of its samples needs another. The samples of a cell
+     * are scored in order, from 0, so at sample 0 none has a score yet: the cell can then
+     * hardly be scored at all, and its limit does not grow with the number of samples.
+     *
+     * @param ns      the sample that needs a redraw, counted from 0
+     * @param samples the samples for a cell
+     * @return MIN_REDRAW_LIMIT while no sample of the cell has a score, then the larger of it
+     *         and the number of samples
+     */
+    final static int redrawLimit(int ns, int samples) {
+        return ns == 0 ? MIN_REDRAW_LIMIT : Math.max(MIN_REDRAW_LIMIT, samples);
+    }
+
+    /**
+     * @param ns      as for redrawLimit
+     * @param samples as for redrawLimit
+     * @return which of the two limits ended the run, to end the reason of the failure with;
+     *         nothing for up to MIN_REDRAW_LIMIT samples, where the two are one
+     */
+    private static String whichLimit(int ns, int samples) {
+        if (samples <= MIN_REDRAW_LIMIT)
+            return "";
+        return ns == 0 ? ", the limit while no sample of the cell has a score" : ", the limit for " + samples + " samples";
     }
 
     /**
