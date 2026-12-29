@@ -1,8 +1,9 @@
 // Date: 2026-12-28
 // Issue: realmarcin/MAK #54 (checked output files and the failure report of the miners), with
-//        #120 (the writer syncs a file before the rename), and part of #4.
+//        #120 (the writer syncs a file before the rename), and part of #4; #127 and #128.
 // Purpose: Child-process tests. Each test runs the real DataMining.RunMiner (some run
-//        RunMinerFast or RunMinerSeries) as a separate process with real JRI on the small
+//        RunMinerSeries, and some run MinerFast itself through Issue54FastRun, because the
+//        command RunMinerFast runs Miner) as a separate process with real JRI on the small
 //        synthetic fixture of the issue 11 tests, read in place, and checks the exit status,
 //        the one failure line on standard error, the failure report, and which files exist
 //        afterwards. What goes wrong is set up in the directory of the run (a directory at
@@ -18,10 +19,11 @@
 //        libjri), issue54.work (new directory for the runs), issue54.fixtures (directory with
 //        the generated fixture files), issue54.testDir (this directory), issue54.fixture11
 //        (the fixture directory of the issue 11 tests), issue54.minerR (the real Miner.R),
-//        issue54.classes (the compiled tests, for Issue54BuildCall). The environment must
+//        issue54.classes (the compiled tests, for Issue54BuildCall and Issue54FastRun). The environment must
 //        carry R_HOME, and R_LIBS if needed.
 // Outputs: one directory per run under issue54.work; issue54.work/valid-outputs with the four
-//        result files of the valid run in a form two jars can be compared in; one RUN line
+//        result files of the valid run of Miner, and valid-outputs-fast with those of the
+//        valid run of MinerFast, in a form two jars can be compared in; one RUN line
 //        per run, one PASS or FAIL line per check, OBSERVED lines and a summary line on
 //        standard output. Exit status 0 when every check passes, 1 when a check fails, 2
 //        when the tests could not run.
@@ -33,6 +35,8 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -53,6 +57,8 @@ public class Issue54OutputRuns {
     static final String[] WHAT = {"the full ranking", "the pre-criterion ranking", "the parameters", "the trajectory"};
     static final String IS_DIR = ": it exists and is not a regular file: it is a directory";
     static final String TWO_BLOCKS = "INIT_BLOCKS = { #two starting blocks\n1,2,3,4/1,2,3\n5,6,7,8/4,5,6\n}\n#a line the reader of the parameters passes over";
+    /* the class that runs MinerFast itself, and what it prints when it did */
+    static final String FAST = "Issue54FastRun", FAST_RAN = "ISSUE54 MINER DataMining.MinerFast";
     static final String ONE_BLOCK = "INIT_BLOCKS = {1,2,3,4/1,2,3} #Sets (currently 1) of initialization blocks for algorithm";
 
     static int pass = 0, fail = 0;
@@ -127,6 +133,18 @@ public class Issue54OutputRuns {
                     File d = new File(out, name);
                     if (!d.mkdirs()) throw new IllegalStateException("cannot create " + d);
                     if (withFile) write(new File(d, "kept.txt"), "kept\n");
+                }
+            });
+        }
+
+        /* a symbolic link at the name of a file in the output directory, to a file beside it
+           that holds the content given, or to nothing when the content is null */
+        Spec linkAt(final String name, final String target, final String content) {
+            return setup(new Setup() {
+                public void run(File dir, File out) throws Exception {
+                    if (!out.isDirectory() && !out.mkdirs()) throw new IllegalStateException("cannot create " + out);
+                    if (content != null) write(new File(out, target), content);
+                    Files.createSymbolicLink(new File(out, name).toPath(), Paths.get(target));
                 }
             });
         }
@@ -291,7 +309,8 @@ public class Issue54OutputRuns {
         cmd.add("-Djava.library.path=" + jriDir);
         cmd.add("-Xmx1G");
         cmd.add("-cp");
-        cmd.add(jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
+        // a main of these tests is in the compiled tests, before the jar
+        cmd.add((s.main.startsWith("Issue54") ? classes + File.pathSeparator : "") + jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
         cmd.add(s.main);
         cmd.add("-param");
         cmd.add(paramFile.getPath());
@@ -394,6 +413,11 @@ public class Issue54OutputRuns {
        names the report itself, holds the start and the stage in rows of their own, and the
        given number of trajectory rows, which are the first rows of the valid run's. */
     static void reported(final Run r, final String start, final String stage, final int blocks) {
+        reported(r, start, stage, blocks, validRows);
+    }
+
+    /* The same, against the trajectory rows of the valid run of the miner that ran. */
+    static void reported(final Run r, final String start, final String stage, final int blocks, final String[] validRows) {
         check(r.name, "the failure report is written, starts with the failure line, which names the report, and holds the rows start: " + start + " and stage: " + stage + " and "
                 + (blocks < 0 ? "the trajectory" : blocks + " trajectory rows"), new Test() {
             public String run() throws Exception {
@@ -468,6 +492,33 @@ public class Issue54OutputRuns {
                 return r.isFile(PRM) && read(new File(r.out, PRM)).replace(r.out.getPath(), "OUT").equals(read(new File(valid.out, PRM)).replace(valid.out.getPath(), "OUT")) ? null : PRM + " differs";
             }
         });
+    }
+
+    /* The run was a run of MinerFast: the class that starts it names the class of the miner
+       that ran, once, and, where the run left a report, the trace in it has frames of
+       MinerFast and none of Miner. */
+    static void ranFast(final Run r, final boolean report) {
+        check(r.name, "MinerFast ran: the class of the miner is named once as DataMining.MinerFast" + (report ? ", and the trace in the report has frames of MinerFast and none of Miner" : ""), new Test() {
+            public String run() throws Exception {
+                int n = 0;
+                for (String s : r.stdout.split("\n")) if (s.equals(FAST_RAN)) n++;
+                if (n != 1) return n + " lines that name MinerFast";
+                if (!report) return null;
+                String text = r.report();
+                if (text == null) return "no report";
+                return text.contains("\tat DataMining.MinerFast.") && !text.contains("\tat DataMining.Miner.") ? null : "the trace has no frame of MinerFast, or one of Miner";
+            }
+        });
+    }
+
+    /* The symbolic link at the name of the report is as the test made it: a link to the same
+       target; the file it points to holds what it held, or is still absent. */
+    static String linkAsItWas(Run r, String target, String content) throws Exception {
+        Path link = new File(r.out, REPORT).toPath(), to = new File(r.out, target).toPath();
+        if (!Files.isSymbolicLink(link)) return "the name of the report does not hold a symbolic link";
+        if (!Files.readSymbolicLink(link).toString().equals(target)) return "the link points to " + Files.readSymbolicLink(link);
+        if (content == null) return Files.exists(to, LinkOption.NOFOLLOW_LINKS) ? "the file the link points to was created" : null;
+        return Files.isRegularFile(to, LinkOption.NOFOLLOW_LINKS) && read(to.toFile()).equals(content) ? null : "the file the link points to changed";
     }
 
     static String sha(String text, int n) throws Exception {
@@ -770,8 +821,11 @@ public class Issue54OutputRuns {
         build.dir = new File(work, build.name);
         build.out = build.dir;
         if (!build.dir.mkdirs()) throw new IllegalStateException("cannot create " + build.dir);
-        List<String> cmd = new ArrayList<String>(Arrays.asList(new File(System.getProperty("java.home"), "bin/java").getPath(), "--enable-native-access=ALL-UNNAMED",
-                "-Djava.library.path=" + jriDir, "-cp", classes + File.pathSeparator + jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath(), "Issue54BuildCall"));
+        List<String> cmd = new ArrayList<String>(Arrays.asList(new File(System.getProperty("java.home"), "bin/java").getPath()));
+        String javaSpec = System.getProperty("java.specification.version");
+        if (!javaSpec.startsWith("1.") && Integer.parseInt(javaSpec) >= 24)
+            cmd.add("--enable-native-access=ALL-UNNAMED");
+        cmd.addAll(Arrays.asList("-Djava.library.path=" + jriDir, "-cp", classes + File.pathSeparator + jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath(), "Issue54BuildCall"));
         child(build, cmd, new java.util.TreeMap<String, String>(), build.name);
         System.out.println(portable("RUN " + build.name + ": Issue54BuildCall, " + build.ending()));
         observe(build);
@@ -812,40 +866,118 @@ public class Issue54OutputRuns {
         System.out.println("== 15. MinerFailure alone ==");
         unit();
 
-        System.out.println("== 16. MinerFast: the same end of a run ==");
-        final Run fastValid = run(new Spec("fast-valid").main("DataMining.RunMinerFast"));
+        System.out.println("== 16. MinerFast itself, through RunMinerBackFast ==");
+        //The command RunMinerFast builds RunMinerBack and so runs Miner (issue 45). These runs
+        //start Issue54FastRun, which builds RunMinerBackFast, the one class that runs MinerFast.
+        final Run fastValid = run(new Spec("fast-valid").main(FAST));
         observe(fastValid);
         completed(fastValid);
+        ranFast(fastValid, false);
+        List<String> fastRowList = new ArrayList<String>();
+        if (fastValid.isFile(TOP)) {
+            String[] lines = read(new File(fastValid.out, TOP)).split("\n");
+            for (int k = 1; k < lines.length; k++) if (lines[k].length() > 0 && !lines[k].startsWith("number\t")) fastRowList.add(lines[k]);
+        }
+        final String[] fastRows = fastRowList.toArray(new String[0]);
+        System.out.println("OBSERVED the valid run of MinerFast: a trajectory of " + fastRows.length + " blocks, that of Miner has " + validRows.length + "; the two trajectories are "
+                + (Arrays.equals(fastRows, validRows) ? "the same" : "not the same"));
         // its four files in a form two jars can be compared in
         File keepFast = new File(work, "valid-outputs-fast");
         if (!keepFast.mkdirs()) throw new IllegalStateException("cannot create " + keepFast);
         for (String n : new String[]{FULL, PRE, TOP})
             if (fastValid.isFile(n)) write(new File(keepFast, n.replace(".txt", ".body.txt")), body(new File(fastValid.out, n)));
         if (fastValid.isFile(PRM)) write(new File(keepFast, PRM), portable(read(new File(fastValid.out, PRM)).replace(fastValid.out.getPath(), "OUT")));
-        final Run fastDir = run(new Spec("fast-directory-at-the-trajectory").main("DataMining.RunMinerFast").directoryAt(TOP, false));
+
+        // a file that cannot be written
+        final Run fastDir = run(new Spec("fast-directory-at-the-trajectory").main(FAST).directoryAt(TOP, false));
         observe(fastDir);
         String fastPath = new File(fastDir.out, TOP).getPath();
         failure(fastDir, 3, "none", "output", "could not write the trajectory " + fastPath + ": java.io.IOException: check " + fastPath + IS_DIR, oneOfOne, new File(fastDir.out, REPORT).getPath(), true);
+        reported(fastDir, oneOfOne, "output", -1, fastRows);
         nothingFinal(fastDir);
-        check(fastDir.name, "the report is written and starts with the failure line", new Test() {
-            public String run() throws Exception {
-                String report = fastDir.report();
-                return report != null && fastDir.line() != null && report.startsWith(fastDir.line() + "\n") && report.contains("\nstart: 1 of 1\n") ? null : "no report, or another first line";
-            }
-        });
-        final Run fastEmpty = run(new Spec("fast-empty-trajectory").main("DataMining.RunMinerFast").edit("RUN_SEQUENCE = sS ", "RUN_SEQUENCE = Q "));
+        ranFast(fastDir, true);
+
+        // the empty trajectory
+        final Run fastEmpty = run(new Spec("fast-empty-trajectory").main(FAST).edit("RUN_SEQUENCE = sS ", "RUN_SEQUENCE = Q "));
         observe(fastEmpty);
         failure(fastEmpty, 1, "none", "end of run", "the trajectory is empty", oneOfOne, new File(fastEmpty.out, REPORT).getPath(), true);
-        final Run fastScore = run(new Spec("fast-score-fails-and-the-report-name-is-a-directory").main("DataMining.RunMinerFast").inject("score-error", 7).directoryAt(REPORT, true));
+        reported(fastEmpty, oneOfOne, "end of run", 0, fastRows);
+        nothingFinal(fastEmpty);
+        ranFast(fastEmpty, true);
+
+        // a failed score, with a report
+        final Run fastScore = run(new Spec("fast-score-fails").main(FAST).inject("score-error", 7));
         observe(fastScore);
-        check(fastScore.name, "the run ends with exit 1 and one failure line with start=1 of 1 and report=unwritable, and the directory is as it was", new Test() {
-            public String run() {
+        check(fastScore.name, "the run ends by itself with exit 1 and one failure line with start=1 of 1 and the path of the report, the report starts with that line and has the row start: 1 of 1, and no output file is written", new Test() {
+            public String run() throws Exception {
                 String[] f = fields(fastScore.line());
-                File d = new File(fastScore.out, REPORT);
-                return !fastScore.timedOut && fastScore.exit == 1 && f != null && "1 of 1".equals(f[7]) && "unwritable".equals(f[8]) && d.isDirectory() && d.list().length == 1 ? null
-                        : fastScore.ending() + ", " + fastScore.errLines().length + " lines" + (fastScore.errLines().length > 0 ? ": " + fastScore.errLines()[0] : "");
+                String report = fastScore.report();
+                if (fastScore.timedOut || fastScore.exit != 1 || f == null || report == null) return fastScore.ending() + ", " + fastScore.errLines().length + " lines, report " + (report == null ? "absent" : "present");
+                for (String name : NORMAL) if (fastScore.isFile(name)) return name + " was written";
+                return f[0].equals("1") && oneOfOne.equals(f[7]) && new File(fastScore.out, REPORT).getPath().equals(f[8]) && report.startsWith(fastScore.line() + "\n") && report.contains("\nstart: 1 of 1\n")
+                        && fastScore.parts().isEmpty() ? null : fastScore.line();
             }
         });
+        ranFast(fastScore, true);
+
+        // a failed score, and the name of the report is a directory
+        final Run fastScoreDir = run(new Spec("fast-score-fails-and-the-report-name-is-a-directory").main(FAST).inject("score-error", 7).directoryAt(REPORT, true));
+        observe(fastScoreDir);
+        check(fastScoreDir.name, "the run ends with exit 1 and one failure line with start=1 of 1 and report=unwritable, and the directory is as it was", new Test() {
+            public String run() {
+                String[] f = fields(fastScoreDir.line());
+                File d = new File(fastScoreDir.out, REPORT);
+                return !fastScoreDir.timedOut && fastScoreDir.exit == 1 && f != null && "1 of 1".equals(f[7]) && "unwritable".equals(f[8]) && d.isDirectory() && d.list().length == 1 ? null
+                        : fastScoreDir.ending() + ", " + fastScoreDir.errLines().length + " lines" + (fastScoreDir.errLines().length > 0 ? ": " + fastScoreDir.errLines()[0] : "");
+            }
+        });
+        noReport(fastScoreDir, "a directory is at its name");
+        ranFast(fastScoreDir, false);
+
+        // an earlier report is deleted after a clean run
+        final Run fastThen = run(new Spec("fast-success-after-a-failure").main(FAST).into(fastScore));
+        observe(fastThen);
+        check(fastThen.name, "the failed run left a report", new Test() {
+            public String run() {
+                return fastScore.has(REPORT) && fastScore.exit == 1 ? null : fastScore.ending() + " " + fastScore.files;
+            }
+        });
+        completed(fastThen);
+        sameAsValid(fastThen, fastValid, "the four files are those of the valid run of MinerFast, and the report of the earlier failure is gone");
+        ranFast(fastThen, false);
+
+        // two starts, with the start number in the line
+        final Run fastTwo = run(new Spec("fast-two-starts").main(FAST).edit(ONE_BLOCK, TWO_BLOCKS));
+        observe(fastTwo);
+        int fastAnnounced = fastTwo.stdout.indexOf("init_block_list != null run mi.run 1");
+        int fastEvaluations = 0, fastFirstStart = 0;
+        for (String s : fastTwo.stdout.split("\n")) if (s.startsWith("ISSUE54 EVALUATION ")) fastEvaluations++;
+        if (fastAnnounced != -1) for (String s : fastTwo.stdout.substring(0, fastAnnounced).split("\n")) if (s.startsWith("ISSUE54 EVALUATION ")) fastFirstStart++;
+        final int fastStarts = fastTwo.stdout.split("init_block_list != null run mi.run ", -1).length - 1, fastInFirst = fastFirstStart, fastInAll = fastEvaluations;
+        System.out.println("OBSERVED MinerFast with two blocks in INIT_BLOCKS, each on a line of its own: " + fastTwo.ending() + "; starts " + fastStarts + "; evaluations " + fastInAll + ", of them in the first start " + fastInFirst);
+        check(fastTwo.name, "two blocks in the parameter file give two starts of MinerFast, one after the other, and the run ends with exit 0", new Test() {
+            public String run() {
+                return !fastTwo.timedOut && fastTwo.exit == 0 && fastStarts == 2 && fastInFirst > 0 && fastInAll > fastInFirst ? null : fastTwo.ending() + ", " + fastStarts + " starts, " + fastInFirst + " of " + fastInAll + " evaluations in the first";
+            }
+        });
+        ranFast(fastTwo, false);
+        final Run fastTwoFail = run(new Spec("fast-two-starts-and-the-second-fails").main(FAST).edit(ONE_BLOCK, TWO_BLOCKS).inject("score-error", fastInFirst + 2));
+        observe(fastTwoFail);
+        check(fastTwoFail.name, "the injected error fired in the second start", new Test() {
+            public String run() {
+                int at = fastTwoFail.stdout.indexOf("ISSUE54 INJECTION FIRED score-error"), second = fastTwoFail.stdout.indexOf("init_block_list != null run mi.run 1");
+                return at != -1 && second != -1 && at > second ? null : "the marker is at " + at + ", the second start at " + second;
+            }
+        });
+        check(fastTwoFail.name, "the run ends with exit 1 and one failure line with start=2 of 2 and the path of the report, and the report has the row start: 2 of 2 and starts with that line", new Test() {
+            public String run() throws Exception {
+                String[] f = fields(fastTwoFail.line());
+                String report = fastTwoFail.report();
+                if (fastTwoFail.timedOut || fastTwoFail.exit != 1 || f == null || report == null) return fastTwoFail.ending() + ", " + fastTwoFail.errLines().length + " lines, report " + (report == null ? "absent" : "present");
+                return "2 of 2".equals(f[7]) && new File(fastTwoFail.out, REPORT).getPath().equals(f[8]) && report.startsWith(fastTwoFail.line() + "\n") && report.contains("\nstart: 2 of 2\n") ? null : fastTwoFail.line();
+            }
+        });
+        ranFast(fastTwoFail, true);
 
         System.out.println("== 17. The names of the temporary files ==");
         for (final String cls : new String[]{"DataMining.Miner", "DataMining.MinerFast"}) {
@@ -903,6 +1035,62 @@ public class Issue54OutputRuns {
         observe(leftovers);
         completed(leftovers);
         sameAsValid(leftovers, valid, "the four files are those of the valid run: what a killed run left at the temporary names is replaced, and no temporary file stays");
+
+        System.out.println("== 20. A symbolic link at the name of the report ==");
+        //The writer replaces a link at a final name. The miners test the name of the report
+        //first, without following a link, so that a link there is left like a directory.
+        for (final boolean fast : new boolean[]{false, true})
+            for (final boolean dangling : new boolean[]{false, true})
+                for (final boolean fails : new boolean[]{false, true}) {
+                    final String target = dangling ? "no-such-file.txt" : "linked-file.txt", content = dangling ? null : "the file the link points to\n";
+                    Spec spec = new Spec((fast ? "fast-" : "") + (fails ? "score-fails" : "clean-run") + "-and-the-report-name-is-a-" + (dangling ? "dangling-link" : "link-to-a-file")).linkAt(REPORT, target, content);
+                    if (fast) spec.main(FAST);
+                    if (fails) spec.inject("score-error", 7);
+                    final Run r = run(spec);
+                    observe(r);
+                    final Run sameMiner = fast ? fastValid : valid;
+                    if (fails)
+                        check(r.name, "standard error holds exactly one line, the failure line, with exit=1 and report=unwritable, and the run ends by itself with exit 1", new Test() {
+                            public String run() {
+                                String[] f = fields(r.line());
+                                return !r.timedOut && r.exit == 1 && f != null && f[0].equals("1") && "unwritable".equals(f[8]) && oneOfOne.equals(f[7]) ? null
+                                        : r.ending() + ", " + r.errLines().length + " lines" + (r.errLines().length > 0 ? ": " + r.errLines()[0] : "");
+                            }
+                        });
+                    else
+                        failure(r, 3, "none", "output", "the failure report of an earlier run is in the way and is not a regular file, so it is left: " + new File(r.out, REPORT).getPath() + ", the output files of this run are in place", oneOfOne, "unwritable", true);
+                    check(r.name, "the link is as it was and " + (dangling ? "still points to nothing" : "the file it points to holds what it held") + ", standard output says once why there is no report, and no temporary file is left", new Test() {
+                        public String run() throws Exception {
+                            String link = linkAsItWas(r, target, content);
+                            if (link != null) return link;
+                            int n = 0;
+                            for (String s : r.stdout.split("\n")) if (s.startsWith("MAK could not write the failure report ") && s.contains("it is a symbolic link")) n++;
+                            return n == 1 && r.parts().isEmpty() ? null : n + " lines about the report, temporary files " + r.parts();
+                        }
+                    });
+                    if (fails)
+                        check(r.name, "no output file is written", new Test() {
+                            public String run() {
+                                for (String name : NORMAL) if (r.isFile(name)) return name + " was written";
+                                return null;
+                            }
+                        });
+                    else
+                        sameAsValid(r, sameMiner, "the four output files are in place and are those of the valid run of the same miner");
+                    if (fast) ranFast(r, false);
+                }
+
+        System.out.println("== 21. The command RunMinerFast runs Miner (issue 45) ==");
+        final Run commandFast = run(new Spec("command-RunMinerFast-runs-Miner").main("DataMining.RunMinerFast"));
+        observe(commandFast);
+        completed(commandFast);
+        sameAsValid(commandFast, valid, "the four files of the command RunMinerFast are those of the valid run of RunMiner, the files of Miner");
+        check(commandFast.name, "the trajectory of the command RunMinerFast is not that of MinerFast, so the command says nothing about MinerFast", new Test() {
+            public String run() throws Exception {
+                if (!commandFast.isFile(TOP) || !fastValid.isFile(TOP)) return "a trajectory is missing";
+                return body(new File(commandFast.out, TOP)).equals(body(new File(fastValid.out, TOP))) ? "the two trajectories are the same" : null;
+            }
+        });
 
         System.out.println("== every run ==");
         check("all-runs", "every run ended by itself, inside the time allowed", new Test() {

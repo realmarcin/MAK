@@ -6,7 +6,8 @@
 #          be run against the shipped jar, a baseline build and a candidate build. It makes
 #          the fixture files, compiles the test sources against the jar, and runs one stage:
 #          the child-process runs of the miners in Issue54OutputRuns, with the checks of
-#          MinerFailure and of the temporary names that run in the same JVM. Only the synthetic
+#          MinerFailure and of the temporary names that run in the same JVM. Issue54FastRun
+#          is the class those runs start to run MinerFast itself. Only the synthetic
 #          fixture is used: the expression matrix, the parameter template, the regulon list and
 #          the script that makes the Rdata file are those of the issue 11 tests, read in place.
 #          The R methods file of the runs is fixture/inject_outputs.R of this directory.
@@ -19,7 +20,8 @@
 #          MAK_R_HOME overrides R_HOME. Otherwise the macOS R framework or R RHOME is used.
 # Outputs: under WORK_DIR: fixtures/ (generated fixture files), test-classes/ (compiled tests
 #          only), logs/ (full output of the stage), output-runs/ (one directory per run,
-#          and valid-outputs/ with the result files of the valid run), SHA256SUMS over the
+#          valid-outputs/ with the result files of the valid run of Miner and
+#          valid-outputs-fast/ with those of MinerFast), SHA256SUMS over the
 #          logs and the runs. A summary on standard output: one RUN line per run, one PASS or
 #          FAIL line per check, and OBSERVED lines that say what this jar does in each run.
 #          Exit status: 0 all checks pass, 1 a check failed, 2 incomplete or inconsistent run;
@@ -77,7 +79,7 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 LOGS="$WORK_DIR/logs"
 mkdir -p "$FIXTURES" "$CLASSES" "$NOSRC" "$LOGS"
-SOURCES=("$HERE/Issue54OutputRuns.java" "$HERE/Issue54BuildCall.java")
+SOURCES=("$HERE/Issue54OutputRuns.java" "$HERE/Issue54BuildCall.java" "$HERE/Issue54FastRun.java")
 SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/regulons.txt" "$FIXTURE11/make_fixture_rdata.R")
 
 echo "== issue54_run_tests.sh =="
