@@ -163,7 +163,12 @@ public class ComputeCrit {
         //TF criterion
         if (irv.TFtargetmap != null && criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
             //System.out.println("computing TF");
-            critsraw[ValueBlock_STATIC.TF_IND] = TFCrit.getTF8merRank(ic, irv.TFtargetmap, gene_labels, debug);
+            TFCrit.Rank tf = TFCrit.rank(ic, irv.TFtargetmap, gene_labels, debug);
+            //An undefined TF score ends the run here, like every score that cannot be computed:
+            //the value must not reach the text of the R call below.
+            if (tf.undefined != null)
+                throw MinerFailure.score("the TF score of the block is undefined: " + tf.undefined, null, ic, jc, null, null);
+            critsraw[ValueBlock_STATIC.TF_IND] = tf.value;
             String minTFwnull = "pcauchy(" + critsraw[ValueBlock_STATIC.TF_IND] + ",nullTFData[1],nullTFData[2])";
             recordCall(minTFwnull);
             irv.Rexpr = irv.Rengine.eval(minTFwnull);
