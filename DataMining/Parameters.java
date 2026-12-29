@@ -2181,6 +2181,9 @@ public class Parameters {
 
 
     /**
+     * Writes the parameters to a file. A file that cannot be written, or anything else that
+     * goes wrong, is printed and the method returns, as before.
+     *
      * @param outfile
      */
     public void write(String outfile) {
@@ -2188,6 +2191,22 @@ public class Parameters {
         try {
             //System.out.println("writing prm " + outfile);
             PrintWriter pw = new PrintWriter(new FileWriter(outfile));
+            write(pw);
+            pw.close();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Writes the parameters, in the text of the parameter file, to a writer the caller gives
+     * and closes. Nothing is caught here: a caller that owes the file, as the miners do for
+     * their parameters output, writes into a string and then writes the file itself.
+     *
+     * @param pw
+     */
+    public void write(PrintWriter pw) {
+        {
 
             String s1 = "OUTDIR = ";
             if (OUTDIR != null)
@@ -2777,9 +2796,6 @@ public class Parameters {
             String s30 = "CHECKSUM_SEED = " + CHECKSUM_SEED;
             pw.println(s30 + " #Random seed added to string for file id checksum");
 
-            pw.close();
-        } catch (Exception e) {
-            e.printStackTrace();
         }
     }
 

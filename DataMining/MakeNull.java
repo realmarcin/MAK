@@ -268,9 +268,12 @@ public class MakeNull extends Program {
      * MAK (MinerFailure.exitProcess), which prints the failure line on standard error, ends R
      * and exits with the status of the failure: 2 for a bad input, 3 for a file that could not
      * be written, 1 for everything else. The criterion, the cell, the sample number and the
-     * redraw count of the cell are in the stage field of that line. A run that failed at
-     * start-up has written nothing and gets no report. If the report cannot be written, that is
-     * said on standard error and the run ends in the same way. This method does not return.
+     * redraw count of the cell are in the stage field of that line. Its last field says where
+     * the report is: the path of the report as it was written, "unwritable" when it could not
+     * be written, or "none" for a run that failed at start-up, which has written nothing and
+     * gets no report. Why a report could not be written is said on standard output; the
+     * failure line is the only line of the failure on standard error. This method does not
+     * return.
      *
      * @param t what ended the run
      */
@@ -296,10 +299,18 @@ public class MakeNull extends Program {
                 written = writeReport(report);
             } catch (Throwable e2) {
                 try {
-                    System.err.println("MakeNull could not write its redraw report: " + MinerFailure.describe(e2));
+                    System.out.println("MakeNull could not write its redraw report: " + MinerFailure.describe(e2));
                 } catch (Throwable e3) {
                     //the failure line does not depend on this one
                 }
+            }
+            //The line says where the report is. When the failure could not be made a
+            //MinerFailure above, there is nothing to set it on and the line reads none.
+            try {
+                if (failure instanceof MinerFailure)
+                    ((MinerFailure) failure).setReport(written != null ? written : MinerFailure.REPORT_UNWRITABLE);
+            } catch (Throwable e2) {
+                //the failure line does not depend on this field
             }
         }
         try {

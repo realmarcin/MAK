@@ -638,8 +638,12 @@ public class ComputeCrit {
                     "useAbs=c(" + MoreArray.toString(thiscrit.useAbs, ",") + ")," +
                     "frxnsign=" + (thiscrit.useFrxnSign ? "T" : "F") + ")";
         } catch (Exception e) {
-            e.printStackTrace();
-            System.exit(1);
+            //The process ends here, in place, through the one exit path: the trace on standard
+            //output, one failure line on standard error, R ended, status 1. The stage is given
+            //here, because the exit path would say "outside the search".
+            e.printStackTrace(System.out);
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "building the R call",
+                    "the R call of the criterion could not be built: " + MinerFailure.describe(e), null, null, null, e));
         }
         return s;
     }

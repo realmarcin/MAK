@@ -5,7 +5,8 @@ import org.rosuda.JRI.Rengine;
 /**
  * Unchecked failure that ends a run. It carries the process exit code and what is needed to
  * report the failure on one line: the RUN_SEQUENCE stage and round, the step of the search,
- * the reason, the R call as sent, the block, and R's own error text when there is one.
+ * the reason, the R call as sent, the block, R's own error text when there is one, the
+ * starting block of the run, and where the report of the failure is.
  * <p/>
  * Only the commands catch it, in their main method: RunMiner, RunMinerFast and RunMinerSeries.
  * Describing a failure never replaces it: nothing here throws while it formats a block or a line.
@@ -33,6 +34,17 @@ public class MinerFailure extends RuntimeException {
     private String stage;
     /*RUN_SEQUENCE stage and round. Set once, by the miner.*/
     private String sequence;
+    /*Which starting block of how many the run was on, as "2 of 3". Set once, by the miner
+    that was given a number; null for everything else.*/
+    private String start;
+    /*The report of the failure: the path of the file as it was written, "unwritable" when a
+    report was tried and could not be written, null when none was tried. The miner sets the
+    path before it builds the report, whose first line is this failure's line, and
+    "unwritable" afterwards if the write failed.*/
+    private String report;
+
+    /*The value of the report field when a report was tried and could not be written.*/
+    public final static String REPORT_UNWRITABLE = "unwritable";
 
     /**
      * @param exit_code
@@ -68,6 +80,21 @@ public class MinerFailure extends RuntimeException {
     public final static MinerFailure score(String reason, String rcall, int[] genes, int[] exps,
                                            String rerror, Throwable cause) {
         return new MinerFailure(EXIT_RUN_FAILED, null, reason, rcall, blockId(genes, exps), rerror, cause);
+    }
+
+    /**
+     * A file the run owes that could not be written, or a failure report in the way that could
+     * not be removed. The exit code is EXIT_OUTPUT_FAILED. The failure names no block and no R
+     * call: the search is over when the outputs are written. It must be built as a
+     * MinerFailure where it happens, because from gives code 1 to everything else.
+     *
+     * @param stage
+     * @param reason names the final file and holds the message of the writer
+     * @param cause  or null
+     * @return
+     */
+    public final static MinerFailure output(String stage, String reason, Throwable cause) {
+        return new MinerFailure(EXIT_OUTPUT_FAILED, stage, reason, null, null, null, cause);
     }
 
     /**
@@ -134,10 +161,49 @@ public class MinerFailure extends RuntimeException {
     }
 
     /**
+     * @return which starting block of how many, as "2 of 3", or null
+     */
+    public String getStart() {
+        return start;
+    }
+
+    /**
+     * Sets the starting block the run was on. It is set once, like the stage and the sequence:
+     * a later call does not change it.
+     *
+     * @param start as "2 of 3", or null
+     */
+    public void setStart(String start) {
+        if (this.start == null)
+            this.start = start;
+    }
+
+    /**
+     * @return the path of the report of this failure, REPORT_UNWRITABLE, or null when no
+     *         report was tried
+     */
+    public String getReport() {
+        return report;
+    }
+
+    /**
+     * Says where the report of this failure is. It may be set twice: to the path before the
+     * report is built, and to REPORT_UNWRITABLE if the write then fails.
+     *
+     * @param report
+     */
+    public void setReport(String report) {
+        this.report = report;
+    }
+
+    /**
      * The failure on one line, in a fixed format:
-     * MAK FAILED exit=CODE; sequence=...; stage=...; reason=...; call=...; block=...; R error=...
-     * sequence is the RUN_SEQUENCE stage and round, stage is the step of the search. A missing
-     * field reads "none".
+     * MAK FAILED exit=CODE; sequence=...; stage=...; reason=...; call=...; block=...; R error=...; start=...; report=...
+     * sequence is the RUN_SEQUENCE stage and round, stage is the step of the search, start is
+     * the starting block of the run as "2 of 3", and report is the path of the report of the
+     * failure, "unwritable" when it could not be written, or "none" when none was tried. A
+     * missing field reads "none". No value holds a semicolon (flat), so the line splits at
+     * "; " into exactly nine parts.
      *
      * @return
      */
@@ -145,7 +211,8 @@ public class MinerFailure extends RuntimeException {
         try {
             return "MAK FAILED exit=" + exit_code + "; sequence=" + flat(sequence) + "; stage=" + flat(stage) +
                     "; reason=" + flat(reason) +
-                    "; call=" + flat(rcall) + "; block=" + flat(block) + "; R error=" + flat(rerror);
+                    "; call=" + flat(rcall) + "; block=" + flat(block) + "; R error=" + flat(rerror) +
+                    "; start=" + flat(start) + "; report=" + flat(report);
         } catch (Throwable e) {
             return minimalLine(exit_code);
         }
@@ -158,7 +225,7 @@ public class MinerFailure extends RuntimeException {
      * @return
      */
     private final static String minimalLine(int code) {
-        return "MAK FAILED exit=" + code + "; sequence=none; stage=none; reason=none; call=none; block=none; R error=none";
+        return "MAK FAILED exit=" + code + "; sequence=none; stage=none; reason=none; call=none; block=none; R error=none; start=none; report=none";
     }
 
     /**
@@ -247,12 +314,15 @@ public class MinerFailure extends RuntimeException {
 
     /**
      * @param s
-     * @return s on one line, or "none"
+     * @return s on one line and with a comma for every semicolon, or "none". The semicolon
+     *         separates the fields of the line, so a value must not hold one: R's text, a
+     *         reason or a path that has one reads with a comma in the line. The failure
+     *         report of a miner has R's text unchanged.
      */
     private final static String flat(String s) {
         if (s == null)
             return "none";
-        String t = s.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
+        String t = s.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').replace(';', ',').trim();
         return t.length() == 0 ? "none" : t;
     }
 }

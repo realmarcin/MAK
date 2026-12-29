@@ -42,6 +42,9 @@ public class Miner {
     int[] work_exps = null;
     /*Number of candidates skipped in this run because their score was undefined.*/
     int undefined_candidates = 0;
+    /*Which starting block of how many this run is on, counted from 1. The loop that starts the
+    runs sets both before the run; 0 when the miner was given no number.*/
+    private int start_number = 0, start_count = 0;
 
     //ObtainNullValues onv;
 
@@ -338,15 +341,14 @@ public class Miner {
             } catch (Throwable e2) {
                 failure = MinerFailure.from(e, run_sequence, run_stage, null, null, null);
             }
-            try {
-                System.out.println("EX:" + failure.line());
-                e.printStackTrace(System.out);
-            } catch (Throwable e2) {
-                //the report and the line on standard error still follow
-            }
-            writeFailureReport(failure);
+            reportFailure(failure, e);
             throw failure;
         }
+        //The end of the run has its own try. A failure here, while the outputs are written or
+        //because there is nothing to write, gets a report like a failure of the search, with
+        //the trajectory whose results could not be written. Its sequence field reads none:
+        //the search is over.
+        try {
         System.out.println("undefined candidate scores skipped: " + undefined_candidates);
 
         if (debug) {
@@ -383,6 +385,13 @@ public class Miner {
             }*/
         } else {
             System.out.println("ERROR: trajectory is empty");
+            throw new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "end of run", "the trajectory is empty", null, null, null, null);
+        }
+        } catch (Throwable e) {
+            MinerFailure failure = e instanceof MinerFailure ? (MinerFailure) e
+                    : new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "end of run", MinerFailure.describe(e), null, null, null, e);
+            reportFailure(failure, e);
+            throw failure;
         }
 
         long end_time = System.currentTimeMillis();
@@ -3872,6 +3881,12 @@ e.printStackTrace();
      *
      */
     public void output() {
+        //The four texts are built first, then written (writeOutputs): each to a temporary
+        //file, every final name checked, and renamed in this order, the trajectory last.
+        String[] out_what = {"the full ranking", "the pre-criterion ranking", "the parameters", "the trajectory"};
+        String[] out_paths = new String[4];
+        String[] out_texts = new String[4];
+        try {
         String header = "#" + rmb.irv.prm.param_path + "\tRuntime: " + total_time + "\n";
         System.out.println("output sizes");
 //System.out.println("expr_top100 " + vls.expr_top100.size());
@@ -3960,23 +3975,21 @@ e.printStackTrace();
         String outlabel_combo = rmb.irv.prm.RANDOM_SEED + "_" + rmb.irv.prm.CHECKSUM_SEED;
 
         //if (rmb.irv.prm.FULL_CRITERIA || rmb.irv.prm.isInter) {
-        try {
+        {
             String s = rmb.irv.prm.OUTDIR + outprefix_from_param + outlabel_combo + "_" + move_params.current_move_class + "_full_top100.txt";
             System.out.println("writing " + s);
             String sftop100 = vls.full_top100.toString(header + "\n" + MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
-            util.TextFile.write(sftop100, s);
-        } catch (Exception e) {
-            e.printStackTrace();
+            out_paths[0] = s;
+            out_texts[0] = sftop100;
         }
         //}
 
-        try {
+        {
             String s = rmb.irv.prm.OUTDIR + outprefix_from_param + outlabel_combo + "_pre_top100.txt";
             System.out.println("writing " + s);
             String sptop100 = vls.expr_top100.toString(header + "\n" + MINER_STATIC.HEADER_VBL);//ValueBlock.toStringShortColumns());
-            util.TextFile.write(sptop100, s);
-        } catch (Exception e) {
-            e.printStackTrace();
+            out_paths[1] = s;
+            out_texts[1] = sptop100;
         }
 
         if (doVariance) {
@@ -4022,7 +4035,8 @@ e.printStackTrace();
             String outpath = rmb.irv.prm.OUTDIR + outprefix_from_param + outlabel_combo + "_" +
                     move_params.current_move_class + "_toplist.txt";
             System.out.println("writing " + outpath);
-            util.TextFile.write(stoplist, outpath);
+            out_paths[3] = outpath;
+            out_texts[3] = stoplist;
             System.out.println("final trajectory param_path " + stoplist);
         }
 
@@ -4043,7 +4057,179 @@ e.printStackTrace();
         String outfile = rmb.irv.prm.OUTDIR + outprefix_from_param + outlabel_combo + "_" + rmb.irv.prm.move_class +
                 "_parameters.txt";
         System.out.println("outputing used params " + outfile);
-        rmb.irv.prm.write(outfile);
+        java.io.StringWriter prm_text = new java.io.StringWriter();
+        PrintWriter prm_writer = new PrintWriter(prm_text);
+        rmb.irv.prm.write(prm_writer);
+        prm_writer.flush();
+        out_paths[2] = outfile;
+        out_texts[2] = prm_text.toString();
+        } catch (MinerFailure e) {
+            throw e;
+        } catch (Throwable e) {
+            //not about a file: a text that could not be built
+            throw new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "output", "the output files could not be built: " + MinerFailure.describe(e),
+                    null, null, null, e);
+        }
+        writeOutputs(out_what, out_paths, out_texts);
+    }
+
+    /**
+     * Writes the output files of a run so that the run reports success only when every file
+     * is complete under its final name. Every text goes to a temporary file first, then
+     * every final name is checked, then the files are renamed in the order given; the
+     * trajectory is the last, so a trajectory file implies the others. After the last rename
+     * the failure report of an earlier run with the same name stem is deleted: a report of
+     * a failure must not stay beside the files of a success.
+     * <p/>
+     * A file that cannot be written ends the run with exit code 3 and the stage "output":
+     * the temporary files that are left are removed, the reason names the final file and
+     * holds the message of the writer, and, when a rename failed after earlier ones, the
+     * files of this run that are already in place, which are not taken back. The same holds
+     * for an earlier failure report that cannot be removed; the output files then stay.
+     *
+     * @param what  what each file is, for the reason
+     * @param paths the final paths, in the order of the renames
+     * @param texts
+     */
+    private void writeOutputs(String[] what, String[] paths, String[] texts) {
+        String start = startLabel() == null ? "none" : startLabel();
+        String param = "" + rmb.irv.prm.param_path;
+        java.io.File[] parts = new java.io.File[paths.length];
+        String in_place = "";
+        int at = 0;
+        try {
+            for (at = 0; at < paths.length; at++) {
+                //a run with an empty trajectory does not get here; a missing text is no file to write
+                if (texts[at] == null)
+                    throw new IllegalStateException("there is no text for " + what[at]);
+                parts[at] = util.StrictFile.writePart(texts[at], paths[at], tempPath(paths[at], start, param));
+            }
+            for (at = 0; at < paths.length; at++)
+                util.StrictFile.checkTarget(paths[at]);
+            for (at = 0; at < paths.length; at++) {
+                util.StrictFile.rename(parts[at], paths[at]);
+                parts[at] = null;
+                in_place += (in_place.length() == 0 ? "" : ", ") + paths[at];
+            }
+        } catch (Throwable e) {
+            String left = "";
+            for (int i = 0; i < parts.length; i++) {
+                try {
+                    if (parts[i] != null)
+                        util.StrictFile.delete(parts[i]);
+                } catch (Throwable e2) {
+                    left += ", " + MinerFailure.describe(e2);
+                }
+            }
+            String file = at < paths.length ? what[at] + " " + paths[at] : "the output files";
+            String reason = "could not write " + file + ": " + MinerFailure.describe(e) +
+                    (in_place.length() == 0 ? "" : ", files of this run already in place: " + in_place) + left;
+            if (e instanceof java.io.IOException)
+                throw MinerFailure.output("output", reason, e);
+            throw new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "output", reason, null, null, null, e);
+        }
+        //the report of an earlier failed run with the same stem
+        String report = reportPath();
+        java.nio.file.Path report_path = new java.io.File(report).toPath();
+        boolean regular = java.nio.file.Files.isRegularFile(report_path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        if (!regular && java.nio.file.Files.exists(report_path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw MinerFailure.output("output", "the failure report of an earlier run is in the way and is not a regular file, so it is left: " +
+                    report + ", the output files of this run are in place", null);
+        if (regular) {
+            try {
+                java.nio.file.Files.delete(report_path);
+            } catch (Throwable e) {
+                throw MinerFailure.output("output", "the failure report of an earlier run could not be removed: " + report + ": " +
+                        MinerFailure.describe(e) + ", the output files of this run are in place", e);
+            }
+        }
+    }
+
+    /**
+     * @return the path of the failure report of this run: the name stem of the output files
+     *         and _run_failed.txt
+     */
+    private String reportPath() {
+        String outprefix_from_param = "";
+        if (rmb.irv.prm.OUTPREFIX != null) {
+            outprefix_from_param = rmb.irv.prm.OUTPREFIX;
+        }
+        return rmb.irv.prm.OUTDIR + outprefix_from_param + rmb.irv.prm.RANDOM_SEED + "_" +
+                rmb.irv.prm.CHECKSUM_SEED + "_run_failed.txt";
+    }
+
+    /**
+     * The temporary file of a file a run writes: in the same directory, named by 32
+     * hexadecimal digits of a SHA-256 digest, and .part. The digest is taken over the final
+     * file name, a slash, the starting block of the run as the failure line has it ("2 of 3",
+     * or "none"), a slash, and the path of the parameter file as the header line of the
+     * output files has it (the text "null" when there is none).
+     * <p/>
+     * One temporary name is for one writer at a time. Several starts of one call share their
+     * final names and run one after another; the start in the digest keeps their temporary
+     * names apart all the same. Two processes with different parameter files have different
+     * temporary names. The same parameter file run twice at the same time shares them, and
+     * one of the two runs can then fail to write: nothing locks the directory.
+     * <p/>
+     * Such a name holds neither toplist nor top100, by which other programs pick the files
+     * of a results directory. It is the same when the run is made again, so what a killed
+     * run left is replaced.
+     *
+     * @param path  the final path
+     * @param start the starting block of the run, or the text none
+     * @param param the path of the parameter file, or the text null
+     * @return
+     */
+    final static String tempPath(String path, String start, String param) {
+        java.io.File f = new java.io.File(path);
+        String name = util.StrictFile.digest(f.getName() + "/" + start + "/" + param, 16) + util.StrictFile.PART;
+        String parent = f.getParent();
+        return parent == null ? name : new java.io.File(parent, name).getPath();
+    }
+
+    /**
+     * Says which starting block of how many this run is on. The loop that starts the runs
+     * calls it before the run. The number goes into every failure the run throws and into the
+     * names of its temporary files.
+     *
+     * @param number counted from 1
+     * @param count
+     */
+    public void setStart(int number, int count) {
+        start_number = number;
+        start_count = count;
+    }
+
+    /**
+     * @return the starting block of this run as "2 of 3", or null when no number was given
+     */
+    private String startLabel() {
+        return start_number > 0 ? start_number + " of " + start_count : null;
+    }
+
+    /**
+     * What every failure of a run gets before it is thrown, from the search or from the end
+     * of the run: the starting block, then the failure report, then its line and the stack
+     * trace on standard output. The line is printed after the report was tried, so that it
+     * says what the line on standard error will say about the report. Describing the failure
+     * must not replace it: each step is guarded on its own.
+     *
+     * @param failure
+     * @param e       what was thrown
+     */
+    private void reportFailure(MinerFailure failure, Throwable e) {
+        try {
+            failure.setStart(startLabel());
+        } catch (Throwable e2) {
+            //the report and the line still follow
+        }
+        writeFailureReport(failure);
+        try {
+            System.out.println("EX:" + failure.line());
+            e.printStackTrace(System.out);
+        } catch (Throwable e2) {
+            //the line on standard error still follows
+        }
     }
 
     /**
@@ -4092,25 +4278,29 @@ e.printStackTrace();
 
     /**
      * Writes the failure report that takes the place of the normal output files. It uses the
-     * name stem of output() and holds the reason, the stage and the trajectory so far.
+     * name stem of output() and holds the reason, the stage and the trajectory so far. It is
+     * written to a temporary file and renamed, so a report under its name is complete, and it
+     * replaces the report of an earlier failure. The failure is told where its report is: the
+     * path, or that it could not be written, which is also said on standard output. Nothing is
+     * printed on standard error here, and nothing is thrown.
      *
      * @param failure
      */
     private void writeFailureReport(MinerFailure failure) {
         String path = null;
         try {
-            String outprefix_from_param = "";
-            if (rmb.irv.prm.OUTPREFIX != null) {
-                outprefix_from_param = rmb.irv.prm.OUTPREFIX;
-            }
-            path = rmb.irv.prm.OUTDIR + outprefix_from_param + rmb.irv.prm.RANDOM_SEED + "_" +
-                    rmb.irv.prm.CHECKSUM_SEED + "_run_failed.txt";
+            path = reportPath();
+            //the first line of the report is the failure line, which names the report itself
+            failure.setReport(path);
             StringBuffer sb = new StringBuffer();
             sb.append(failure.line() + "\n");
             sb.append("parameter file: " + rmb.irv.prm.param_path + "\n");
-            sb.append("run sequence: " + failure.getSequence() + "\n");
+            sb.append("start: " + (failure.getStart() == null ? "none" : failure.getStart()) + "\n");
+            sb.append("run sequence: " + (failure.getSequence() == null ? "none" : failure.getSequence()) + "\n");
             sb.append("stage: " + failure.getStage() + "\n");
             sb.append("reason: " + failure.reason + "\n");
+            //R's text as R gave it; the line has it on one line and with no semicolon
+            sb.append("R error: " + (failure.rerror == null ? "none" : failure.rerror) + "\n");
             sb.append("undefined candidate scores skipped: " + undefined_candidates + "\n");
             sb.append("trajectory so far: " + (trajectory != null ? trajectory.size() : 0) + " blocks\n");
             //each part is formatted on its own: a part that cannot be formatted does not cost the report
@@ -4127,15 +4317,33 @@ e.printStackTrace();
             } catch (Throwable e) {
                 sb.append("the stack trace could not be formatted: " + MinerFailure.describe(e) + "\n");
             }
-            PrintWriter pw = new PrintWriter(new FileWriter(path));
-            pw.print(sb.toString());
-            boolean bad = pw.checkError();
-            pw.close();
-            if (bad)
-                throw new java.io.IOException("write error");
+            String start = startLabel() == null ? "none" : startLabel();
+            util.StrictFile.write(sb.toString(), path, tempPath(path, start, "" + rmb.irv.prm.param_path));
             System.out.println("wrote failure report " + path);
         } catch (Throwable e) {
-            System.err.println("MAK could not write the failure report " + path + ": " + MinerFailure.describe(e));
+            //No report of this failure. The report of an earlier failure must not stand in
+            //for it: a regular file at the name is deleted, anything else there is left.
+            String older = "";
+            try {
+                if (path != null) {
+                    java.nio.file.Path p = new java.io.File(path).toPath();
+                    if (java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                        java.nio.file.Files.delete(p);
+                }
+            } catch (Throwable e2) {
+                older = "; the report of an earlier failure is still there: " + MinerFailure.describe(e2);
+            }
+            try {
+                failure.setReport(MinerFailure.REPORT_UNWRITABLE);
+            } catch (Throwable e2) {
+                //the line still follows
+            }
+            //why, on standard output: the failure line is the one line on standard error
+            try {
+                System.out.println("MAK could not write the failure report " + path + ": " + MinerFailure.describe(e) + older);
+            } catch (Throwable e2) {
+                //the line still follows
+            }
         }
     }
 
