@@ -1,0 +1,15 @@
+ids	"t1"
+"g01"	Infinity
+"g02"	Infinity
+"g03"	Infinity
+"g04"	Infinity
+"g05"	Infinity
+"g06"	Infinity
+"g07"	Infinity
+"g08"	Infinity
+"g09"	Infinity
+"g10"	Infinity
+"g11"	Infinity
+"g12"	Infinity
+"g13"	Infinity
+"g14"	Infinity

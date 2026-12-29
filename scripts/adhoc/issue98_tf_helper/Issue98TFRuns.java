@@ -9,7 +9,8 @@
 //           tests, with a TF map that holds every gene, one that holds no gene of the data and
 //           one that holds five of the fourteen.
 //        3. RunMiner with a TF map and the TF null table of the issue 11 tests: a valid run, a
-//           start block with no gene in the map, and a search that reaches such a block.
+//           start block with no gene in the map, and a search that reaches such a block; and
+//           MinerFast itself, through Issue98FastRun, on the last two.
 //        The same checks run against any MAK jar; an older jar is expected to fail many. For
 //        each run an OBSERVED line says what the jar under test did, with the directories of
 //        the test run written as words.
@@ -17,7 +18,7 @@
 //        libjri), issue98.work (new directory for the runs), issue98.fixtures (directory with
 //        the generated fixture files), issue98.testDir (this directory), issue98.fixture11
 //        (the fixture directory of the issue 11 tests), issue98.minerR (the real Miner.R),
-//        issue98.classes (the compiled tests, for Issue98HelperProbe). The environment must
+//        issue98.classes (the compiled tests, for Issue98HelperProbe and Issue98FastRun). The environment must
 //        carry R_HOME, and R_LIBS if needed.
 // Outputs: one directory per run under issue98.work; issue98.work/keep with the files of the
 //        valid runs in a form two jars can be compared in; one RUN line per run, one PASS or
@@ -210,6 +211,7 @@ public class Issue98TFRuns {
        every case the probe must run to its end: the helper does not end the process. */
     static void helper(final String name, final String score, final String list, final String reason) throws Exception {
         final Run r = probe(name);
+        HELPER.put(name, r);
         final boolean done = r.stdout.contains("\nISSUE98 DONE " + name + "\n") || r.stdout.startsWith("ISSUE98 DONE " + name + "\n");
         System.out.println("RUN helper " + name + ": " + r.ending() + (done ? "" : ", ended inside the helper"));
         System.out.println("OBSERVED helper " + name + ": " + r.ending() + (done ? "" : ", the process ended inside the helper") + "; score " + said(r, name, "score") + "; list " + said(r, name, "list")
@@ -231,6 +233,8 @@ public class Issue98TFRuns {
     }
 
     static final String NAN = "NaN bits 7ff8000000000000";
+    /* the runs of the helper cases, by the name of the case */
+    static final Map<String, Run> HELPER = new TreeMap<String, Run>();
 
     // ------------------------------------------------------------------ MakeNull
 
@@ -306,17 +310,33 @@ public class Issue98TFRuns {
     /* One run of RunMiner on the fixture, with a TF map and the TF null table of the issue 11
        tests, from a starting block. */
     static Run miner(String name, String map, String start) throws Exception {
-        return miner(name, map, start, true);
+        return miner(name, map, start, true, false, 0, false);
+    }
+
+    static Run miner(String name, String map, String start, boolean table) throws Exception {
+        return miner(name, map, start, table, false, 0, false);
     }
 
     /* table: the TF null table of the issue 11 tests, or two empty files, with which the TF
-       p-value cannot be read and the failure line holds the R call with the TF value in it */
-    static Run miner(String name, String map, String start, boolean table) throws Exception {
+       p-value cannot be read and the failure line holds the R call with the TF value in it.
+       fast: MinerFast itself, through Issue98FastRun, in place of the command RunMiner.
+       labels: above 0, the expression data is copied into the directory of the run with a
+       file of gene labels that holds that many labels for its fourteen genes.
+       directoryAtTrajectory: a directory stands at the name of the trajectory file, so that
+       the run, when its search is over, cannot write that file. */
+    static Run miner(String name, String map, String start, boolean table, boolean fast, int labels, boolean directoryAtTrajectory) throws Exception {
         File d = new File(work, name);
         if (!d.mkdirs()) throw new IllegalStateException("cannot create " + d);
-        String tfLine = "TFTARGETMAP_PATH =  #TF target map file", block = "INIT_BLOCKS = {1,2,3,4/1,2,3} #";
+        String tfLine = "TFTARGETMAP_PATH =  #TF target map file", block = "INIT_BLOCKS = {1,2,3,4/1,2,3} #", data = "EXPR_DATA_PATH = __FIXDIR__/expr_main.txt";
         String params = read(new File(fixture11, "params_main.template.txt"));
-        if (!params.contains(tfLine) || !params.contains(block)) throw new IllegalStateException("the parameter template is not as expected");
+        if (!params.contains(tfLine) || !params.contains(block) || !params.contains(data)) throw new IllegalStateException("the parameter template is not as expected");
+        if (labels > 0) {
+            Files.copy(new File(fixtures, "expr_main.txt").toPath(), new File(d, "expr_main.txt").toPath());
+            Files.copy(new File(fixtures, "expr_main_expids.txt").toPath(), new File(d, "expr_main_expids.txt").toPath());
+            String[] labelLines = read(new File(fixtures, "expr_main_geneids.txt")).split("\n");
+            write(new File(d, "expr_main_geneids.txt"), String.join("\n", Arrays.copyOf(labelLines, labels)) + "\n");
+            params = params.replace(data, "EXPR_DATA_PATH = " + new File(d, "expr_main.txt").getPath());
+        }
         params = params.replace("__OUTDIR__", d.getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", minerR)
                 .replace(tfLine, "TFTARGETMAP_PATH = " + map + " #TF target map file\nMEANTF_PATH = " + (table ? new File(fixture11, "null_table_mean.txt") : new File(d, "no_table_mean.txt")).getPath()
                         + " #\nSDTF_PATH = " + (table ? new File(fixture11, "null_table_sd.txt") : new File(d, "no_table_sd.txt")).getPath() + " #")
@@ -326,11 +346,59 @@ public class Issue98TFRuns {
             write(new File(d, "no_table_mean.txt"), "");
             write(new File(d, "no_table_sd.txt"), "");
         }
+        if (directoryAtTrajectory && !new File(d, TOP).mkdir()) throw new IllegalStateException("cannot create the directory");
         List<String> cmd = javaWithR();
-        cmd.addAll(Arrays.asList("DataMining.RunMiner", "-param", new File(d, "params.txt").getPath(), "-debug", "0"));
+        if (fast) {
+            //the class of the tests that builds RunMinerBackFast stands before the jar on the class path
+            cmd.set(cmd.size() - 1, classes + File.pathSeparator + cmd.get(cmd.size() - 1));
+            cmd.add("Issue98FastRun");
+        } else cmd.add("DataMining.RunMiner");
+        cmd.addAll(Arrays.asList("-param", new File(d, "params.txt").getPath(), "-debug", "0"));
         Run r = child(name, d, cmd, new File(d, "stdout.log"), new File(d, "stderr.log"));
-        System.out.println(portable("RUN " + name + ": RunMiner, TF map " + map + ", start " + start + ", " + r.ending() + ", files " + r.files("")));
+        System.out.println(portable("RUN " + name + ": " + (fast ? "MinerFast through Issue98FastRun" : "RunMiner") + ", TF map " + map + ", start " + start + (labels > 0 ? ", " + labels + " gene labels" : "")
+                + (directoryAtTrajectory ? ", a directory at the name of the trajectory" : "") + ", " + r.ending() + ", files " + r.files("")));
         return r;
+    }
+
+    /* the number in the line "undefined candidate scores skipped: n" of standard output, or -1 */
+    static int skipped(Run r) {
+        Matcher m = Pattern.compile("(?m)^undefined candidate scores skipped: ([0-9]+)$").matcher(r.stdout);
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /* the blocks of the trajectory file of a run, in their order */
+    static List<String> trajectory(Run r) throws Exception {
+        List<String> l = new ArrayList<String>();
+        File top = new File(r.dir, TOP);
+        if (top.isFile()) for (String s : read(top).split("\n")) if (s.matches("[0-9]+\t.*")) l.add(s.split("\t")[2]);
+        return l;
+    }
+
+    /* A search with a TF map of one gene went on past candidates outside the map: exit 0, the
+       four output files, a count of skipped candidates above 0, and a trajectory whose blocks
+       all hold the gene of the map. */
+    static void searchWentOn(final Run r, final String gene) {
+        check(r.label, "the run ends by itself with exit 0, nothing on standard error, its four output files and no failure report", () -> {
+            if (r.timedOut || r.exit != 0 || r.errLines().length != 0) return r.ending() + ", " + r.errLines().length + " lines on standard error" + (r.errLines().length > 0 ? ": " + r.errLines()[0] : "");
+            for (String n : NORMAL) if (!new File(r.dir, n).isFile()) return n + " is missing";
+            return new File(r.dir, REPORT).exists() ? "a failure report is there" : null;
+        });
+        check(r.label, "candidates with no gene in the map were skipped and counted: standard output says that more than 0 undefined candidate scores were skipped", () ->
+                skipped(r) > 0 ? null : "the count is " + skipped(r));
+        check(r.label, "the trajectory never holds a block outside the map: every block holds gene " + gene, () -> {
+            List<String> blocks = trajectory(r);
+            if (blocks.isEmpty()) return "no trajectory";
+            for (String b : blocks) if (!Arrays.asList(b.split("/")[0].split(",")).contains(gene)) return "the block " + b;
+            return null;
+        });
+    }
+
+    static void ranFast(final Run r) {
+        check(r.label, "MinerFast ran: the class of the miner is named once as DataMining.MinerFast", () -> {
+            int n = 0;
+            for (String s : r.stdout.split("\n")) if (s.equals("ISSUE98 MINER DataMining.MinerFast")) n++;
+            return n == 1 ? null : n + " lines that name MinerFast";
+        });
     }
 
     static void observeMiner(Run r) throws Exception {
@@ -343,7 +411,7 @@ public class Issue98TFRuns {
             last = s.split("\t")[2];
         }
         System.out.println(portable("OBSERVED " + r.label + ": " + r.ending() + "; files " + r.files("") + "; blocks in the trajectory file " + trajectory + ", the last " + last
-                + "; lines on standard error " + lines.length + "; the first: " + (lines.length == 0 ? "none" : lines[0])));
+                + "; undefined candidate scores skipped, by standard output: " + (skipped(r) == -1 ? "no such line" : "" + skipped(r)) + "; lines on standard error " + lines.length + "; the first: " + (lines.length == 0 ? "none" : lines[0])));
     }
 
     /* The data rows of a result file: every line after the first, which holds the parameter path and the run time. */
@@ -419,14 +487,26 @@ public class Issue98TFRuns {
         helper("no-gene-in-the-map", NAN, "[NaN]", String.format(NO_GENE, 3));
         //a cell that is no number is left out of the mean of its TF, as before
         helper("nan-in-one-cell", "0.625 bits 3fe4000000000000", "[0.625, t1, t2]", "none");
-        //A TF with no value for any gene of the block has no mean. The search for a place starts
-        //from the first TF: such a TF in the first column leaves no place, and the score is
-        //undefined, where it was 0. In the middle it costs the second place, as before; in the
-        //last column it is passed over, as before.
-        helper("tf-without-a-value-first", NAN, "[NaN]", "the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are NaN, NaN");
-        helper("tf-without-a-value-in-the-middle", "0.7999999999999999 bits 3fe9999999999999", "[0.7999999999999999, t1]", "none");
+        //A TF with no value for any gene of the block has no mean. It is left out before the places
+        //are found, in whatever column it stands: the score is that of the map without it, bit
+        //for bit, and the list names the TFs that are left. The three maps without the TF are
+        //cases of their own.
+        helper("map-without-the-first-tf", "0.34999999999999987 bits 3fd6666666666664", "[0.34999999999999987, t2, t3]", "none");
+        helper("map-without-the-middle-tf", "0.4999999999999999 bits 3fdffffffffffffe", "[0.4999999999999999, t1, t3]", "none");
+        helper("map-without-the-last-tf", "0.6499999999999999 bits 3fe4cccccccccccc", "[0.6499999999999999, t1, t2]", "none");
+        helper("tf-without-a-value-first", "0.34999999999999987 bits 3fd6666666666664", "[0.34999999999999987, t2, t3]", "none");
+        helper("tf-without-a-value-in-the-middle", "0.4999999999999999 bits 3fdffffffffffffe", "[0.4999999999999999, t1, t3]", "none");
         helper("tf-without-a-value-last", "0.6499999999999999 bits 3fe4cccccccccccc", "[0.6499999999999999, t1, t2]", "none");
-        helper("tf-without-a-value-is-the-only-one", NAN, "[NaN]", "the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are NaN, NaN");
+        for (final String where : new String[]{"first", "middle", "last"}) {
+            final String with = where.equals("middle") ? "tf-without-a-value-in-the-middle" : "tf-without-a-value-" + where, without = "map-without-the-" + where + "-tf";
+            check("helper " + with, "the score and the list are those of the map without that TF, " + without + ", as this jar gives them", () -> {
+                String a = said(HELPER.get(with), with, "score"), b = said(HELPER.get(without), without, "score");
+                String la = said(HELPER.get(with), with, "list"), lb = said(HELPER.get(without), without, "list");
+                return a != null && a.equals(b) && la != null && la.equals(lb) ? null : a + " and " + la + ", against " + b + " and " + lb;
+            });
+        }
+        //no TF with a value: there is no place at all
+        helper("tf-without-a-value-is-the-only-one", NAN, "[NaN]", "no TF of the map has a value for any of the 3 genes of the block that are in it");
         helper("infinity-in-a-cell", "0.4999999999999999 bits 3fdffffffffffffe", "[0.4999999999999999, t1, t3]", "none");
         //an infinite rank in a TF that is not among the smallest is passed over, as before; in the one TF of a map it leaves no finite score
         helper("one-tf-with-infinity", NAN, "[NaN]", "the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are Infinity");
@@ -505,16 +585,33 @@ public class Issue98TFRuns {
             return nullPart.files("tables").equals(nullPartAgain.files("tables")) ? null : "other files";
         });
 
-        //the first TF of the map has no value for any gene: the search for a place starts from it and finds none
+        //The first TF of the map has no value for any gene. It is left out, so the run is that of
+        //the map without it: no redraw, and the same tables as with the map of the two other TFs.
         final Run nullEmptyTF = makeNull("makenull-first-tf-without-a-value", new File(testDir, "fixture/tf_map_first_tf_empty.txt").getPath());
-        nullEmptyTF.owesFailure = true;
         observeNull(nullEmptyTF);
-        check(nullEmptyTF.label, "the run ends by itself with status 1 and one failure line: the component minTF is undefined because the mean ranks give no finite score, and the cell has had its 20 redraws; the report says outcome failed and no table is written", () -> {
-            String[] f = fields(nullEmptyTF.line());
+        final Run nullTwoTFs = makeNull("makenull-the-map-without-that-tf", new File(testDir, "fixture/tf_map_two_tfs.txt").getPath());
+        observeNull(nullTwoTFs);
+        check(nullEmptyTF.label, "the run ends with exit 0, nothing on standard error, a report with outcome ok and no redraw", () -> {
             String report = reportOf(nullEmptyTF);
-            if (nullEmptyTF.timedOut || nullEmptyTF.exit != 1 || f == null || report == null) return nullEmptyTF.ending() + ", " + nullEmptyTF.errLines().length + " lines on standard error";
-            return f[3].equals("the component minTF is undefined (NaN): the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are NaN, NaN, and the cell has had its 20 redraws")
-                    && report.startsWith("outcome\tfailed\n") && nullEmptyTF.files("tables").isEmpty() ? null : nullEmptyTF.line();
+            if (nullEmptyTF.timedOut || nullEmptyTF.exit != 0 || nullEmptyTF.errLines().length != 0) return nullEmptyTF.ending() + ", " + nullEmptyTF.errLines().length + " lines on standard error";
+            return report != null && report.startsWith("outcome\tok\n") && redrawLines(nullEmptyTF).isEmpty() && nullEmptyTF.files("tables").size() == 5 ? null : redrawLines(nullEmptyTF).size() + " redraws, files " + nullEmptyTF.files("tables");
+        });
+        check(nullEmptyTF.label, "its four tables and its values file are, byte for byte, those of the run with the map without that TF", () -> {
+            if (nullTwoTFs.exit != 0 || nullTwoTFs.files("tables").size() != 5 || !nullTwoTFs.files("tables").equals(nullEmptyTF.files("tables"))) return nullTwoTFs.ending() + ", " + nullTwoTFs.files("tables") + " against " + nullEmptyTF.files("tables");
+            for (String n : nullTwoTFs.files("tables"))
+                if (!Arrays.equals(Files.readAllBytes(new File(nullTwoTFs.dir, "tables/" + n).toPath()), Files.readAllBytes(new File(nullEmptyTF.dir, "tables/" + n).toPath()))) return n + " differs";
+            return null;
+        });
+        //a result that is not finite for another cause: the one TF of the map has an infinite rank for every gene
+        final Run nullInfinite = makeNull("makenull-an-infinite-rank", new File(testDir, "fixture/tf_map_infinite_rank.txt").getPath());
+        nullInfinite.owesFailure = true;
+        observeNull(nullInfinite);
+        check(nullInfinite.label, "the run ends by itself with status 1 and one failure line: the component minTF is undefined because the mean ranks give no finite score, and the cell has had its 20 redraws; the report says outcome failed and no table is written", () -> {
+            String[] f = fields(nullInfinite.line());
+            String report = reportOf(nullInfinite);
+            if (nullInfinite.timedOut || nullInfinite.exit != 1 || f == null || report == null) return nullInfinite.ending() + ", " + nullInfinite.errLines().length + " lines on standard error";
+            return f[3].equals("the component minTF is undefined (NaN): the mean ranks of its 3 genes in the TF map give no finite score: the smallest mean ranks found are Infinity, and the cell has had its 20 redraws")
+                    && report.startsWith("outcome\tfailed\n") && nullInfinite.files("tables").isEmpty() ? null : nullInfinite.line();
         });
         //the chunked path draws its blocks through the same rule
         final Run nullPartChunked = makeNull("makenull-five-genes-in-the-map-chunked", mapPart, "-chunked", "T");
@@ -561,17 +658,41 @@ public class Issue98TFRuns {
         observeMiner(outside);
         undefinedInMiner(outside, "starting block", "the TF score of the block is undefined: " + String.format(NO_GENE, 4), "6,7,8,9/1,2,3");
         //The map holds one gene, g05, and the search starts on a block with it. A candidate that
-        //drops that gene has no gene in the map.
+        //drops that gene has no gene in the map: it is skipped and counted, and the search goes on.
         final Run reached = miner("miner-search-reaches-a-block-outside-the-map", mapOne, "5,6,7,8/1,2,3");
         observeMiner(reached);
-        undefinedInMiner(reached, "candidate pre-criterion", "the TF score of the block is undefined: " + String.format(NO_GENE, 6), null);
-        check(reached.label, "the block of the failure does not hold gene 5, the one gene of the map, and the report holds the trajectory so far, which starts on the starting block", () -> {
-            String[] f = fields(reached.line());
-            File report = new File(reached.dir, REPORT);
-            if (f == null || !report.isFile()) return "no line, or no report";
-            if (Arrays.asList(f[5].split("/")[0].split(",")).contains("5")) return "the block " + f[5] + " holds gene 5";
-            String text = read(report);
-            return text.matches("(?s).*\ntrajectory so far: [1-9][0-9]* blocks\n.*") && text.contains("\t5,6,7,8/1,2,3\t") ? null : "no trajectory in the report";
+        searchWentOn(reached, "5");
+        //the same search, and the run cannot write its trajectory: the failure report holds the count
+        final Run reachedThenFailed = miner("miner-search-skips-candidates-and-cannot-write-the-trajectory", mapOne, "5,6,7,8/1,2,3", true, false, 0, true);
+        reachedThenFailed.owesFailure = true;
+        observeMiner(reachedThenFailed);
+        check(reachedThenFailed.label, "the run ends with status 3 and one failure line of the stage output, and its failure report holds the row of the skipped candidates with the count of the run above", () -> {
+            String[] f = fields(reachedThenFailed.line());
+            File report = new File(reachedThenFailed.dir, REPORT);
+            if (reachedThenFailed.timedOut || reachedThenFailed.exit != 3 || f == null || !report.isFile()) return reachedThenFailed.ending() + ", " + reachedThenFailed.errLines().length + " lines on standard error";
+            return f[2].equals("output") && skipped(reached) > 0 && read(report).contains("\nundefined candidate scores skipped: " + skipped(reached) + "\n") ? null : "the report has no such row; the count of the other run is " + skipped(reached);
+        });
+        //MinerFast itself: the command RunMinerFast runs Miner (issue 45), so these two runs start
+        //the class of the tests that builds RunMinerBackFast.
+        final Run fastReached = miner("fast-search-reaches-a-block-outside-the-map", mapOne, "5,6,7,8,9,10/1,2,3,4", true, true, 0, false);
+        observeMiner(fastReached);
+        ranFast(fastReached);
+        searchWentOn(fastReached, "5");
+        final Run fastOutside = miner("fast-start-block-outside-the-map", mapPart, "6,7,8,9/1,2,3", true, true, 0, false);
+        observeMiner(fastOutside);
+        ranFast(fastOutside);
+        undefinedInMiner(fastOutside, "starting block", "the TF score of the block is undefined: " + String.format(NO_GENE, 4), "6,7,8,9/1,2,3");
+        //A lookup that cannot be made, at a candidate: six gene labels for the fourteen genes, and
+        //a starting block inside them. A candidate that adds a later gene is thrown by the helper.
+        //That is not an undefined score: it ends the run.
+        final Run candidateLookup = miner("miner-a-candidate-outside-the-gene-labels", mapAll, "1,2,3,4/1,2,3", true, false, 6, false);
+        candidateLookup.owesFailure = true;
+        observeMiner(candidateLookup);
+        check(candidateLookup.label, "the run ends with status 1 and one failure line of nine fields, at a candidate, with the reason of the helper: a gene of the block is outside the 6 gene labels; the failure report is written", () -> {
+            String[] f = fields(candidateLookup.line());
+            if (candidateLookup.timedOut || candidateLookup.exit != 1 || f == null) return candidateLookup.ending() + ", " + candidateLookup.errLines().length + " lines on standard error";
+            return f[2].equals("candidate pre-criterion") && f[3].matches("java\\.lang\\.IllegalArgumentException: " + Pattern.quote(PREFIX) + "gene ([7-9]|1[0-4]) of the block is outside the 6 gene labels")
+                    && f[5].matches("[0-9,]+/[0-9,]+") && new File(candidateLookup.dir, REPORT).isFile() ? null : candidateLookup.line();
         });
 
         //The value in the text of the R call. At debug 0 the calls are not printed, so two runs

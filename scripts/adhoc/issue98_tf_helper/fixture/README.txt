@@ -12,8 +12,8 @@ The data
     are tf_map.txt, null_table_mean.txt and null_table_sd.txt of that directory.
 
 The maps
-    A TF map is a table of ranks: one row for a gene, one column for a TF. The three here
-    have the three TFs of the issue 11 map.
+    A TF map is a table of ranks: one row for a gene, one column for a TF. Most here have
+    the three TFs of the issue 11 map.
 
     tf_map_none.txt  14 rows whose labels, x01 to x14, are not genes of the data. No block
                      has a gene in this map.
@@ -23,6 +23,11 @@ The maps
     tf_map_one.txt   1 row, g05. A search that starts on a block with g05 has no gene in the
                      map once a candidate drops it.
     tf_map_first_tf_empty.txt
-                     14 rows, g01 to g14, and no value (NaN) for the first TF. The search for
-                     the smallest mean rank starts from the first TF, so no block gets a
-                     finite score from this map.
+                     14 rows, g01 to g14, and no value (NaN) for the first TF. A TF without
+                     a value is left out, so the scores are those of the map without it.
+    tf_map_two_tfs.txt
+                     the same map without that first TF: the same 14 rows and the other two
+                     TFs, with the same ranks.
+    tf_map_infinite_rank.txt
+                     14 rows and one TF whose rank is Infinity for every gene. No block gets
+                     a finite score from this map.

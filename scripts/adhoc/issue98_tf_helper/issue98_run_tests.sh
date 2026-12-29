@@ -6,10 +6,11 @@
 #          be run against the shipped jar, a baseline build and a candidate build. It makes
 #          the fixture files, compiles the test sources against the jar, and runs one stage:
 #          Issue98TFRuns, which starts Issue98HelperProbe for every case of the helper, and
-#          MakeNull and RunMiner with TF maps, as child processes. Only the synthetic fixture
+#          MakeNull, RunMiner and, through Issue98FastRun, MinerFast with TF maps, as child
+#          processes. Only the synthetic fixture
 #          is used: the expression matrix, the parameter template, the TF map that holds
 #          every gene, the TF null table and the script that makes the Rdata file are those
-#          of the issue 11 tests, read in place; the three other TF maps are in fixture/.
+#          of the issue 11 tests, read in place; the other TF maps are in fixture/.
 # Inputs:  $1 MAK_JAR   jar under test
 #          $2 JRI_DIR   directory holding JRI.jar and the JRI native library (rJava/jri)
 #          $3 WORK_DIR  new or empty directory outside any git checkout
@@ -77,7 +78,7 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 LOGS="$WORK_DIR/logs"
 mkdir -p "$FIXTURES" "$CLASSES" "$NOSRC" "$LOGS"
-SOURCES=("$HERE/Issue98TFRuns.java" "$HERE/Issue98HelperProbe.java")
+SOURCES=("$HERE/Issue98TFRuns.java" "$HERE/Issue98HelperProbe.java" "$HERE/Issue98FastRun.java")
 SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/null_table_mean.txt" "$FIXTURE11/null_table_sd.txt" "$FIXTURE11/make_fixture_rdata.R")
 
 echo "== issue98_run_tests.sh =="

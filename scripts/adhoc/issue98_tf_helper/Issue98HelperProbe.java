@@ -31,7 +31,7 @@ public class Issue98HelperProbe {
 
     static final String[] CASES = {"valid", "valid-other-order", "no-labels", "null-label", "index-past-the-labels", "index-zero", "no-map", "map-without-labels",
             "one-gene-in-the-map", "no-gene-in-the-map", "nan-in-one-cell", "tf-without-a-value-first", "tf-without-a-value-in-the-middle", "tf-without-a-value-last",
-            "tf-without-a-value-is-the-only-one", "infinity-in-a-cell", "one-tf-with-infinity", "one-tf", "every-tf-at-one-mean", "two-of-three-tfs-tied-at-the-smallest-mean", "two-tfs-tied"};
+            "tf-without-a-value-is-the-only-one", "map-without-the-first-tf", "map-without-the-middle-tf", "map-without-the-last-tf", "infinity-in-a-cell", "one-tf-with-infinity", "one-tf", "every-tf-at-one-mean", "two-of-three-tfs-tied-at-the-smallest-mean", "two-tfs-tied"};
 
     static SimpleMatrix map(double[][] rows, String[] tfs, String[] genes) {
         return new SimpleMatrix(rows, tfs, genes);
@@ -82,6 +82,13 @@ public class Issue98HelperProbe {
             m = map(new double[][]{{0.1, NaN, 0.9}, {0.2, NaN, 0.8}, {0.3, NaN, 0.7}, {0.9, 0.9, 0.9}}, three, GENES);
         } else if (name.equals("tf-without-a-value-last")) {
             m = map(new double[][]{{0.1, 0.4, NaN}, {0.2, 0.5, NaN}, {0.3, 0.6, NaN}, {0.9, 0.9, 0.9}}, three, GENES);
+        } else if (name.equals("map-without-the-first-tf")) {
+            //the plain map without one of its TFs: what a map with that TF and no value in it must give
+            m = map(new double[][]{{0.4, 0.9}, {0.5, 0.8}, {0.6, 0.7}, {0.9, 0.9}}, new String[]{"t2", "t3"}, GENES);
+        } else if (name.equals("map-without-the-middle-tf")) {
+            m = map(new double[][]{{0.1, 0.9}, {0.2, 0.8}, {0.3, 0.7}, {0.9, 0.9}}, new String[]{"t1", "t3"}, GENES);
+        } else if (name.equals("map-without-the-last-tf")) {
+            m = map(new double[][]{{0.1, 0.4}, {0.2, 0.5}, {0.3, 0.6}, {0.9, 0.9}}, new String[]{"t1", "t2"}, GENES);
         } else if (name.equals("tf-without-a-value-is-the-only-one")) {
             m = map(new double[][]{{NaN}, {NaN}, {NaN}, {0.9}}, new String[]{"t1"}, GENES);
         } else if (name.equals("infinity-in-a-cell")) {
