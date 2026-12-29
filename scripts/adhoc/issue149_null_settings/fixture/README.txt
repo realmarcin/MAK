@@ -19,3 +19,5 @@ The value of a sample (issue 148)
                      out from the block, into chosen slots of the raw criteria. No criterion
                      that can be passed today has a value in two slots that the old rules
                      combine in two ways, so a stand-in is needed to see them in a whole run.
+                     With ISSUE149_FAILS it leaves about one block in k without a score, for
+                     a limit above 20 redraws with a criterion that R scores (issue 157).

@@ -2,7 +2,9 @@
  * Date: 2026-12-29
  * Issue: realmarcin/MAK #153 (the limit of redraws of MakeNull grows with the number of
  *        samples), #148 (one rule for the value of a sample) and #149 (null tasks record
- *        their settings, and InterPolateNulls averages only tasks made alike).
+ *        their settings, and InterPolateNulls averages only tasks made alike); #156 and #157
+ *        (what the review of those found: a report of another form or without a line, the
+ *        texts, and cases without a test).
  * Purpose: Child-process tests with real JRI: runs of DataMining.MakeNull, and of
  *          DataMining.InterPolateNulls on the directories they leave. A second jar, the
  *          reference, makes the files that must not change.
@@ -114,6 +116,8 @@ public class Issue149NullSettings {
             lines();
             unusedInputs();
             averages();
+            required();
+            shortened();
             flow();
             System.out.println("ISSUE149 NULL SETTINGS SUMMARY pass=" + pass + " fail=" + fail);
             System.exit(fail == 0 ? 0 : 1);
@@ -235,7 +239,10 @@ public class Issue149NullSettings {
     /* The same run with the reference jar leaves the same files, byte for byte: the tables, the
        values file and the ranking files. The report is not compared here. */
     static void asReference(final Run r, String crits, String... more) throws Exception {
-        final Run ref = makeNull(referenceJar, r.label + "-reference", crits, more);
+        compared(r, makeNull(referenceJar, r.label + "-reference", crits, more));
+    }
+
+    static void compared(final Run r, final Run ref) throws Exception {
         check(r.label, "the tables, the values file and the ranking file are, byte for byte, those of the reference jar", () -> {
             if (!ref.ok() || !r.ok()) return "the reference run: " + ref.ending() + "; this run: " + r.ending();
             if (ref.outputs().isEmpty() || !ref.outputs().equals(r.outputs())) return r.outputs() + " against " + ref.outputs();
@@ -319,7 +326,9 @@ public class Issue149NullSettings {
                     String[] o = {"-inTF", map, "-chunked", chunked, "-nsamp", n};
                     final Run same = makeNull(jar, name, "MAXTF", o), ref = makeNull(referenceJar, name + "-reference", "MAXTF", o);
                     if (ref.exit == 0) {
-                        System.out.println("OBSERVED " + name + ": the run finishes");
+                        System.out.println("OBSERVED " + name + ": the run finishes with the reference jar");
+                        finished(same, files);
+                        compared(same, ref);
                         continue;
                     }
                     atLimit(same, 20, "20 redraws");
@@ -338,6 +347,23 @@ public class Issue149NullSettings {
         finished(redrawn, 6);
         asReference(redrawn, "MAXTF", few);
         check(redrawn.label, "the run had redraws", () -> redrawn.redraws() > 0 ? null : "none");
+        //a criterion that R scores: about one block in seven has no score, for either of the two reasons
+        for (final String fails : new String[]{"nan:7", "error:7"}) {
+            for (final String chunked : new String[]{"F", "T"}) {
+                final Run r = standIn(jar, "limit-R-criterion-" + fails.replace(":7", "") + "-200-samples" + (chunked.equals("T") ? "-chunked" : ""), "ISSUE149_FAILS", fails, "MSER", "-nsamp", "200", "-chunked", chunked);
+                observe(r);
+                finished(r, chunked.equals("T") ? 5 : 6);
+                check(r.label, "MSER, which R scores: a cell of the finished run had more than 20 redraws and none more than its 200 samples, all of the kind " + (fails.startsWith("nan") ? "undefined" : "block failure"), () -> {
+                    int most = 0, other = 0;
+                    for (String s : rows(r.report())) {
+                        String[] f = s.split("\t");
+                        most = Math.max(most, Integer.parseInt(f[fails.startsWith("nan") ? 4 : 3]));
+                        other += Integer.parseInt(f[fails.startsWith("nan") ? 3 : 4]);
+                    }
+                    return most > 20 && most <= 200 && other == 0 ? null : "most " + most + ", other " + other;
+                });
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 2. one rule for the value of a sample
@@ -349,16 +375,21 @@ public class Issue149NullSettings {
 
     /* A run with the R methods file that puts values into more slots of the raw criteria. */
     static Run twoSlots(String theJar, String name, String slots, String crits, String... more) throws Exception {
+        return standIn(theJar, name, "ISSUE149_SLOTS", slots, crits, more);
+    }
+
+    /* A run with that file. variable and value tell it what to do. */
+    static Run standIn(String theJar, String name, String variable, String value, String crits, String... more) throws Exception {
         File d = new File(work, name);
         if (!new File(d, "tables").mkdirs()) throw new IllegalStateException("cannot make " + d);
         Map<String, String> env = new TreeMap<String, String>();
         env.put("ISSUE149_MINER_R", minerR);
-        env.put("ISSUE149_SLOTS", slots);
+        env.put(variable, value);
         String[] all = Arrays.copyOf(more, more.length + 2);
         all[more.length] = "-source";
         all[more.length + 1] = new File(scripts, "issue149_null_settings/fixture/two_slots.R").getPath();
         Run r = task(theJar, name, d, new File(d, "tables/null").getPath(), "1234", crits, env, all);
-        System.out.println(portable("RUN " + name + ": MakeNull with values in slot " + slots + " too, " + crits + (more.length > 0 ? ", " + String.join(" ", more) : "") + ", " + r.ending()));
+        System.out.println(portable("RUN " + name + ": MakeNull with " + (variable.equals("ISSUE149_SLOTS") ? "values in slot " + value + " too, " : "blocks without a score, " + value + ", ") + crits + (more.length > 0 ? ", " + String.join(" ", more) : "") + ", " + r.ending()));
         return r;
     }
 
@@ -400,7 +431,17 @@ public class Issue149NullSettings {
         check("rule", "the cases reach the difference: for seven of them the rules of before give more than one value", () -> differing == 7 ? null : differing + " cases");
         final String labels = said(probe, "LABELS");
         System.out.println("OBSERVED rule labels: " + labels);
-        check("rule", "for every label that -crits passes whole and that gets a table, the mean entry from the label is that of the miners", () -> labels != null && labels.endsWith(" other []") && !labels.startsWith("0 ") ? null : "" + labels);
+        //AssignCrit sets no mean for these three, so the TF score alone is the value, 0.25 at weight one; a miner adds the mean
+        for (final String c : new String[]{"MEANMAXTF", "MEDRMEANMAXTF", "MEDCMEANMAXTF"}) {
+            final String line = said(probe, "RULE " + c + " slots 0,9");
+            System.out.println("OBSERVED rule " + c + ": " + line);
+            check("rule", c + " is outside the rule of the miners (issue 158): the method gives the TF score alone, 0.25, as both paths did, and the miners give 0.375", () ->
+                    line != null && line.equals("method 0.25 miners 0.375 first 0.25 later 0.25 chunked 0.25") ? null : "" + line);
+        }
+        final String needs = said(probe, "NEEDS");
+        System.out.println("OBSERVED rule needs: " + needs);
+        check("rule", "for every label that -crits passes whole, alone and joined with MAXTF, the files the label is said to need are those of the TF part and the index that AssignCrit gives it", () -> needs != null && needs.endsWith(" other []") && !needs.startsWith("0 ") ? null : "" + needs);
+        check("rule", "for every label of CRIT_LABELS that -crits passes whole and that gets a table, the mean entry from the label is that of the miners; the three labels that join a mean and MAXTF are not in CRIT_LABELS and are outside the rule", () -> labels != null && labels.endsWith(" other []") && !labels.startsWith("0 ") ? null : "" + labels);
 
         //The same through whole runs: a value in the TF slot beside the mean, and a value in the
         //MSE slot beside the TF score of a label that joins a Binary criterion and MAXTF.
@@ -553,7 +594,9 @@ public class Issue149NullSettings {
     }
 
     static final String SAME = " were made with the same settings: ", NOT_COMPARED = "the settings of the null tasks could not be compared: ",
-            AGAIN = "two kinds of old tables must be made again before they are averaged: chunked ones (-chunked) made before pull request 147, and tables of a TF criterion made before pull request 151 with a map of two or more TFs";
+            AGAIN = "these old tables must be made again before they are averaged: from before pull request 93, tables of a criterion that R scores, made without -chunked by a build from the source, "
+                    + "and tables of a run in which a score failed or was undefined, or an IQR failed; tables of a TF criterion from before pull request 115 made without a TF map; chunked ones from before pull request 147; "
+                    + "tables of a TF criterion from before pull request 142 with a map of one TF or a map that lacks some of the genes, and from before pull request 151 with a map of two or more TFs";
 
     /* The directory is averaged, and the files are those of the reference jar. says: lines of
        standard output, each there once. */
@@ -657,15 +700,15 @@ public class Issue149NullSettings {
             refused(tasks("differ-content" + option, one, with(second, option, changed.get(option)), third),
                     all + "sha256_" + option + ": " + sha(new File(given(option, three))) + " for the seeds 1, 3 and " + sha(new File(changed.get(option))) + " for seed 2");
         //a file that a run must have, taken out of one report
-        File lacks = tasks("differ-no-digest-of-the-matrix", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
+        File lacks = tasks("no-digest-of-the-matrix", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
         changeReport(reportFile(lacks, "2", "MSER"), "sha256_-intxt\t" + sha(matrix) + "\n", "");
-        refused(lacks, "the null tasks of MSER differ in sha256_-intxt: " + sha(matrix) + " for seed 1 and none for seed 2");
+        refused(lacks, "the null tasks of MSER have no value for sha256_-intxt in the redraw report of seed 2");
         refused(tasks("differ-joined-label", new String[]{"new", "1", "MSER", "-inTF", tfFile.getPath()}, new String[]{"new", "2", "MSERMAXTF"}),
                 "the null tasks of MSER differ in the label the criterion was given by: MSER for seed 1 and MSERMAXTF for seed 2");
         //no jar writes another form yet: the line of one report is changed
         File form = tasks("differ-form", one, second);
         changeReport(reportFile(form, "2", three), "table_form\t1\n", "table_form\t2\n");
-        refused(form, all + "table_form: 1 for seed 1 and 2 for seed 2");
+        refused(form, OTHER_FORM + "2 for seed 2");
         refused(tasks("differ-two-settings", one, with(second, "-nsamp", "5", "-frxnsign", "T")), all + "samples_per_cell: 4 for seed 1 and 5 for seed 2", all + "frxnsign: false for seed 1 and true for seed 2");
 
         //what may differ
@@ -673,7 +716,7 @@ public class Issue149NullSettings {
         averaged(tasks("other-criteria-besides", new String[]{"new", "1", "MSER_FEMR"}, new String[]{"new", "2", "CORR_MSER"}), 6, "the null tasks of MSER, FEMR, CORR" + SAME + settings);
         averaged(tasks("a-criterion-besides-that-needs-other-files", one, new String[]{"new", "2", "MSER", "-genes", null}, third), 6,
                 "the null tasks of MSER" + SAME + settings + sha(new File(minerR)) + "; sha256_-intxt " + sha(matrix) + "; sha256_-inR " + sha(rdata) + "; sha256_-infeat " + sha(featFile)
-                        + " (given to the seeds 1, 3); sha256_-inTF " + sha(tfFile) + " (given to the seeds 1, 3); sha256_-genes " + sha(genes) + " (given to the seeds 1, 3)",
+                        + " (given to 2 of 3 tasks: the seeds 1, 3); sha256_-inTF " + sha(tfFile) + " (given to 2 of 3 tasks: the seeds 1, 3); sha256_-genes " + sha(genes) + " (given to 2 of 3 tasks: the seeds 1, 3)",
                 "the null tasks of MAXTF, FEAT" + SAME + settings);
         //two maps are compared, also for a criterion that does not use them
         refused(tasks("differ-two-maps-besides", new String[]{"new", "1", "MSER", "-inTF", tfFile.getPath()}, new String[]{"new", "2", "MSER"}, new String[]{"new", "3", "MSER", "-inTF", changed.get("-inTF")}),
@@ -696,8 +739,10 @@ public class Issue149NullSettings {
         refused(stray, "there are tables of FEMR for seed 2, and no redraw report of that seed names the criterion");
 
         //reports from before
-        String mixed = " do not say how the tasks were made, and those of ", tail = " do: null tasks from before MakeNull recorded its settings cannot be averaged with later ones";
-        refused(tasks("mix-with-an-old-report", one, new String[]{"old", "2", three}, third), "the redraw reports of seed 2" + mixed + "the seeds 1, 3" + tail);
+        String mixed = "some redraw reports say how their task was made and some do not: ", tail = ". Null tasks from before MakeNull recorded its settings cannot be averaged with later ones";
+        refused(tasks("mix-with-an-old-report", one, new String[]{"old", "2", three}, third), mixed + "2 do, of the seeds 1, 3, and 1 does not, of seed 2" + tail);
+        refused(tasks("one-seed-with-an-old-and-a-new-report", new String[]{"old", "1", "FEMR"}, new String[]{"new", "1", "MSER"}, new String[]{"old", "2", "FEMR"}, new String[]{"new", "2", "MSER"}),
+                mixed + "2 do, of the seeds 1-2, and 2 do not, of the seeds 1-2" + tail);
         averaged(tasks("old-reports-only", new String[]{"old", "1", three}, new String[]{"old", "2", three}), 6, NOT_COMPARED + "their redraw reports are from before MakeNull recorded them", AGAIN);
         for (String what : new String[]{"no-reports-directory", "empty-reports-directory"}) {
             File none = tasks(what, one, second);
@@ -715,13 +760,120 @@ public class Issue149NullSettings {
                 oddRun.exit == 2 && oddRun.reason() != null && oddRun.reason().endsWith("differ in abs: 0,0,0 for seed 1 and 0,0," + longValue.substring(4, 200) + "... for seed 2") ? null : oddRun.ending() + ", " + oddRun.reason());
     }
 
+    static final String OTHER_FORM = "this program averages tables of the form 1 only, and the redraw reports have another table_form: ";
+
+    /* A copy of a directory of tasks in which the reports of the seeds, each a run of crits, are changed. */
+    static File edited(String name, File from, String crits, String[] seeds, String find, String put) throws Exception {
+        File d = new File(work, name);
+        for (String sub : new String[]{"nulls", "nulls_out"}) {
+            if (!new File(d, sub).mkdirs()) throw new IllegalStateException("cannot make " + d);
+            File[] files = new File(from, sub).listFiles();
+            if (files != null) for (File f : files) if (f.isFile()) Files.copy(f.toPath(), new File(d, sub + "/" + f.getName()).toPath());
+        }
+        for (String s : seeds) changeReport(reportFile(d, s, crits), find, put);
+        return d;
+    }
+
+    /* What a report must have (issue 156): the form this program knows, every compared setting and
+       the digests of the files that the criterion needs. No real run lacks them, so real reports
+       are changed. */
+    static void required() throws Exception {
+        System.out.println("== 5. Reports of another form, and reports without a line (issue 156) ==");
+        File f11 = new File(scripts, "issue11_score_validation/fixture");
+        String tf = new File(f11, "tf_map.txt").getPath(), feat = new File(f11, "feat_main.txt").getPath();
+        String genes = new File(fixtures, "expr_main_geneids.txt").getPath();
+        final String[] both = {"1", "2"}, two = {"2"};
+        File base = tasks("two-tasks-of-MSER", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"});
+        averaged(base, 2, "the null tasks of MSER" + SAME);
+        refused(edited("form-2-in-every-report", base, "MSER", both, "table_form\t1\n", "table_form\t2\n"), OTHER_FORM + "2 for the seeds 1-2");
+        refused(edited("form-empty-in-every-report", base, "MSER", both, "table_form\t1\n", "table_form\t\n"), OTHER_FORM + "no value for the seeds 1-2");
+        refused(edited("form-without-a-tab-in-every-report", base, "MSER", both, "table_form\t1\n", "table_form\n"), OTHER_FORM + "no value for the seeds 1-2");
+        File mixedForms = edited("form-2-and-form-empty", base, "MSER", new String[]{"1"}, "table_form\t1\n", "table_form\t2\n");
+        changeReport(reportFile(mixedForms, "2", "MSER"), "table_form\t1\n", "table_form\t\n");
+        refused(mixedForms, OTHER_FORM + "2 for seed 1 and no value for seed 2");
+        //every line that a run of MSER must have, missing from every report, and one of them from one report and without its value
+        Map<String, String> lines = new LinkedHashMap<String, String>();
+        lines.put("samples_per_cell", "4");
+        lines.put("criteria", "MSER");
+        lines.put("gene_sizes", "3,4,5,6");
+        lines.put("experiment_sizes", "3,4,5,6");
+        lines.put("abs", "0,0,0");
+        lines.put("frxnsign", "false");
+        for (String o : new String[]{"-source", "-intxt", "-inR"}) lines.put("sha256_" + o, sha(new File(given(o, "MSER"))));
+        String no = "the null tasks of MSER have no value for ", every = " in the redraw reports of the seeds 1-2", inOne = " in the redraw report of seed 2";
+        for (Map.Entry<String, String> l : lines.entrySet())
+            refused(edited("no-report-has-" + l.getKey(), base, "MSER", both, "\n" + l.getKey() + "\t" + l.getValue() + "\n", "\n"), no + l.getKey() + every);
+        for (String l : new String[]{"abs", "criteria", "sha256_-inR"}) {
+            refused(edited("one-report-lacks-" + l, base, "MSER", two, "\n" + l + "\t" + lines.get(l) + "\n", "\n"), no + l + inOne);
+            refused(edited("one-report-has-no-value-for-" + l, base, "MSER", two, "\n" + l + "\t" + lines.get(l) + "\n", "\n" + l + "\t\n"), no + l + inOne);
+        }
+        //what the criterion needs beside: the TF map and the gene labels, or the feature matrix
+        for (String[] c : new String[][]{{"MAXTF", "MAXTF", "-inTF", tf}, {"MAXTF", "MAXTF", "-genes", genes}, {"MSERMAXTF", "MSER", "-inTF", tf}, {"MSERMAXTF", "MSER", "-genes", genes}, {"feat", "FEAT", "-infeat", feat}}) {
+            File made = new File(work, "two-tasks-of-" + c[0]);
+            if (!made.exists()) {
+                made = tasks("two-tasks-of-" + c[0], new String[]{"new", "1", c[0]}, new String[]{"new", "2", c[0]});
+                averaged(made, 2, "the null tasks of " + c[1] + SAME);
+            }
+            //MSERMAXTF writes its report under the name of its tables
+            String crits = c[0].equals("feat") ? "feat" : c[1], line = "sha256_" + c[2] + "\t" + sha(new File(c[3])) + "\n", lacks = "the null tasks of " + c[1] + " have no value for sha256_" + c[2];
+            refused(edited(c[0] + "-no-report-has-the-digest-of" + c[2], made, crits, both, line, ""), lacks + every);
+            refused(edited(c[0] + "-one-report-lacks-the-digest-of" + c[2], made, crits, two, line, ""), lacks + inOne);
+        }
+        //a file that MSER does not use may be given to one task only; its digest must then have a value
+        String given = "; sha256_-inTF " + sha(new File(tf)) + " (given to 1 of 2 tasks: seed 1)";
+        File map = tasks("a-map-given-to-one-task-of-MSER", new String[]{"new", "1", "MSER", "-inTF", tf}, new String[]{"new", "2", "MSER"});
+        final Run mapRun = averaged(map, 2, "the null tasks of MSER" + SAME);
+        check(map.getName(), "the shared settings say that one task had the map:" + given.substring(1), () -> mapRun.stdout.contains(given) ? null : mapRun.stdout);
+        refused(edited("a-map-without-its-digest", map, "MSER", new String[]{"1"}, "sha256_-inTF\t" + sha(new File(tf)) + "\n", "sha256_-inTF\t\n"), "the null tasks of MSER have no value for sha256_-inTF in the redraw report of seed 1");
+        //one seed with two reports for the criterion, of which one has the digest
+        File twice = tasks("a-map-given-to-one-of-two-runs-of-a-seed", new String[]{"new", "1", "MSER", "-inTF", tf}, new String[]{"new", "1", "MSER_FEMR"});
+        final Run twiceRun = averaged(twice, 4, "the null tasks of MSER" + SAME, "the null tasks of FEMR" + SAME);
+        check(twice.getName(), "the shared settings of MSER say that one of the two tasks had the map, although both have the seed 1", () -> twiceRun.stdout.contains(given) ? null : twiceRun.stdout);
+    }
+
+    /* The name of a report is shortened when it would be longer than 255 bytes: the criteria become
+       a digest, and a long prefix is cut. Its settings are still found and compared. */
+    static void shortened() throws Exception {
+        System.out.println("== 6. A shortened report name (issue 157) ==");
+        StringBuilder prefix = new StringBuilder("fx");
+        while (prefix.length() < 210) prefix.append("p");
+        final String crits = "MSER_FEMR_CORR_EUCR_MEAN_KENDALLR_SPEARMANR";
+        for (final String second : new String[]{"4", "5"}) {
+            final File d = new File(work, "shortened-name-" + (second.equals("4") ? "alike" : "differ"));
+            if (!new File(d, "nulls").mkdirs()) throw new IllegalStateException("cannot make " + d);
+            String failed = "";
+            for (String n : new String[]{"1", "2"}) {
+                Run r = task(jar, d.getName() + " task " + n, d, new File(d, "nulls/" + prefix + "_" + n).getPath(), n, crits, null, "-nsamp", n.equals("2") ? second : "4");
+                if (r.timedOut || r.exit != 0) failed += "task " + n + ": " + r.ending() + ", " + r.stderr + " ";
+            }
+            final String ended = failed, start = prefix.toString();
+            check(d.getName(), "the two tasks end with status 0, and the names of their reports have a digest in place of the criteria and less than the whole prefix", () -> {
+                String[] names = new File(d, "nulls_out").list();
+                if (ended.length() > 0 || names == null || names.length != 2) return ended + Arrays.toString(names);
+                for (String s : names) if (!s.matches("fxp+_abs000_redraws_7criteria-[0-9a-f]{16}_[12]\\.txt") || s.startsWith(start + "_")) return s;
+                return null;
+            });
+            final Run r = average(jar, d, "out", "-prefix", start, "-tasks", "2"), ref = average(referenceJar, d, "out-reference", "-prefix", start, "-tasks", "2");
+            System.out.println(portable("OBSERVED " + d.getName() + ": " + r.ending() + "; reason: " + r.reason()));
+            if (second.equals("4"))
+                check(d.getName(), "the tasks are averaged: 14 files, those of the reference jar, and the shared settings are said once", () -> {
+                    if (!r.ok() || !ref.ok() || written(d, "out").size() != 14 || !written(d, "out").equals(written(d, "out-reference"))) return r.ending() + ", " + ref.ending() + ", " + written(d, "out") + ", " + r.stderr;
+                    for (String f : written(d, "out")) if (!Arrays.equals(Files.readAllBytes(new File(d, "out/" + f).toPath()), Files.readAllBytes(new File(d, "out-reference/" + f).toPath()))) return f + " differs";
+                    return r.stdout.split(SAME, -1).length == 2 ? null : r.stdout;
+                });
+            else
+                check(d.getName(), "the tasks are refused: status 2, nothing written, and the samples for a cell are what differs", () ->
+                        r.exit == 2 && written(d, "out").isEmpty() && ("" + r.reason()).startsWith("1 thing is wrong ") && r.reason().endsWith(" differ in samples_per_cell: 4 for seed 1 and 5 for seed 2") ? null : r.ending() + ", " + r.reason());
+        }
+    }
+
     static String otherSizes(File d, String kind) {
         String first = null;
         for (String n : new File(d, "nulls").list()) if (first == null && n.matches("fx_[12]_.*_MSER_.*_[12]\\.txt") && n.contains("_median_")) first = n;
         return "the table fx_3_abs000_expr_MSER_" + kind + "_3.txt has other sizes than most tables of MSER, such as " + first;
     }
 
-    // ------------------------------------------------------------------ 5. MAKflow
+    // ------------------------------------------------------------------ 7. MAKflow
 
     static Run makflow(File flow, String ws, int start, int stop) throws Exception {
         File p = new File(flow, "parameters-" + ws + "-" + start + ".txt");
@@ -740,7 +892,7 @@ public class Issue149NullSettings {
     }
 
     static void flow() throws Exception {
-        System.out.println("== 5. A refusal in MAKflow, level 4 ==");
+        System.out.println("== 7. A refusal in MAKflow, level 4 ==");
         for (final String ws : new String[]{"tasks-alike", "one-task-with-5-samples"}) {
             final File flow = new File(work, "makflow"), w = new File(flow, ws);
             if (!new File(w, "level1.1").mkdirs()) throw new IllegalStateException("cannot make " + w);

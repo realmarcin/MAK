@@ -49,14 +49,21 @@ public class InterPolateNulls {
     final static String ARGUMENTS = "arguments", CHECK = "null tables";
     /*how the first line of the redraw report of a MakeNull run reads when the run had no failure*/
     final static String OUTCOME_OK = "outcome\tok";
-    /*The settings of the redraw report that tasks averaged together must share, beside the
-    digests of their input files. The report also has the criteria of the task, by which a
+    /*The settings of the redraw report that tasks averaged together must have and share, beside
+    the digests of their input files. The report also has the criteria of the task, by which a
     report is matched to a table, and its path (chunked or not), which may differ.*/
     final static String[] COMPARED = {MakeNull.FORM_LINE, MakeNull.SAMPLES_LINE, MakeNull.GENES_LINE, MakeNull.EXPS_LINE, MakeNull.ABS_LINE, MakeNull.FRXNSIGN_LINE};
-    /*The digests of the input files a run may lack. MakeNull refuses, at start-up, a criterion
-    that needs one of these and does not get it. So when only some of the tasks of a criterion
-    were given one, the criterion does not use it, and it is compared among those tasks alone.*/
-    final static String[] MAY_LACK = {MakeNull.INPUT_DIGEST + "-infeat", MakeNull.INPUT_DIGEST + "-inTF", MakeNull.INPUT_DIGEST + "-genes"};
+    /*The options of MakeNull that name an input file: those that every run must have, and those
+    that only some criteria need (neededInputs). They are here and not in MakeNull because this
+    program is also run without the R interface, which the class MakeNull needs to be loaded:
+    only constants the compiler copies can be taken from it.*/
+    final static String[] ALWAYS_NEEDED = {"-source", "-intxt", "-inR"}, SOMETIMES_NEEDED = {"-infeat", "-inTF", "-genes"};
+    /*What standard output says about tables whose tasks did not record their settings. The
+    list is that of the pull requests that changed what a table holds.*/
+    final static String OLD_TABLES = "these old tables must be made again before they are averaged: from before pull request 93, tables of a criterion that R scores, " +
+            "made without -chunked by a build from the source, and tables of a run in which a score failed or was undefined, or an IQR failed; tables of a TF criterion from before " +
+            "pull request 115 made without a TF map; chunked ones from before pull request 147; tables of a TF criterion from before pull request 142 with a map of one TF " +
+            "or a map that lacks some of the genes, and from before pull request 151 with a map of two or more TFs";
     /*the most characters of a value from a report that a message shows*/
     final static int SHOWN = 200;
 
@@ -698,9 +705,9 @@ public class InterPolateNulls {
                     first = in.readLine();
                     //the head ends with the column names, whose first is criterion
                     for (String s = in.readLine(); s != null && !s.startsWith("criterion\t"); s = in.readLine()) {
+                        //a line that lost its value counts as a line without one
                         int tab = s.indexOf('\t');
-                        if (tab != -1)
-                            head.put(s.substring(0, tab), s.substring(tab + 1));
+                        head.put(tab == -1 ? s : s.substring(0, tab), tab == -1 ? "" : s.substring(tab + 1));
                     }
                 } finally {
                     in.close();
@@ -969,18 +976,26 @@ public class InterPolateNulls {
      * Compares how the tasks were made, by the settings MakeNull writes into their redraw
      * reports. A report with another outcome than ok is not looked at: it is wrong already.
      * <p/>
-     * For each criterion that has a table, the tasks are the reports of the seeds of its tables
-     * that name the criterion. They must share every setting of COMPARED and, for every input
-     * file, the digest. A TF map, a feature matrix or a file of gene labels that only some of
-     * them were given is no difference (MAY_LACK): a task needs one for a criterion it has
-     * besides. The criterion must have been given by one label: the table of MSERMAXTF is named
-     * MSER. The seed, the criteria a task has besides, and the path are not compared. Each
-     * difference is one thing that is wrong, for all the criteria that share it. A seed whose
-     * reports have settings and do not name a criterion it has a table of is one, too: that
-     * table is not from the run of the report.
+     * A report that has the line table_form must name the form this program knows,
+     * MakeNull.TABLE_FORM: tables of another form are not averaged, also when all have the same
+     * one. Nothing else of such a report is looked at.
      * <p/>
-     * A report without these lines was written before MakeNull recorded them. Such reports
-     * beside others that have the lines are one thing that is wrong. When none has them, or
+     * For each criterion that has a table, the tasks are the reports of the seeds of its tables
+     * that name the criterion. Each must have a value for every setting of COMPARED, for its
+     * criteria, and for the digest of every input file that the run needs: those of
+     * ALWAYS_NEEDED, and those of neededInputs for the label the criterion was given by. What
+     * none of them has is wrong too. All of these must be the same. The digest of another file,
+     * one that the criterion does not use, may be missing from some of them: a task needs the
+     * file for a criterion it has besides. Where it is there, it must be the same. The
+     * criterion must have been given by one label: the table of MSERMAXTF is named MSER. The
+     * seed, the criteria a task has besides, and the path are not compared.
+     * <p/>
+     * Each difference, and each setting without a value, is one thing that is wrong, for all
+     * the criteria that share it. A seed whose reports have settings and do not name a
+     * criterion it has a table of is one, too: that table is not from the run of the report.
+     * <p/>
+     * A report without the line table_form was written before MakeNull recorded its settings.
+     * Such reports beside others that have it are one thing that is wrong. When none has it, or
      * there is no report, nothing can be compared and the tables are averaged.
      *
      * @param heads the heads of the reports with outcome ok, by seed
@@ -991,38 +1006,59 @@ public class InterPolateNulls {
      */
     private ArrayList<String> compareSettings(TreeMap<Long, ArrayList<Map<String, String>>> heads, ArrayList<Long>[] seeds, ArrayList<String> wrong) {
         ArrayList<String> say = new ArrayList<String>();
-        TreeSet<Long> with = new TreeSet<Long>(), without = new TreeSet<Long>();
+        TreeSet<Long> with = new TreeSet<Long>(), without = new TreeSet<Long>(), otherForm = new TreeSet<Long>();
+        int reports_with = 0, reports_without = 0;
+        LinkedHashMap<String, TreeSet<Long>> forms = new LinkedHashMap<String, TreeSet<Long>>();
         for (Long seed : heads.keySet())
-            for (Map<String, String> head : heads.get(seed))
-                (head.containsKey(MakeNull.FORM_LINE) ? with : without).add(seed);
-        if (with.size() == 0) {
-            say.add("the settings of the null tasks could not be compared: " + (without.size() == 0 ? "there is no redraw report" :
+            for (Map<String, String> head : heads.get(seed)) {
+                if (head.containsKey(MakeNull.FORM_LINE)) {
+                    with.add(seed);
+                    reports_with++;
+                } else {
+                    without.add(seed);
+                    reports_without++;
+                }
+                if (head.containsKey(MakeNull.FORM_LINE) && !knownForm(head)) {
+                    otherForm.add(seed);
+                    addSeed(forms, head.get(MakeNull.FORM_LINE), seed);
+                }
+            }
+        if (reports_with == 0) {
+            say.add("the settings of the null tasks could not be compared: " + (reports_without == 0 ? "there is no redraw report" :
                     "their redraw reports are from before MakeNull recorded them"));
-            say.add("two kinds of old tables must be made again before they are averaged: chunked ones (-chunked) made before pull request 147, " +
-                    "and tables of a TF criterion made before pull request 151 with a map of two or more TFs");
+            say.add(OLD_TABLES);
             return say;
         }
-        if (without.size() > 0)
-            wrong.add("the redraw reports of " + plural(without.size(), "seed") + " " + ranges(without) + " do not say how the tasks were made, and those of " +
-                    plural(with.size(), "seed") + " " + ranges(with) + " do: null tasks from before MakeNull recorded its settings cannot be averaged with later ones");
+        if (reports_without > 0)
+            wrong.add("some redraw reports say how their task was made and some do not: " + reports_with + (reports_with == 1 ? " does, of " : " do, of ") +
+                    plural(with.size(), "seed") + " " + ranges(with) + ", and " + reports_without + (reports_without == 1 ? " does not, of " : " do not, of ") +
+                    plural(without.size(), "seed") + " " + ranges(without) + ". Null tasks from before MakeNull recorded its settings cannot be averaged with later ones");
+        if (forms.size() > 0)
+            wrong.add("this program averages tables of the form " + MakeNull.TABLE_FORM + " only, and the redraw reports have another " + MakeNull.FORM_LINE + ": " + valuesAndSeeds(forms));
 
         //what is wrong, and what is shared: the text, then the criteria it holds for
         LinkedHashMap<String, String> differ = new LinkedHashMap<String, String>(), shared = new LinkedHashMap<String, String>();
         for (int j = 0; j + 1 < labels.length; j += 2) {
             TreeSet<Long> tables_of = new TreeSet<Long>(seeds[j]);
             tables_of.addAll(seeds[j + 1]);
-            TreeSet<Long> unnamed = new TreeSet<Long>();
+            TreeSet<Long> unnamed = new TreeSet<Long>(), no_criteria = new TreeSet<Long>();
             ArrayList<Map<String, String>> tasks = new ArrayList<Map<String, String>>();
             ArrayList<Long> task_seeds = new ArrayList<Long>();
             for (Long seed : tables_of) {
-                boolean named = heads.get(seed) == null || without.contains(seed);
+                //a seed that has no report, or one that is wrong already, is not said to lack the criterion
+                boolean named = heads.get(seed) == null || without.contains(seed) || otherForm.contains(seed);
                 for (int a = 0; heads.get(seed) != null && a < heads.get(seed).size(); a++) {
                     Map<String, String> head = heads.get(seed).get(a);
-                    if (!head.containsKey(MakeNull.FORM_LINE) || givenAs(head, critlabels[j]) == null)
+                    if (!knownForm(head))
                         continue;
-                    named = true;
-                    tasks.add(head);
-                    task_seeds.add(seed);
+                    if (isEmpty(head.get(MakeNull.CRITERIA_LINE))) {
+                        no_criteria.add(seed);
+                        named = true;
+                    } else if (givenAs(head, critlabels[j]) != null) {
+                        named = true;
+                        tasks.add(head);
+                        task_seeds.add(seed);
+                    }
                 }
                 if (!named)
                     unnamed.add(seed);
@@ -1030,9 +1066,15 @@ public class InterPolateNulls {
             if (unnamed.size() > 0)
                 put(differ, "for " + plural(unnamed.size(), "seed") + " " + ranges(unnamed) + ", and no redraw report of " +
                         (unnamed.size() == 1 ? "that seed" : "those seeds") + " names the criterion", critlabels[j]);
+            if (no_criteria.size() > 0)
+                put(differ, noValue(MakeNull.CRITERIA_LINE, no_criteria), critlabels[j]);
             ArrayList<String> names = new ArrayList<String>();
             for (int a = 0; a < COMPARED.length; a++)
                 names.add(COMPARED[a]);
+            for (int a = 0; a < ALWAYS_NEEDED.length; a++)
+                names.add(MakeNull.INPUT_DIGEST + ALWAYS_NEEDED[a]);
+            for (int a = 0; a < SOMETIMES_NEEDED.length; a++)
+                names.add(MakeNull.INPUT_DIGEST + SOMETIMES_NEEDED[a]);
             for (Map<String, String> head : tasks)
                 for (String name : head.keySet())
                     if (name.startsWith(MakeNull.INPUT_DIGEST) && !names.contains(name))
@@ -1042,36 +1084,120 @@ public class InterPolateNulls {
             for (String name : names) {
                 //value, then the seeds with it, in the order of the seeds
                 LinkedHashMap<String, TreeSet<Long>> by_value = new LinkedHashMap<String, TreeSet<Long>>();
+                TreeSet<Long> no_value = new TreeSet<Long>();
+                int given = 0;
                 for (int a = 0; a < tasks.size(); a++) {
-                    String value = name.equals(MakeNull.CRITERIA_LINE) ? givenAs(tasks.get(a), critlabels[j]) : tasks.get(a).get(name);
-                    if (value == null && MoreArray.getArrayInd(MAY_LACK, name) != -1)
+                    String label = givenAs(tasks.get(a), critlabels[j]);
+                    String value = name.equals(MakeNull.CRITERIA_LINE) ? label : tasks.get(a).get(name);
+                    //a file that the criterion does not use, and that this task was not given
+                    if (value == null && mayLack(name, label))
                         continue;
-                    if (value == null)
-                        value = "none";
-                    if (by_value.get(value) == null)
-                        by_value.put(value, new TreeSet<Long>());
-                    by_value.get(value).add(task_seeds.get(a));
+                    if (isEmpty(value)) {
+                        no_value.add(task_seeds.get(a));
+                        continue;
+                    }
+                    given++;
+                    addSeed(by_value, value, task_seeds.get(a));
                 }
-                String text = "";
-                for (String value : by_value.keySet())
-                    text += (text.length() == 0 ? "" : " and ") + shown(value) + " for " + plural(by_value.get(value).size(), "seed") + " " + ranges(by_value.get(value));
+                if (no_value.size() > 0)
+                    put(differ, noValue(name, no_value), critlabels[j]);
                 if (by_value.size() > 1)
-                    put(differ, "differ in " + (name.equals(MakeNull.CRITERIA_LINE) ? "the label the criterion was given by" : name) + ": " + text, critlabels[j]);
+                    put(differ, "differ in " + (name.equals(MakeNull.CRITERIA_LINE) ? "the label the criterion was given by" : name) + ": " + valuesAndSeeds(by_value), critlabels[j]);
                 else if (by_value.size() == 1 && !name.equals(MakeNull.CRITERIA_LINE)) {
                     String value = by_value.keySet().iterator().next();
                     all += (all.length() == 0 ? "" : "; ") + name + " " + shown(value);
-                    if (by_value.get(value).size() < new TreeSet<Long>(task_seeds).size())
-                        all += " (given to " + plural(by_value.get(value).size(), "seed") + " " + ranges(by_value.get(value)) + ")";
+                    //counted by task: one seed can have two reports, of which one has the file
+                    if (given < tasks.size())
+                        all += " (given to " + given + " of " + tasks.size() + " tasks: " + plural(by_value.get(value).size(), "seed") + " " + ranges(by_value.get(value)) + ")";
                 }
             }
             if (tasks.size() > 0)
                 put(shared, all, critlabels[j]);
         }
         for (String text : differ.keySet())
-            wrong.add((text.startsWith("differ in ") ? "the null tasks of " : "there are tables of ") + differ.get(text) + " " + text);
+            wrong.add((text.startsWith("for ") ? "there are tables of " : "the null tasks of ") + differ.get(text) + " " + text);
         for (String text : shared.keySet())
             say.add("the null tasks of " + shared.get(text) + " were made with the same settings: " + text);
         return say;
+    }
+
+    /**
+     * The input files that a criterion needs beside those of every run (ALWAYS_NEEDED). The
+     * start-up check of MakeNull refuses a criterion that is scored without them, and
+     * compareSettings a redraw report that names the criterion and has no digest of them.
+     *
+     * @param label the criterion as -crits gave it, in upper or lower case: a label that
+     *              AssignCrit knows
+     * @return options of SOMETIMES_NEEDED, in the order MakeNull checks them: the TF map and the
+     *         gene labels for a label with MAXTF, alone or joined, which are those that
+     *         AssignCrit gives a TF part; the feature matrix for the feature criterion
+     */
+    final static String[] neededInputs(String label) {
+        label = label.toUpperCase();
+        boolean feature = label.replace("MAXTF", "").equals("FEAT");
+        if (label.indexOf("MAXTF") != -1)
+            return feature ? new String[]{"-inTF", "-genes", "-infeat"} : new String[]{"-inTF", "-genes"};
+        return feature ? new String[]{"-infeat"} : new String[0];
+    }
+
+    /**
+     * @param head the head of a redraw report
+     * @return true if it names the form of the tables that this program averages
+     */
+    private static boolean knownForm(Map<String, String> head) {
+        return ("" + MakeNull.TABLE_FORM).equals(head.get(MakeNull.FORM_LINE));
+    }
+
+    /**
+     * @param value a value from a redraw report, or null
+     * @return true if there is none
+     */
+    private static boolean isEmpty(String value) {
+        return value == null || value.trim().length() == 0;
+    }
+
+    /**
+     * @param name  the name of a line of a redraw report
+     * @param label the criterion as the task was given it
+     * @return true if the line is the digest of a file that only some criteria need, and this
+     *         one does not
+     */
+    private static boolean mayLack(String name, String label) {
+        for (int a = 0; a < SOMETIMES_NEEDED.length; a++)
+            if (name.equals(MakeNull.INPUT_DIGEST + SOMETIMES_NEEDED[a]))
+                return MoreArray.getArrayInd(neededInputs(label), SOMETIMES_NEEDED[a]) == -1;
+        return false;
+    }
+
+    /**
+     * @param by_value takes the seed under the value
+     * @param value
+     * @param seed
+     */
+    private static void addSeed(Map<String, TreeSet<Long>> by_value, String value, Long seed) {
+        if (by_value.get(value) == null)
+            by_value.put(value, new TreeSet<Long>());
+        by_value.get(value).add(seed);
+    }
+
+    /**
+     * @param by_value the seeds of each value
+     * @return each value with its seeds, for a message
+     */
+    private static String valuesAndSeeds(Map<String, TreeSet<Long>> by_value) {
+        String text = "";
+        for (String value : by_value.keySet())
+            text += (text.length() == 0 ? "" : " and ") + (isEmpty(value) ? "no value" : shown(value)) + " for " + plural(by_value.get(value).size(), "seed") + " " + ranges(by_value.get(value));
+        return text;
+    }
+
+    /**
+     * @param name  the name of a line of a redraw report
+     * @param seeds the seeds of the reports that lack it
+     * @return what is wrong, to stand after the null tasks of a criterion
+     */
+    private static String noValue(String name, TreeSet<Long> seeds) {
+        return "have no value for " + name + " in the redraw " + (seeds.size() == 1 ? "report of seed " : "reports of the seeds ") + ranges(seeds);
     }
 
     /**

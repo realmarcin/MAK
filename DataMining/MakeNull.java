@@ -1224,15 +1224,13 @@ public class MakeNull extends Program {
         for (int i = 0; i < assignCrit.CRITindex.length; i++) {
             if (isPassedBy(i))
                 continue;
-            if (assignCrit.CRITTF[i] == 1) {
+            if (assignCrit.CRITTF[i] == 1)
                 needsTF = true;
-                if (options.get("-inTF") == null)
-                    throw badInput("the criterion " + givenLabels[i] + " needs a TF map, and there is no -inTF", null);
-                if (options.get("-genes") == null)
-                    throw badInput("the criterion " + givenLabels[i] + " needs the gene labels, and there is no -genes", null);
-            }
-            if ((assignCrit.CRITindex[i] == 166 || assignCrit.CRITindex[i] == 167) && inputfeat == null)
-                throw badInput("the criterion " + givenLabels[i] + " needs a feature matrix, and there is no -infeat", null);
+            String[] needed = InterPolateNulls.neededInputs(givenLabels[i]);
+            for (int k = 0; k < needed.length; k++)
+                if (options.get(needed[k]) == null)
+                    throw badInput("the criterion " + givenLabels[i] + " needs " + (needed[k].equals("-inTF") ? "a TF map" :
+                            needed[k].equals("-genes") ? "the gene labels" : "a feature matrix") + ", and there is no " + needed[k], null);
         }
 
         int lastind = outf.lastIndexOf("/");
@@ -1802,9 +1800,13 @@ public class MakeNull extends Program {
      * criterion stands in the run: the test for an undefined component, the combined value and
      * the value in the ranking file all use it. It is the rule of the miners, which score a
      * block with Criterion.getExprCritTypes and the mean entry set for a criterion with a mean.
+     * <p/>
+     * Three labels are outside that rule: MEANMAXTF, MEDRMEANMAXTF and MEDCMEANMAXTF.
+     * AssignCrit sets no mean for them, so their value is the TF score alone, where a miner
+     * with a TF map adds the mean (issue 158).
      *
      * @param c     the criterion
-     * @param mean  whether the label of the criterion holds a mean
+     * @param mean  whether AssignCrit sets a mean for the label of the criterion
      * @param debug
      * @return the entries of ValueBlock.computeFullCrit: the seven expression criteria and TF
      */
