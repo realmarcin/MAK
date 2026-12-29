@@ -46,6 +46,9 @@ public class MinerFailure extends RuntimeException {
     /*The value of the report field when a report was tried and could not be written.*/
     public final static String REPORT_UNWRITABLE = "unwritable";
 
+    /*True for the failure made by undefinedTF: a TF score that is undefined.*/
+    private boolean undefined_tf = false;
+
     /**
      * @param exit_code
      * @param stage
@@ -64,6 +67,32 @@ public class MinerFailure extends RuntimeException {
         this.rcall = rcall;
         this.block = block;
         this.rerror = rerror;
+    }
+
+    /**
+     * A TF score that is undefined: none of the genes of the block is in the TF map, or the
+     * mean ranks give no finite score. It is a failure like every other score that cannot be
+     * computed, and it carries a mark: where a miner scores a candidate of the search, it
+     * passes such a candidate by and counts it, as it does with a candidate whose combined
+     * score is not finite. For every other block, and in every tool, the failure ends the
+     * run. The mark is not part of the failure line.
+     *
+     * @param reason
+     * @param genes
+     * @param exps
+     * @return
+     */
+    public final static MinerFailure undefinedTF(String reason, int[] genes, int[] exps) {
+        MinerFailure failure = new MinerFailure(EXIT_RUN_FAILED, null, reason, null, blockId(genes, exps), null, null);
+        failure.undefined_tf = true;
+        return failure;
+    }
+
+    /**
+     * @return true for the failure of a TF score that is undefined (undefinedTF)
+     */
+    public boolean isUndefinedTF() {
+        return undefined_tf;
     }
 
     /**

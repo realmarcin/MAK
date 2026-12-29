@@ -164,10 +164,12 @@ public class ComputeCrit {
         if (irv.TFtargetmap != null && criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
             //System.out.println("computing TF");
             TFCrit.Rank tf = TFCrit.rank(ic, irv.TFtargetmap, gene_labels, debug);
-            //An undefined TF score ends the run here, like every score that cannot be computed:
-            //the value must not reach the text of the R call below.
+            //An undefined TF score is thrown here, like every score that cannot be computed: the
+            //value must not reach the text of the R call below, and no NaN is left in a slot
+            //for a caller that does not test it. The failure is marked, so that a miner can
+            //pass a candidate of its search by; everywhere else it ends the run.
             if (tf.undefined != null)
-                throw MinerFailure.score("the TF score of the block is undefined: " + tf.undefined, null, ic, jc, null, null);
+                throw MinerFailure.undefinedTF("the TF score of the block is undefined: " + tf.undefined, ic, jc);
             critsraw[ValueBlock_STATIC.TF_IND] = tf.value;
             String minTFwnull = "pcauchy(" + critsraw[ValueBlock_STATIC.TF_IND] + ",nullTFData[1],nullTFData[2])";
             recordCall(minTFwnull);

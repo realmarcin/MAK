@@ -64,18 +64,17 @@ public class TFCrit {
      * <p/>
      * The rows of the map are genes and its columns are TFs. For every TF the mean rank over
      * the genes of the block that are in the map is taken; a cell that is no number is left
-     * out of its mean. The first place is the smallest mean. The second place is the smallest
-     * mean that is left when every TF with the mean of the first place is taken away. The
-     * score is 1 minus the mean of the places that exist: with one TF, or with every TF at
-     * one mean m, there is no second place and the score is 1 - m. A place that is no number
-     * is not counted in that mean, as before.
+     * out of its mean. A TF with no value for any of those genes has no mean: it is left out,
+     * in whatever column of the map it stands, and the score is that of the map without it.
+     * The first place is the smallest mean. The second place is the smallest mean that is
+     * left when every TF with the mean of the first place is taken away. The score is 1 minus
+     * the mean of the places that exist: with one TF, or with every TF at one mean m, there
+     * is no second place and the score is 1 - m.
      * <p/>
      * The score is undefined, and no number is given for it, when
      * - none of the genes of the block is in the map, or
-     * - the result is not a finite number. The search for a place starts from the first TF
-     * and compares the others with it, so that happens when the first TF of the map, or the
-     * first that is left for the second place, has no value for any gene of the block and
-     * no place is found at all, or when a rank is infinite.
+     * - no TF has a value for any of its genes that are in the map, or
+     * - the result is not a finite number, as with an infinite rank among the smallest means.
      * <p/>
      * What cannot be looked up is thrown as an IllegalArgumentException that says what is
      * missing: no genes, no gene labels, a gene of the block outside the labels or without a
@@ -124,7 +123,23 @@ public class TFCrit {
         //data is rank-based so looking for minimum values
         //mean values for TFs across that gene set
         double[] all = stat.arraySampAvg(data);
+        //A TF with no value for any gene of the block has no mean rank and takes no place. It is
+        //left out before the places are found, in whatever column it stands, so the score is
+        //that of the map without it. With a value for every TF the means are searched as they are.
+        int valued = 0;
+        for (int i = 0; i < all.length; i++)
+            if (!Double.isNaN(all[i]))
+                valued++;
+        if (valued == 0)
+            return new Rank(Double.NaN, "no TF of the map has a value for any of the " + data.size() + " genes of the block that are in it", new int[0], data.size(), notfound);
         double[] avg = all;
+        if (valued < all.length) {
+            avg = new double[valued];
+            int k = 0;
+            for (int i = 0; i < all.length; i++)
+                if (!Double.isNaN(all[i]))
+                    avg[k++] = all[i];
+        }
         double[] minranks = new double[MAX_NUM_TF];
         int places = 1;
         //find min value
