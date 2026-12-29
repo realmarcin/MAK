@@ -417,9 +417,9 @@ public class Issue149NullSettings {
         sameTables(binaryChunked, binary, "BinaryR", "the median and the 0.5IQR table of the joined label are, byte for byte, those of the unchunked run");
 
         //nothing that finishes today changes: the criteria whose mask or weighting is now another
-        for (String crits : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN", "BinaryR", "BinaryRMAXTF", "MEAN_MEDRMEAN_MEDCMEAN_MSER_FEMR", "MAXTF_MEAN"}) {
+        for (String crits : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN", "Binary", "BinaryR", "BinaryC", "BinaryRMAXTF", "MEAN_MEDRMEAN_MEDCMEAN_MSER_FEMR", "MAXTF_MEAN", SCORED_IN_R + "_MAXTF_feat"}) {
             for (String chunked : new String[]{"F", "T"}) {
-                Run r = makeNull(jar, "as-master-" + crits + (chunked.equals("T") ? "-chunked" : ""), crits, "-chunked", chunked);
+                Run r = makeNull(jar, "as-master-" + (crits.startsWith(SCORED_IN_R) ? "all-27-criteria" : crits) + (chunked.equals("T") ? "-chunked" : ""), crits, "-chunked", chunked);
                 asReference(r, crits, "-chunked", chunked);
             }
         }
@@ -430,6 +430,8 @@ public class Issue149NullSettings {
 
     /* the criteria that have averages and run with the fixtures: not inter, which has no fixture, nor LARSRE and LARSCE, which need the R package lars */
     static final String EVERY = "MSER_MSE_MSEC_MADR_KENDALLR_KENDALLC_BinaryR_BinaryC_FEMR_FEMC_MEAN_MEDCMEAN_MEDRMEAN_MAXTF_feat_CORR_CORC_EUCR_EUCC_SPEARMANR_SPEARMANC";
+    /* The criteria that -crits passes whole, that get a table and that run with the fixtures: also those over rows and columns together, which have no averages. SCORED_IN_R are those that need no TF map and no feature matrix. */
+    static final String SCORED_IN_R = "MSE_MSER_MSEC_MADR_KENDALL_KENDALLR_KENDALLC_COR_CORR_CORC_EUC_EUCR_EUCC_SPEARMAN_SPEARMANR_SPEARMANC_FEM_FEMR_FEMC_MEAN_MEDRMEAN_MEDCMEAN_Binary_BinaryR_BinaryC";
     static final String[] INPUTS = {"-source", "-intxt", "-inR", "-infeat", "-inTF", "-genes"};
     static final String COLUMNS = "criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error\n";
 
@@ -490,14 +492,14 @@ public class Issue149NullSettings {
     static void unusedInputs() throws Exception {
         File f11 = new File(scripts, "issue11_score_validation/fixture");
         for (String chunked : new String[]{"F", "T"}) {
-            final Run with = makeNull(jar, "files-not-used-given" + (chunked.equals("T") ? "-chunked" : ""), "MSER_MEAN_CORR", "-chunked", chunked,
+            final Run with = makeNull(jar, "files-not-used-given" + (chunked.equals("T") ? "-chunked" : ""), SCORED_IN_R, "-chunked", chunked,
                     "-inTF", new File(f11, "tf_map.txt").getPath(), "-infeat", new File(f11, "feat_main.txt").getPath());
-            final Run without = makeNull(jar, "files-not-used-absent" + (chunked.equals("T") ? "-chunked" : ""), "MSER_MEAN_CORR", "-chunked", chunked, "-genes", null);
-            check(with.label, "a run of MSER, MEAN and CORR writes, byte for byte, the same files with a TF map, a feature matrix and gene labels as without", () -> {
+            final Run without = makeNull(jar, "files-not-used-absent" + (chunked.equals("T") ? "-chunked" : ""), SCORED_IN_R, "-chunked", chunked, "-genes", null);
+            check(with.label, "a run of the 25 criteria " + SCORED_IN_R.replace('_', ' ') + " writes, byte for byte, the same files with a TF map, a feature matrix and gene labels as without", () -> {
                 String[] a = new File(with.dir, "tables").list(), b = new File(without.dir, "tables").list();
                 Arrays.sort(a);
                 Arrays.sort(b);
-                if (!with.ok() || !without.ok() || a.length < 12 || !Arrays.equals(a, b)) return with.ending() + ", " + without.ending() + ", " + a.length + " and " + b.length + " files";
+                if (!with.ok() || !without.ok() || a.length < 100 || !Arrays.equals(a, b)) return with.ending() + ", " + without.ending() + ", " + a.length + " and " + b.length + " files";
                 for (String n : a) if (!Arrays.equals(Files.readAllBytes(new File(with.dir, "tables/" + n).toPath()), Files.readAllBytes(new File(without.dir, "tables/" + n).toPath()))) return n + " differs";
                 return null;
             });

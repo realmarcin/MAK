@@ -974,10 +974,10 @@ public class InterPolateNulls {
      * file, the digest. A TF map, a feature matrix or a file of gene labels that only some of
      * them were given is no difference (MAY_LACK): a task needs one for a criterion it has
      * besides. The criterion must have been given by one label: the table of MSERMAXTF is named
-     * MSER. The seed, the criteria a task has besides, and the path are not compared. Each difference is
-     * one thing that is wrong, for all the criteria that share it. A seed whose reports have
-     * settings and do not name a criterion it has a table of is one, too: that table is not
-     * from the run of the report.
+     * MSER. The seed, the criteria a task has besides, and the path are not compared. Each
+     * difference is one thing that is wrong, for all the criteria that share it. A seed whose
+     * reports have settings and do not name a criterion it has a table of is one, too: that
+     * table is not from the run of the report.
      * <p/>
      * A report without these lines was written before MakeNull recorded them. Such reports
      * beside others that have the lines are one thing that is wrong. When none has them, or
@@ -1012,8 +1012,6 @@ public class InterPolateNulls {
             TreeSet<Long> tables_of = new TreeSet<Long>(seeds[j]);
             tables_of.addAll(seeds[j + 1]);
             TreeSet<Long> unnamed = new TreeSet<Long>();
-            //setting, then value, then the seeds with that value, in the order of the seeds
-            LinkedHashMap<String, LinkedHashMap<String, TreeSet<Long>>> values = new LinkedHashMap<String, LinkedHashMap<String, TreeSet<Long>>>();
             ArrayList<Map<String, String>> tasks = new ArrayList<Map<String, String>>();
             ArrayList<Long> task_seeds = new ArrayList<Long>();
             for (Long seed : tables_of) {
@@ -1042,6 +1040,7 @@ public class InterPolateNulls {
             names.add(MakeNull.CRITERIA_LINE);
             String all = "";
             for (String name : names) {
+                //value, then the seeds with it, in the order of the seeds
                 LinkedHashMap<String, TreeSet<Long>> by_value = new LinkedHashMap<String, TreeSet<Long>>();
                 for (int a = 0; a < tasks.size(); a++) {
                     String value = name.equals(MakeNull.CRITERIA_LINE) ? givenAs(tasks.get(a), critlabels[j]) : tasks.get(a).get(name);

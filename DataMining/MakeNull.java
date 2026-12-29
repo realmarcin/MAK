@@ -429,8 +429,7 @@ public class MakeNull extends Program {
      * The redraw report of the run. It is headed by the outcome; the number of samples for a
      * cell; the criteria that were passed by because their label holds nonull, separated by
      * commas, or none; the settings of the run (settingsText); and the column names. Then one
-     * row for each table cell that had a
-     * redraw, with the criterion, the gene size, the experiment size, the redraws after a block
+     * row for each table cell that had a redraw, with the criterion, the gene size, the experiment size, the redraws after a block
      * failure, the redraws after an undefined score, the share of the draws of the cell that
      * were dropped, and the first R error text of the cell: that of a block of the cell that R
      * raised an error for, or that of the failure that ended the run in the cell
