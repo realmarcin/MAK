@@ -1,6 +1,7 @@
 // Date: 2026-12-28
 // Issue: realmarcin/MAK #99 (the interpolation runs only on a complete set of null tables), with
-//        #118 (InterPolateNulls takes only the tables of the null tasks).
+//        #118 (InterPolateNulls takes only the tables of the null tasks), and the review
+//        findings #131 to #135.
 // Purpose: Child-process tests of DataMining.InterPolateNulls and of level 4 of DataMining.MAKflow.
 //        The directories of null tables are made here by real MakeNull runs of the jar under
 //        test on the small synthetic fixture of the issue 11 tests, one run for a seed, named
@@ -459,8 +460,13 @@ public class Issue99NullTaskRuns {
         });
     }
 
+    /* A run ended by itself with exit 0, printed nothing on standard error, left its input as it
+       was, and wrote the files of another run, byte for byte. */
     static void sameFiles(final Run r, final Run other, final String what) {
         check(r.label, what, () -> {
+            if (r.timedOut || r.exit != 0) return r.ending();
+            if (r.errLines().length != 0) return r.errLines().length + " lines on standard error: " + r.errLines()[0];
+            if (!r.inputUnchanged) return "the input changed";
             if (r.files.isEmpty() || !r.files.equals(other.files)) return r.files + " against " + other.files;
             for (String n : r.files)
                 if (!Arrays.equals(Files.readAllBytes(new File(r.outDir, n).toPath()), Files.readAllBytes(new File(other.outDir, n).toPath()))) return n + " differs";
@@ -579,6 +585,15 @@ public class Issue99NullTaskRuns {
         averaged(nr, noReports, "the three seeds", PREFIX);
         check(nr.label, "standard output says that there is no reports directory and that no report was read", () ->
                 nr.stdout.contains("\nredraw reports: there is no directory " + REPORTS + ", so no report was read\n") ? null : "no such line");
+        //the directory of the reports is there and empty: the 2022 jar makes it and writes no report
+        final File emptyReports = caseOf("empty-reports-directory", made, (t, r) -> {
+            r.mkdirs();
+            for (File f : r.listFiles()) f.delete();
+        });
+        final Run er = two(emptyReports);
+        averaged(er, emptyReports, "the three seeds", PREFIX);
+        check(er.label, "standard output says that no redraw report was found, and does not say that seeds have the outcome ok", () ->
+                er.stdout.contains("\nredraw reports: no redraw report was found in " + REPORTS + "; passed by 0 names\n") && !er.stdout.contains("each with outcome ok") ? null : "no such line, or the other one");
         final Run nrFull = full(noReports);
         incomplete(nrFull, 1, "[1] there is no redraw report for the tasks 1-3 of 3 in " + REPORTS);
 
@@ -605,6 +620,42 @@ public class Issue99NullTaskRuns {
             write(new File(r, report(PREFIX, 2, "MSER")), okReport);
         });
         incomplete(full(twoReports), 1, "[1] there are 2 redraw reports for task 2: ");
+        //a semicolon in what a report says: in the failure line it is a comma, so that the line keeps its nine fields
+        final File semicolon = caseOf("report-with-a-semicolon-in-its-first-line", made, (t, r) -> {
+            r.mkdirs();
+            write(new File(r, report(PREFIX, 2, CRITS)), "outcome\tfailed; and more\n");
+        });
+        final Run semicolonRun = full(semicolon);
+        incomplete(semicolonRun, 1, "[1] the redraw report of seed 2 does not say outcome ok: the first line of " + report(PREFIX, 2, CRITS) + " is 'outcome failed, and more'");
+        check(semicolonRun.label, "standard output has the first line of the report with its semicolon, and the failure line has a comma there", () ->
+                semicolonRun.stdout.contains(" is 'outcome failed; and more'\n") && semicolonRun.line() != null && !fields(semicolonRun.line())[3].contains(";") ? null : "not so");
+        //A report of another run, whose whole prefix is a start of the prefix of the null tasks and
+        //whose criteria are written as a digest. It is not a shortened report of these tasks: its
+        //name is far from the longest a file system takes.
+        final String foreign = "fx_nulls_abs000_redraws_30criteria-0123456789abcdef_2.txt";
+        final File foreignKilled = caseOf("report-of-another-run-and-task-2-left-no-report", made, (t, r) -> {
+            r.mkdirs();
+            new File(r, report(PREFIX, 2, CRITS)).delete();
+            write(new File(r, foreign), okReport);
+        });
+        final Run foreignKilledRun = full(foreignKilled);
+        incomplete(foreignKilledRun, 1, "[1] there is no redraw report for task 2 of 3 in " + REPORTS);
+        check(foreignKilledRun.label, "standard output lists the report of the other run as passed by among the reports", () ->
+                foreignKilledRun.stdout.contains("\npassed by among the reports: " + foreign + " (the name does not start with " + PREFIX + "_)\n") ? null : "no such line");
+        final File foreignComplete = caseOf("report-of-another-run-beside-a-complete-set", made, (t, r) -> {
+            r.mkdirs();
+            write(new File(r, foreign), okReport);
+        });
+        final Run foreignCompleteRun = full(foreignComplete);
+        averaged(foreignCompleteRun, foreignComplete, "the three seeds", PREFIX);
+        sameFiles(foreignCompleteRun, c2, "the files are those of the complete directory: the report of the other run is passed by");
+        //The tasks ended and left their reports, and the tables of one seed are not here.
+        final File tablesLost = caseOf("tables-of-seed-3-lost", made, (t, r) -> {
+            for (File f : t.listFiles()) if (f.getName().startsWith(PREFIX + "_3_")) f.delete();
+        });
+        incomplete(two(tablesLost), 1, "[1] there is no table for seed 3, which has a redraw report in " + REPORTS);
+        incomplete(observed(ipn(jar, tablesLost, "prefix-only", false, "-prefix", PREFIX), "-prefix alone"), 1, "[1] there is no table for seed 3, which has a redraw report in " + REPORTS);
+        incomplete(full(tablesLost), 3, "[1] there is no table of MSER for task 3 of 3", "[2] there is no table of MAXTF for task 3 of 3", "[3] there is no table of FEAT for task 3 of 3");
         final File reportsIsFile = caseOf("reports-directory-is-a-file", made, (t, r) -> {
             if (r.isDirectory()) for (File f : r.listFiles()) f.delete();
             r.delete();
@@ -744,6 +795,26 @@ public class Issue99NullTaskRuns {
         passedBy(twinFull, "._" + aMedian, "the name does not start with " + PREFIX + "_");
         incomplete(two(twin), 1, "[1] there are 2 median tables of MSER for seed 2: ");
 
+        System.out.println("== 6b. A table label inside the prefix of the null tasks ==");
+        //MAKflow builds the prefix from the name of the data file. A data file named
+        //expr_feat_median_study.txt gives every file of the null tasks the label of a vector
+        //criterion at its start, and one named expr_MSER_median_study.txt that of a table over
+        //both sizes. The directories are the made one with every file renamed.
+        for (final String inPrefix : new String[]{"expr_feat_median_study", "expr_MSER_median_study"}) {
+            final String labelled = inPrefix + "_nulls_abs000_g3_6_e3_6_n4_";
+            final File d = caseOf("label-in-the-prefix-" + inPrefix, made, (t, r) -> {
+                for (File dir : new File[]{t, r})
+                    if (dir.isDirectory()) for (File f : dir.listFiles())
+                        if (f.getName().startsWith(PREFIX + "_") && !f.renameTo(new File(dir, labelled + f.getName().substring(PREFIX.length())))) throw new IllegalStateException("cannot rename " + f);
+            });
+            final Run withPrefix = observed(ipn(jar, d, "full", false, "-prefix", labelled, "-tasks", "3"), "-prefix and -tasks 3");
+            averaged(withPrefix, d, "the three seeds", labelled);
+            final Run prefixOnly = observed(ipn(jar, d, "prefix-only", false, "-prefix", labelled), "-prefix alone");
+            averaged(prefixOnly, d, "the three seeds", labelled);
+            final Run without = two(d);
+            refused(without, "null tables", "holds more than one table label");
+        }
+
         System.out.println("== 7. A file that is not a table under the name of a table ==");
         final File text = caseOf("text-under-the-name-of-a-table", made, (t, r) -> write(new File(t, aMedian), "this is not a table\nat all\n"));
         for (final Run r : new Run[]{full(text), two(text)})
@@ -769,15 +840,29 @@ public class Issue99NullTaskRuns {
             write(new File(t, aVector), String.join("\n", lines) + "\n");
         });
         incomplete(full(vectorWord), 1, "[1] the table " + aVector + " holds a cell that is not a finite number, in row 2, column 2 of what is read");
-        //a vector is read from its first two rows, as before: a third row is not read
+        //a vector has two rows: a file under the label of a vector criterion with another number is refused
         final File vectorRows = caseOf("a-vector-with-three-rows", made, (t, r) -> {
             String s = read(new File(t, aVector));
-            write(new File(t, aVector), s + "a third row, which is not read\n");
+            write(new File(t, aVector), s + s.split("\n")[1] + "\n");
         });
         for (final Run r : new Run[]{full(vectorRows), two(vectorRows)})
-            sameFiles(r, c2, "a vector table is read from its first two rows, as before: the files are those of the complete directory");
+            incomplete(r, 1, "[1] the table " + aVector + " has 3 rows where a table under the label of a vector criterion has two, a row of sizes and a row of values");
         final File vectorOneRow = caseOf("a-vector-with-one-row", made, (t, r) -> write(new File(t, aVector), read(new File(t, aVector)).split("\n")[0] + "\n"));
-        incomplete(full(vectorOneRow), 1, "[1] the table " + aVector + " cannot be read as a table: ");
+        incomplete(full(vectorOneRow), 1, "[1] the table " + aVector + " has 1 row where a table under the label of a vector criterion has two, a row of sizes and a row of values");
+        //two tasks, and the two tables of MSER of the second have a row less: two tables of each size, so no sizes are those of most
+        final String anIqr = table(PREFIX, 2, 0, "0.5IQR");
+        final File tie = caseOf("as-many-tables-of-one-size-as-of-another", made, (t, r) -> {
+            for (File f : t.listFiles()) if (f.getName().startsWith(PREFIX + "_3_")) f.delete();
+            if (r.isDirectory()) for (File f : r.listFiles()) if (f.getName().startsWith(PREFIX + "_3_")) f.delete();
+            for (String n : new String[]{aMedian, anIqr}) {
+                String[] lines = read(new File(t, n)).split("\n");
+                write(new File(t, n), String.join("\n", Arrays.copyOf(lines, lines.length - 1)) + "\n");
+            }
+        });
+        final Run tieRun = observed(ipn(jar, tie, "tasks-2", false, "-prefix", PREFIX, "-tasks", "2"), "-prefix and -tasks 2");
+        incomplete(tieRun, 1, "[1] the tables of MSER do not have the same sizes, and no sizes are those of more than half of them: ", " differ");
+        check(tieRun.label, "the reason does not say that most tables have one of the sizes", () ->
+                tieRun.line() != null && !tieRun.line().contains("most") ? null : "it says most, or there is no line");
         final File shorter = caseOf("a-table-with-a-row-less", made, (t, r) -> {
             String[] lines = read(new File(t, aMedian)).split("\n");
             write(new File(t, aMedian), String.join("\n", Arrays.copyOf(lines, lines.length - 1)) + "\n");
@@ -819,11 +904,8 @@ public class Issue99NullTaskRuns {
                 "[3] the table " + table(PREFIX, 3, 2, "median") + " ");
 
         System.out.println("== 7b. Tables of the chunked path of MakeNull ==");
-        //The chunked path writes a table over both sizes under the label of a vector criterion.
-        //InterPolateNulls reads such a table as it always did, from its first two rows, so a
-        //complete directory of chunked tasks gives the files it gave before. What those tables
-        //hold is not judged here. The averages of the test assume a vector of two rows, so the
-        //files are compared with those of the reference jar only.
+        //The chunked path writes a table over both sizes under the label of a vector criterion
+        //(issue 76). Such a table is not a vector, and a directory that holds one is refused.
         final File chunkedMade = new File(work, "made-chunked");
         if (!new File(chunkedMade, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + chunkedMade);
         final Run[] chunkedTasks = new Run[3];
@@ -835,11 +917,25 @@ public class Issue99NullTaskRuns {
         check("chunked-tables", "three chunked MakeNull tasks with MSER and MAXTF end with exit 0, and their median table of MAXTF has more than two rows", () ->
                 chunkedTasks[0].exit == 0 && chunkedTasks[1].exit == 0 && chunkedTasks[2].exit == 0 && chunkedRows > 2 ? null : chunkedRows + " rows");
         final File chunked = caseOf("chunked-tables", chunkedMade, null);
+        for (final Run r : new Run[]{two(chunked), full(chunked)})
+            incomplete(r, 6, "[1] the table ", "_abs000_expr_MAXTF_median_", " has " + chunkedRows + " rows where a table under the label of a vector criterion has two, a row of sizes and a row of values",
+                    "_abs000_expr_MAXTF_0.5IQR_");
+        //Chunked tasks with ordinary criteria only, and no vector criterion anywhere in -crits:
+        //tables over both sizes under the labels of such tables. The files are those the
+        //reference jar writes from the same directory. What the chunked tables hold is not
+        //judged here, so the averages of the test are not used.
+        final File chunkedOrdinaryMade = new File(work, "made-chunked-ordinary");
+        if (!new File(chunkedOrdinaryMade, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + chunkedOrdinaryMade);
+        final Run[] ordinaryTasks = new Run[3];
+        for (int seed = 1; seed <= 3; seed++) ordinaryTasks[seed - 1] = makeNull(chunkedOrdinaryMade, PREFIX, seed, "MSER_FEMR", "-chunked", "T");
+        check("chunked-ordinary-tables", "three chunked MakeNull tasks with MSER and FEMR end with exit 0", () ->
+                ordinaryTasks[0].exit == 0 && ordinaryTasks[1].exit == 0 && ordinaryTasks[2].exit == 0 ? null : ordinaryTasks[0].ending() + ", " + ordinaryTasks[1].ending() + ", " + ordinaryTasks[2].ending());
+        final File chunkedOrdinary = caseOf("chunked-ordinary-tables", chunkedOrdinaryMade, null);
         int chunkedTag = 0;
-        for (final Run r : new Run[]{two(chunked), full(chunked)}) {
-            check(r.label, "the run ends by itself with exit 0 and nothing on standard error, and writes the two files of MSER and of MAXTF", () ->
+        for (final Run r : new Run[]{two(chunkedOrdinary), full(chunkedOrdinary)}) {
+            check(r.label, "the run ends by itself with exit 0 and nothing on standard error, and writes the two files of MSER and of FEMR", () ->
                     !r.timedOut && r.exit == 0 && r.errLines().length == 0 && r.files.size() == 4 && r.inputUnchanged ? null : r.ending() + ", files " + r.files);
-            asReference(r, chunked, "chunked-" + (chunkedTag++));
+            asReference(r, chunkedOrdinary, "chunked-" + (chunkedTag++));
         }
 
         System.out.println("== 8. The directory and the arguments ==");
@@ -1051,12 +1147,13 @@ public class Issue99NullTaskRuns {
     }
 
     /* MAKflow stopped at level 4: exit 1, one ERROR line that names the status of
-       InterPolateNulls and the file with its output, no LEVEL 4 COMPLETED, level 5 not
+       InterPolateNulls and the file with its output (two files when the script itself sends the
+       output of the command to one: that file, and the one with what the shell printed), no LEVEL 4 COMPLETED, level 5 not
        started and its directories not made, no averaged table in level4.1, and the failure
        line, with the reason, in the file the ERROR line names. */
     static void stopped(final Run r, final File w, final String name, final boolean toFile, final String reason) {
         final String outFile = toFile ? "level4.1/InterPolateNulls.out" : "level4.0/runInterpolate.sh.out";
-        check("makflow-" + name, "MAKflow ends by itself with exit 1 and one ERROR line about InterPolateNulls, which names its status 2 and the file with its output", () -> {
+        check("makflow-" + name, "MAKflow ends by itself with exit 1 and one ERROR line about InterPolateNulls, which names its status 2 and the file with its output" + (toFile ? ", and the file with what the shell itself printed" : ""), () -> {
             if (r.timedOut || r.exit != 1) return r.ending() + ", " + flowLines(r);
             int n = 0;
             String line = null;
@@ -1064,8 +1161,10 @@ public class Issue99NullTaskRuns {
                 n++;
                 line = s;
             }
+            String named = toFile ? " is in " + w.getPath() + "/level4.1/InterPolateNulls.out; what the shell itself printed is in " + w.getPath() + "/level4.0/runInterpolate.sh.out."
+                    : " is in " + w.getPath() + "/level4.0/runInterpolate.sh.out.";
             return n == 1 && line.startsWith("ERROR: InterPolateNulls ended with status 2 and the null tables in " + w.getPath() + "/level2.1/files_of_interest/ were not interpolated.")
-                    && line.contains(" is in " + w.getPath() + "/" + outFile + ".") ? null : n + " such lines" + (line == null ? "" : ": " + line);
+                    && line.contains(named) ? null : n + " such lines" + (line == null ? "" : ": " + line);
         });
         check("makflow-" + name, "level 4 is not reported as completed, level 5 is not started and its directories are not made, and level4.1 holds no averaged table", () -> {
             if (r.stdout.contains("LEVEL 4 COMPLETED") || r.stdout.contains("\nLEVEL 5\n")) return flowLines(r);
