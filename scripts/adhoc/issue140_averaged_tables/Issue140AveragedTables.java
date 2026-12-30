@@ -79,6 +79,10 @@ public class Issue140AveragedTables {
             makeTasks();
             everyCell();
             unwritten();
+            criteriaOfTheRun();
+            labels();
+            levels();
+            smoothing();
             System.out.println("ISSUE140 AVERAGED TABLES SUMMARY pass=" + pass + " fail=" + fail);
             System.exit(fail == 0 ? 0 : 1);
         } catch (Throwable e) {
@@ -144,7 +148,8 @@ public class Issue140AveragedTables {
     static void tree(File d, String at, Map<String, String> into) throws Exception {
         File[] l = d.listFiles();
         for (int i = 0; l != null && i < l.length; i++) {
-            if (l[i].isDirectory()) {
+            if (Files.isSymbolicLink(l[i].toPath())) into.put(at + l[i].getName(), "a link to " + Files.readSymbolicLink(l[i].toPath()));
+            else if (l[i].isDirectory()) {
                 into.put(at + l[i].getName() + "/", "a directory");
                 tree(l[i], at + l[i].getName() + "/", into);
             } else into.put(at + l[i].getName(), new String(Files.readAllBytes(l[i].toPath()), StandardCharsets.ISO_8859_1));
@@ -185,7 +190,7 @@ public class Issue140AveragedTables {
                 "-source", minerR, "-intxt", new File(fixtures, "expr_main.txt").getPath(), "-inR", new File(fixtures, "expr_main.Rdata").getPath(),
                 "-out", new File(d, TABLES).getPath() + "/" + PREFIX + "_" + seed, "-gmin", "3", "-gmax", "6", "-emin", "3", "-emax", "6", "-nsamp", "4",
                 "-genes", new File(fixtures, "expr_main_geneids.txt").getPath(), "-seed", "" + seed, "-crits", crits, "-frxnsign", "F", "-abs", "0,0,0", "-debug", "n"));
-        if (crits.contains("MAXTF")) cmd.addAll(Arrays.asList("-inTF", new File(fixture11, "tf_map.txt").getPath()));
+        if (crits.toUpperCase().contains("MAXTF")) cmd.addAll(Arrays.asList("-inTF", new File(fixture11, "tf_map.txt").getPath()));
         if (crits.toLowerCase().contains("feat")) cmd.addAll(Arrays.asList("-infeat", new File(fixture11, "feat_main.txt").getPath()));
         cmd.addAll(Arrays.asList(more));
         return child(dir(d), cmd, null, new File(d, "task-" + seed + "-" + crits));
@@ -509,6 +514,10 @@ public class Issue140AveragedTables {
        found on PATH and takes its classes from CLASSPATH, as on a cluster. Without smoothing
        there is no R on PATH: level 5, where it starts, writes its script and smooths nothing. */
     static Run mak(String workspace, int start, int stop, String crit, boolean stdoutToFile, boolean smoothing) throws Exception {
+        return mak(jar, workspace, start, stop, crit, stdoutToFile, smoothing);
+    }
+
+    static Run mak(String theJar, String workspace, int start, int stop, String crit, boolean stdoutToFile, boolean smoothing) throws Exception {
         String params = "R = " + minerR + "\nstart = " + start + "\nstop = " + stop + "\ndata = expr_main.txt\ncrit = " + crit + "\n"
                 + (crit.toLowerCase().contains("feat") ? "feat = " + new File(fixture11, "feat_main.txt").getPath() + "\n" : "")
                 + (crit.contains("MAXTF") ? "TF = " + new File(fixture11, "tf_map.txt").getPath() + "\n" : "")
@@ -519,7 +528,7 @@ public class Issue140AveragedTables {
         List<String> cmd = new ArrayList<String>(Arrays.asList(javaBin, "DataMining.MAKflow", "-parameters", log.getPath() + ".parameters"));
         if (!stdoutToFile) cmd.addAll(Arrays.asList("-stdout", "n"));
         Map<String, String> env = new TreeMap<String, String>();
-        env.put("CLASSPATH", jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
+        env.put("CLASSPATH", theJar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
         env.put("PATH", new File(javaBin).getParent() + ":" + (smoothing ? rHome + "/bin:" : "") + "/usr/bin:/bin");
         return child(new File(work, workspace), cmd, env, log);
     }
@@ -540,5 +549,376 @@ public class Issue140AveragedTables {
 
     static void observedFlow(String label, Run r, File w) throws Exception {
         System.out.println(portable("OBSERVED " + label + ": " + flowLines(r) + "; files in level4.1 " + tree(new File(w, "level4.1")).size() + (r.errLines().length == 0 ? "" : "; standard error: " + r.errLines()[0])).replace(PREFIX, "PREFIX"));
+    }
+
+    // ------------------------------------------------------------------ 3. the criteria of the run (#141)
+
+    static Map<String, String> only(Map<String, String> files, String... crits) {
+        Map<String, String> l = new TreeMap<String, String>();
+        for (String n : files.keySet()) for (String c : crits) if (n.equals(raw(c, "median")) || n.equals(raw(c, "0.5IQR"))) l.put(n, files.get(n));
+        return l;
+    }
+
+    static int asks = 0;
+
+    /* InterPolateNulls with -crits, and with the prefix and the number of the tasks unless they are not wanted */
+    static Run ask(File d, String crits, boolean tasks, String... more) throws Exception {
+        String out = "out-" + ++asks;
+        dir(new File(d, out));
+        List<String> args = new ArrayList<String>();
+        if (tasks) args.addAll(Arrays.asList(FULL));
+        args.addAll(Arrays.asList("-crits", crits));
+        args.addAll(Arrays.asList(more));
+        Run r = ipn(jar, d, out + "/" + PREFIX, args.toArray(new String[0]));
+        observed("crits " + d.getName() + " -crits " + crits, r, new File(d, out));
+        return r;
+    }
+
+    static Map<String, String> left(File d) throws Exception {
+        return tree(new File(d, "out-" + asks));
+    }
+
+    static void averages(File d, String crits, boolean tasks, Map<String, String> want) throws Exception {
+        final Run r = ask(d, crits, tasks);
+        final Map<String, String> got = left(d);
+        check("crits " + d.getName() + " -crits " + crits, "status 0, and exactly the averages " + want.keySet().toString().replace(PREFIX, "") + " of the reference jar, byte for byte", () ->
+                r.exit != 0 ? r.ending() + ", " + Arrays.asList(r.errLines()) : same(got, want));
+    }
+
+    static void notAveraged(File d, String crits, String stage, String... parts) throws Exception {
+        final Run r = ask(d, crits, true);
+        final Map<String, String> got = left(d);
+        final String[] all = Arrays.copyOf(parts, parts.length + 1);
+        all[parts.length] = "stage=" + stage + "; ";
+        check("crits " + d.getName() + " -crits " + crits, "status 2, one failure line, nothing written, and the reason: " + Arrays.asList(parts), () -> {
+            String f = failure(r, 2, all);
+            return f != null ? f : got.isEmpty() ? null : "" + got.keySet();
+        });
+    }
+
+    static void criteriaOfTheRun() throws Exception {
+        System.out.println("== 3. InterPolateNulls -crits: the criteria of the run (issue 141) ==");
+        final File d = caseOf("asked", made);
+        final Map<String, String> want = reference(d);
+        averages(d, "MSER", true, only(want, "MSER"));
+        final Run one = ask(d, "MSER", true);
+        check("crits passed-by", "standard output lists the 12 tables of the two other criteria as passed by, each with its criterion, and says writing for two", () -> {
+            int n = 0;
+            for (String c : new String[]{"feat", "MAXTF"}) for (String k : KINDS) for (int s = 1; s <= 3; s++)
+                if (one.stdout.contains("passed by: " + table(c, k, s) + " (a table of " + c.toUpperCase() + ", which -crits does not ask for)\n")) n++;
+            return n == 12 && writing(one).size() == 2 ? null : n + " such lines, writing " + writing(one);
+        });
+        averages(d, "FEAT", true, only(want, "FEAT"));
+        averages(d, "maxtf,mser", true, only(want, "MSER", "MAXTF"));
+        averages(d, "MSER_feat_MAXTF", true, want);
+        averages(d, "MSER_FEMRnonull", true, only(want, "MSER"));
+        averages(d, "MSER", false, only(want, "MSER"));
+
+        //what is not asked for is not read and not compared
+        final File broken = caseOf("asked-others-broken", made);
+        write(new File(broken, TABLES + "/" + table("feat", "median", 2)), "no table\n");
+        Files.delete(new File(broken, TABLES + "/" + table("MAXTF", "0.5IQR", 3)).toPath());
+        averages(broken, "MSER", true, only(want, "MSER"));
+        notAveraged(broken, "MSER_feat", "null tables", table("feat", "median", 2));
+
+        //every task still needs a report that says outcome ok
+        final File failed = caseOf("asked-a-task-failed", made);
+        for (File f : new File(failed, REPORTS).listFiles()) if (f.getName().endsWith("_2.txt")) write(f, read(f).replaceFirst("outcome\tok", "outcome\tfailed"));
+        notAveraged(failed, "MSER", "null tables", "the redraw report of seed 2 does not say outcome ok");
+        final File bare = caseOf("asked-a-report-missing", made);
+        for (File f : new File(bare, REPORTS).listFiles()) if (f.getName().endsWith("_3.txt")) Files.delete(f.toPath());
+        notAveraged(bare, "MSER", "null tables", "there is no redraw report for task 3 of 3");
+
+        notAveraged(d, "MSER_FEMR", "null tables", "[1] there is no table of FEMR, which -crits asks for");
+        notAveraged(d, "FEMR", "null tables", "1 thing is wrong", "[1] there is no table of FEMR, which -crits asks for");
+        notAveraged(d, "MSER_XYZ", "arguments", "the option -crits MSER_XYZ: the criterion label XYZ is not known");
+        notAveraged(d, "MSER__FEMR", "arguments", "an empty criterion label");
+        notAveraged(d, "", "arguments", "an empty criterion label");
+        notAveraged(d, "MSERnonull", "arguments", "the option -crits names no criterion that has a null table: MSERnonull");
+        final Run twice = ask(d, "MSER", true, "-crits", "FEAT");
+        check("crits twice", "status 2: the option -crits is given twice", () -> failure(twice, 2, "the option -crits is given twice"));
+        final Run bareOption = ipn(jar, d, "none/", "-crits");
+        check("crits without-a-value", "status 2: the option -crits has no value", () -> failure(bareOption, 2, "the option -crits has no value"));
+
+        //the table of MSERMAXTF is named MSER
+        final File joined = tasks(referenceJar, "tasks-joined", "MSERMAXTF");
+        final Map<String, String> wantJoined = reference(joined);
+        averages(joined, "MSERMAXTF", true, wantJoined);
+        notAveraged(joined, "MSER", "null tables", "1 thing is wrong", "the null tasks of MSER were given the criterion as MSERMAXTF for the seeds 1-3, and -crits asks for MSER");
+        notAveraged(d, "MSERMAXTF", "null tables", "the null tasks of MSER were given the criterion as MSER for the seeds 1-3, and -crits asks for MSERMAXTF");
+
+        //without the number of tasks: a task of another criterion alone is not missed among those asked for
+        final File more = caseOf("asked-another-task", made);
+        Run four = makeNull(referenceJar, more, 4, "FEMR");
+        if (four.exit != 0) throw new IllegalStateException("null task 4: " + four.ending());
+        averages(more, "MSER", false, only(want, "MSER"));
+    }
+
+    // ------------------------------------------------------------------ 4. which tables a criterion gets
+
+    static void labels() throws Exception {
+        System.out.println("== 4. The averaged tables of every label that MAKflow accepts, against real files ==");
+        //one task with every criterion that can be scored here; LARS needs a package that is not installed, and there is no interaction data
+        String[] real = {"MSER", "MADR", "KENDALLR", "FEMR", "MSE", "MSEC", "MEAN", "MEDRMEAN", "MEDCMEAN", "FEMC", "CORR", "CORC", "KENDALLC", "EUCR", "EUCC", "FEAT", "KENDALL", "FEM", "COR", "EUC",
+                "MAXTF", "BINARY", "BINARYR", "BINARYC", "SPEARMANC", "SPEARMANR", "SPEARMAN"};
+        String[] copied = {"LARS", "LARSRE", "LARSCE", "INTER"};
+        final File d = dir(new File(work, "every-label"));
+        Run r = makeNull(referenceJar, d, 1, String.join("_", real));
+        if (r.exit != 0) throw new IllegalStateException("the null task with every criterion: " + r.ending() + ", " + Arrays.asList(r.errLines()));
+        for (String c : copied) for (String k : KINDS) {
+            boolean vector = c.equals("INTER");
+            String from = PREFIX + "_1" + (vector ? "" : "_abs000") + "_expr_" + (vector ? "FEAT" : "MSER") + "_" + k + "_1.txt";
+            Files.copy(new File(d, TABLES + "/" + from).toPath(), new File(d, TABLES + "/" + from.replace(vector ? "_FEAT_" : "_MSER_", "_" + c + "_")).toPath());
+        }
+        for (File f : new File(d, REPORTS).listFiles()) Files.delete(f.toPath());
+        final Map<String, String> files = reference(d);
+        final Run probe = child(d, Arrays.asList(javaBin, "-cp", need("classes") + File.pathSeparator + jar, "Issue140LabelProbe", PREFIX), null, new File(d, "probe"));
+        final Map<String, String> said = new TreeMap<String, String>();
+        for (String l : probe.stdout.split("\n")) if (l.startsWith("PROBE\t")) said.put(l.split("\t")[1], l.split("\t")[2]);
+        System.out.println("OBSERVED labels: the reference jar leaves " + files.size() + " averages of one task with " + real.length + " criteria, and of copies for " + Arrays.asList(copied) + "; the probe names the tables of " + said.size() + " labels, " + probe.ending());
+        check("labels every-table", "the task leaves two averages for each of the 27 criteria, and the copies two for each of the other four", () -> files.size() == 62 ? null : files.size() + " files");
+        check("labels every-label", "for every label without nonull the named tables are the two real files of each of its parts, and together they are all the files", () -> {
+            if (probe.exit != 0 || said.size() < 200) return probe.ending() + ", " + said.size() + " labels, " + Arrays.asList(probe.errLines());
+            TreeSet<String> all = new TreeSet<String>();
+            for (String l : said.keySet()) {
+                if (l.contains("NONULL")) continue;
+                TreeSet<String> want = new TreeSet<String>(), got = new TreeSet<String>(Arrays.asList(said.get(l).substring(1, said.get(l).length() - 1).split(", ")));
+                for (String p : l.split("_")) for (String k : KINDS) want.add(raw(p, k));
+                if (!got.equals(want) || !files.keySet().containsAll(got)) return l + ": " + said.get(l);
+                all.addAll(got);
+            }
+            return all.equals(files.keySet()) ? null : "never named: " + files.keySet() + " without " + all;
+        });
+        check("labels nonull", "a label that is one criterion with nonull names no table", () -> "[]".equals(said.get("MSERNONULL")) && "[]".equals(said.get("FEATNONULL")) ? null : said.get("MSERNONULL"));
+    }
+
+    // ------------------------------------------------------------------ 5. levels 4 and 5 of MAKflow
+
+    static final String CRIT = "MSER_FEMR_feat";
+    static final String[] THREE = {raw("FEAT", "0.5IQR"), raw("FEAT", "median"), raw("FEMR", "0.5IQR"), raw("FEMR", "median"), raw("MSER", "0.5IQR"), raw("MSER", "median")};
+
+    /* the same six in the order in which level 5 names them, which is that of InterPolateNulls */
+    static final String[] NEEDED = {raw("MSER", "median"), raw("MSER", "0.5IQR"), raw("FEMR", "median"), raw("FEMR", "0.5IQR"), raw("FEAT", "median"), raw("FEAT", "0.5IQR")};
+
+    static Map<String, String> four(File w) throws Exception {
+        return tree(new File(w, "level4.1"));
+    }
+
+    /* the files at the top of level4.1, without the log */
+    static Map<String, String> top(File w) throws Exception {
+        Map<String, String> l = new TreeMap<String, String>();
+        for (Map.Entry<String, String> e : four(w).entrySet()) if (!e.getKey().contains("/") && !e.getKey().equals("InterPolateNulls.out")) l.put(e.getKey(), e.getValue());
+        return l;
+    }
+
+    static boolean smoothingStarted(File w) {
+        return new File(w, "level5.0/expr_main_smooth.R").exists() || new File(w, "level5.0/Rsmooth_shell.sh").exists();
+    }
+
+    /* a run that completes levels 4 and 5, and leaves these tables at the top of level4.1 */
+    static void completes(final String label, final Run r, final File w, final Map<String, String> want) throws Exception {
+        observedFlow(label, r, w);
+        final Map<String, String> got = top(w);
+        check(label, "levels 4 and 5 complete with status 0, the script of the smoothing is written, and level4.1 holds the " + want.size() + " averages of this run, byte for byte those of the reference jar, and nothing else beside its log and what was set aside", () ->
+                r.exit != 0 || !r.stdout.contains("\nLEVEL 4 COMPLETED") || !r.stdout.contains("\nLEVEL 5 COMPLETED") || !smoothingStarted(w) ? flowLines(r) : same(got, want));
+    }
+
+    /* level 5 stops: status 1, the message, no exception, the smoothing is not started, and level4.1 is as it was */
+    static void fiveStops(final String label, final File w, String crit, final String... parts) throws Exception {
+        final Map<String, String> before = four(w);
+        final Run r = mak(w.getName(), 5, 5, crit, true, false);
+        observedFlow(label, r, w);
+        check(label, "a start at level 5 ends with status 1, no exception, no script of the smoothing, level4.1 as it was, and a message that says: " + Arrays.asList(parts).toString().replace(PREFIX, ""), () -> {
+            String l = errorLine(r);
+            if (r.exit != 1 || r.stdout.contains("LEVEL 5 COMPLETED")) return flowLines(r);
+            if (r.errLines().length > 0) return r.errLines()[0];
+            for (String p : parts) if (!l.contains(p)) return "no '" + p + "' in " + l;
+            return smoothingStarted(w) ? "the smoothing was started" : before.equals(four(w)) ? null : "level4.1 was changed";
+        });
+    }
+
+    static String list(String... names) {
+        return String.join(", ", names);
+    }
+
+    static void levels() throws Exception {
+        System.out.println("== 5. MAKflow: level 5 smooths the averaged tables of its run and no others (issue 141) ==");
+        final Map<String, String> want = reference(caseOf("flow-reference", madeFlow));
+        final String not = "Level 5 smooths the averaged tables of this run and no others, and ";
+
+        //a normal run, and then a start at level 5 on what it left
+        final File normal = workspace("flow-normal", madeFlow);
+        final Run n = mak("flow-normal", 4, 5, CRIT, true, false);
+        completes("flow-normal", n, normal, want);
+        check("flow-normal", "nothing was set aside, and nothing is said about it", () -> new File(normal, "level4.1/set_aside_1").exists() || n.stdout.contains("SET ASIDE") ? "something was" : null);
+        final Run again = mak("flow-normal", 5, 5, CRIT, true, false);
+        check("flow-normal", "a second start at level 5 completes too", () -> again.exit == 0 && again.stdout.contains("\nLEVEL 5 COMPLETED") ? null : flowLines(again));
+
+        //a refusal over the tables of an earlier run, then a start at level 5
+        final File refused = workspace("flow-refused", madeFlow);
+        mak("flow-refused", 4, 4, CRIT, true, false);
+        final File table = new File(refused, "level2.1/" + TABLES + "/" + table("FEMR", "median", 2));
+        write(table, read(table).replaceFirst("\n", "\tNaN\n"));
+        final Run no = mak("flow-refused", 4, 5, CRIT, true, false);
+        observedFlow("flow-refused", no, refused);
+        check("flow-refused", "level 4 ends with status 1 and the status 2 of InterPolateNulls; level4.1 holds no averaged table, and the six of the earlier run are in set_aside_1, byte for byte", () -> {
+            if (no.exit != 1 || !errorLine(no).startsWith("ERROR: InterPolateNulls ended with status 2 and the null tables in ") || no.stdout.contains("\nLEVEL 5\n")) return flowLines(no);
+            return !top(refused).isEmpty() ? "" + top(refused).keySet() : same(tree(new File(refused, "level4.1/set_aside_1")), want);
+        });
+        check("flow-refused", "standard output says once what was moved, from where and where to", () ->
+                count(no.stdout, "SET ASIDE: ") == 1 && no.stdout.contains(refused.getPath() + "/level4.1/ from before this level 4, so it was moved to " + refused.getPath() + "/level4.1/set_aside_1/: " + list(THREE) + "\n") ? null : count(no.stdout, "SET ASIDE: ") + " lines");
+        fiveStops("flow-refused", refused, CRIT, not + refused.getPath() + "/level4.1/ does not hold " + list(NEEDED) + ". Nothing was smoothed. Please run level 4");
+
+        //what another run and other hands left: every name that the smoothing takes, and some that it does not
+        final File other = workspace("flow-other-prefix", madeFlow);
+        final File four = new File(other, "level4.1");
+        mak("flow-other-prefix", 4, 4, CRIT, true, false);
+        final String[] taken = {"d_raw.txt", "l_raw.txt", "other_nulls_abs000_g3_9_e3_9_n4_MSER_median_raw.txt", "x_raw.txt.bak", "y_raw_txt"}, stay = {".hidden_raw.txt", "Zraw.TXT", "z_rawtxt", "z_raw.csv"};
+        write(new File(dir(new File(four, "d_raw.txt")), "inside.txt"), "inside\n");
+        Files.createSymbolicLink(new File(four, "l_raw.txt").toPath(), new File("nowhere").toPath());
+        for (int i = 2; i < taken.length; i++) write(new File(four, taken[i]), taken[i] + "\n");
+        for (String s : stay) write(new File(four, s), s + "\n");
+        write(new File(dir(new File(four, "kept")), "k_raw.txt"), "kept\n");
+        Files.delete(new File(four, "l_raw.txt").toPath());
+        Files.createSymbolicLink(new File(four, "l_raw.txt").toPath(), new File("InterPolateNulls.out").toPath());
+        fiveStops("flow-other-prefix", other, CRIT, not + four.getPath() + "/ also holds, not of this run, " + list(taken) + ". Nothing was smoothed.");
+        final Run moved = mak("flow-other-prefix", 4, 5, CRIT, true, false);
+        observedFlow("flow-other-prefix", moved, other);
+        check("flow-other-prefix", "from level 4 the run completes, and set_aside_1 holds all five and the six tables of before: the directory with its file, the link as a link", () -> {
+            File a = new File(four, "set_aside_1");
+            if (moved.exit != 0 || !moved.stdout.contains("\nLEVEL 5 COMPLETED")) return flowLines(moved);
+            TreeSet<String> names = new TreeSet<String>(Arrays.asList(taken));
+            names.addAll(Arrays.asList(THREE));
+            if (!names.equals(new TreeSet<String>(Arrays.asList(a.list())))) return "" + Arrays.asList(a.list());
+            for (int i = 2; i < taken.length; i++) if (!read(new File(a, taken[i])).equals(taken[i] + "\n")) return taken[i];
+            return read(new File(a, "d_raw.txt/inside.txt")).equals("inside\n") && Files.isSymbolicLink(new File(a, "l_raw.txt").toPath()) ? null : "the directory or the link";
+        });
+        check("flow-other-prefix", "what the smoothing does not take stays where it is: " + Arrays.asList(stay) + " and a table in a subdirectory", () -> {
+            for (String s : stay) if (!read(new File(four, s)).equals(s + "\n")) return s;
+            return read(new File(four, "kept/k_raw.txt")).equals("kept\n") ? null : "kept/k_raw.txt";
+        });
+
+        //an earlier run with more criteria
+        final File more = workspace("flow-more-criteria", madeFlow);
+        mak(referenceJar, "flow-more-criteria", 4, 4, CRIT, true, false);
+        fiveStops("flow-more-criteria", more, "MSER", not + more.getPath() + "/level4.1/ also holds, not of this run, " + list(THREE[0], THREE[1], THREE[2], THREE[3]) + ". Nothing was smoothed.");
+        completes("flow-more-criteria", mak("flow-more-criteria", 4, 5, "MSER", true, false), more, only(want, "MSER"));
+
+        //one table missing, one empty, one a directory
+        final File holes = workspace("flow-holes", madeFlow);
+        mak("flow-holes", 4, 4, CRIT, true, false);
+        Files.delete(new File(holes, "level4.1/" + THREE[1]).toPath());
+        fiveStops("flow-holes a-table-missing", holes, CRIT, "/level4.1/ does not hold " + THREE[1] + ". Nothing");
+        write(new File(holes, "level4.1/" + THREE[4]), "");
+        fiveStops("flow-holes and-one-empty", holes, CRIT, "/level4.1/ does not hold " + THREE[1] + "; holds as an empty file, or as something that is not a file, " + THREE[4] + ". Nothing");
+        dir(new File(holes, "level4.1/" + THREE[1]));
+        fiveStops("flow-holes a-directory-at-the-name", holes, CRIT, "/level4.1/ holds as an empty file, or as something that is not a file, " + THREE[4] + ", " + THREE[1] + ". Nothing");
+
+        //the log alone, nothing, and no directory
+        final File log = workspace("flow-log-alone", madeFlow);
+        write(new File(dir(new File(log, "level4.1")), "InterPolateNulls.out"), "a log\n");
+        fiveStops("flow-log-alone", log, CRIT, "/level4.1/ does not hold " + list(NEEDED) + ". Nothing");
+        final File none = workspace("flow-no-directory", madeFlow);
+        fiveStops("flow-no-directory", none, CRIT, "ERROR: The directory where the raw null files should be located: " + none.getPath() + "/level4.1/ is empty. ");
+        dir(new File(none, "level4.1"));
+        fiveStops("flow-empty-directory", none, CRIT, "ERROR: The directory where the raw null files should be located: " + none.getPath() + "/level4.1/ is empty. ");
+
+        //no null tables at all: the message of before in place of an exception, and nothing old is left to smooth
+        final File gone = workspace("flow-no-null-tables", madeFlow);
+        mak("flow-no-null-tables", 4, 4, CRIT, true, false);
+        for (File f : new File(gone, "level2.1/" + TABLES).listFiles()) Files.delete(f.toPath());
+        Files.delete(new File(gone, "level2.1/" + TABLES).toPath());
+        final Run g = mak("flow-no-null-tables", 4, 5, CRIT, true, false);
+        observedFlow("flow-no-null-tables", g, gone);
+        check("flow-no-null-tables", "level 4 ends with status 1 and its message about the empty directory, without an exception, and the averaged tables of the earlier run are set aside", () ->
+                g.exit != 1 || g.errLines().length > 0 || !errorLine(g).startsWith("ERROR: The directory where null output files should be located: ") ? flowLines(g) + ", " + Arrays.asList(g.errLines())
+                        : !top(gone).isEmpty() ? "" + top(gone).keySet() : same(tree(new File(gone, "level4.1/set_aside_1")), want));
+
+        //level 4 three times, each time with other bytes left from before, and a directory of the next name made by hand
+        final File three = workspace("flow-three-times", madeFlow);
+        mak("flow-three-times", 4, 4, CRIT, true, false);
+        for (String s : THREE) write(new File(three, "level4.1/" + s), "after run 1 " + s);
+        mak("flow-three-times", 4, 4, CRIT, true, false);
+        for (String s : THREE) write(new File(three, "level4.1/" + s), "after run 2 " + s);
+        write(new File(dir(new File(three, "level4.1/set_aside_2")), THREE[0]), "made by hand");
+        completes("flow-three-times", mak("flow-three-times", 4, 5, CRIT, true, false), three, want);
+        check("flow-three-times", "every table of before is still there: those of the first run in set_aside_1, those of the second in set_aside_3, and the directory made by hand as it was", () -> {
+            for (String s : THREE) {
+                if (!read(new File(three, "level4.1/set_aside_1/" + s)).equals("after run 1 " + s)) return "set_aside_1/" + s;
+                if (!read(new File(three, "level4.1/set_aside_3/" + s)).equals("after run 2 " + s)) return "set_aside_3/" + s;
+            }
+            return Arrays.asList(new File(three, "level4.1/set_aside_2").list()).equals(Arrays.asList(THREE[0])) && read(new File(three, "level4.1/set_aside_2/" + THREE[0])).equals("made by hand") ? null : "set_aside_2";
+        });
+
+        //a file that cannot be moved, and a directory in which none can be made
+        final File held = workspace("flow-cannot-move", madeFlow);
+        mak("flow-cannot-move", 4, 4, CRIT, true, false);
+        Files.delete(new File(held, "level4.0/runInterpolate.sh").toPath());
+        final String third = new File(held, "level4.1/" + THREE[2]).getPath();
+        if (child(work, Arrays.asList("/usr/bin/chflags", "uchg", third), null, new File(work, "chflags-on")).exit != 0) throw new IllegalStateException("chflags uchg failed; this case needs macOS or a BSD");
+        final Run h;
+        try {
+            h = mak("flow-cannot-move", 4, 5, CRIT, true, false);
+        } finally {
+            child(work, Arrays.asList("/usr/bin/chflags", "nouchg", third), null, new File(work, "chflags-off"));
+        }
+        observedFlow("flow-cannot-move", h, held);
+        check("flow-cannot-move", "level 4 ends with status 1, names the file that could not be moved and the two that were, does not start InterPolateNulls, and every table is still on disk", () -> {
+            String l = errorLine(h), at = held.getPath() + "/level4.1/";
+            if (h.exit != 1 || new File(held, "level4.0/runInterpolate.sh").exists()) return flowLines(h);
+            if (!l.contains(at + THREE[2] + " could not be moved to " + at + "set_aside_1/: ") || !l.contains(" Already moved to " + at + "set_aside_1/: " + THREE[0] + ", " + THREE[1] + ". InterPolateNulls was not started.")) return l;
+            Map<String, String> all = new TreeMap<String, String>(top(held));
+            all.putAll(tree(new File(held, "level4.1/set_aside_1")));
+            return same(all, want);
+        });
+        final File shut = workspace("flow-cannot-make-a-directory", madeFlow);
+        mak("flow-cannot-make-a-directory", 4, 4, CRIT, true, false);
+        final File at = new File(shut, "level4.1");
+        at.setWritable(false, false);
+        final Run c;
+        try {
+            c = mak("flow-cannot-make-a-directory", 4, 5, CRIT, true, false);
+        } finally {
+            at.setWritable(true, true);
+        }
+        observedFlow("flow-cannot-make-a-directory", c, shut);
+        check("flow-cannot-make-a-directory", "level 4 ends with status 1, says that the directory could not be made and that nothing was moved, and the tables are where they were", () ->
+                c.exit != 1 || !errorLine(c).contains("the directory " + at.getPath() + "/set_aside_1 could not be made: ") || !errorLine(c).contains(". Nothing was moved. InterPolateNulls was not started.") ? flowLines(c) : same(top(shut), want));
+
+        //the reverse of the run with fewer criteria: one that the null tasks do not have
+        final File mser = tasks(referenceJar, "tasks-mser", "MSER");
+        final File lacks = workspace("flow-a-criterion-more", mser);
+        final Run l = mak("flow-a-criterion-more", 4, 5, "MSER_FEMR", true, false);
+        observedFlow("flow-a-criterion-more", l, lacks);
+        check("flow-a-criterion-more", "null tasks of MSER alone and crit = MSER_FEMR: level 4 ends with status 1, no averaged table is written, and the failure line names FEMR", () -> {
+            if (l.exit != 1 || l.stdout.contains("\nLEVEL 5\n") || !errorLine(l).startsWith("ERROR: InterPolateNulls ended with status 2 ")) return flowLines(l);
+            return !top(lacks).isEmpty() ? "" + top(lacks).keySet() : read(new File(lacks, "level4.1/InterPolateNulls.out")).contains("there is no table of FEMR, which -crits asks for") ? null : "the failure line does not name it";
+        });
+    }
+
+    // ------------------------------------------------------------------ 6. the real smoothing
+
+    /* the smoothed tables in level5.1, without the log of R */
+    static Map<String, String> smoothed(File w) throws Exception {
+        Map<String, String> l = new TreeMap<String, String>();
+        for (Map.Entry<String, String> e : tree(new File(w, "level5.1")).entrySet()) if (e.getKey().endsWith("_full.txt")) l.put(e.getKey(), e.getValue());
+        return l;
+    }
+
+    static void smoothing() throws Exception {
+        System.out.println("== 6. Levels 4 and 5 with the real smoothing in R, against the reference jar ==");
+        for (final String crit : new String[]{CRIT, "MSER"}) {
+            String name = crit.equals(CRIT) ? "smoothing-normal" : "smoothing-fewer-criteria";
+            final File w = workspace(name, madeFlow), ref = workspace(name + "-reference", madeFlow);
+            Run a = mak(referenceJar, ref.getName(), 4, 5, crit, true, true);
+            if (a.exit != 0) throw new IllegalStateException("the reference jar: " + flowLines(a));
+            final Run r = mak(name, 4, 5, crit, true, true);
+            observedFlow(name, r, w);
+            final Map<String, String> want = new TreeMap<String, String>();
+            for (Map.Entry<String, String> e : smoothed(ref).entrySet()) if (crit.equals(CRIT) || e.getKey().startsWith(PREFIX + "MSER_")) want.put(e.getKey(), e.getValue());
+            System.out.println("OBSERVED " + name + ": null tasks of " + CRIT + ", crit = " + crit + ": smoothed by the jar under test " + smoothed(w).size() + ", by the reference jar " + smoothed(ref).size());
+            check(name, "null tasks of " + CRIT + " and crit = " + crit + ": both levels complete with status 0, and level5.1 holds the " + (crit.equals(CRIT) ? 6 : 2) + " smoothed tables of this run and no other, byte for byte those of the reference jar", () ->
+                    r.exit != 0 || !r.stdout.contains("\nLEVEL 5 COMPLETED") || want.size() != (crit.equals(CRIT) ? 6 : 2) ? flowLines(r) + ", " + want.size() + " to compare" : same(smoothed(w), want));
+        }
     }
 }

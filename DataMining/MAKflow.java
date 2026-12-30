@@ -468,15 +468,18 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
+                setAsideAveraged(localpath + output);
+
                 if (isDirectoryEmpty(localpath + input)) {
                     System.out.println("ERROR: The directory where null output files should be located: " + localpath + input + " is empty. Please check whether the MakeNull task file was successfully run.\nExiting now...");
                     System.exit(1);
                 }
 
-                //the prefix and the number of the null tasks of level 2: InterPolateNulls takes only their
-                //tables and writes nothing unless every one of them left its tables and a report with outcome ok
+                //the prefix, the number and the criteria of the null tasks of level 2: InterPolateNulls takes only
+                //the tables of these tasks and criteria, and writes nothing unless every task left its tables and
+                //a report with outcome ok. The null tasks may have been made with more criteria than this run has.
                 String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix +
-                        " -prefix " + nullprefix + " -tasks " + maxnulljobs;
+                        " -prefix " + nullprefix + " -tasks " + maxnulljobs + " -crits " + criterion;
                 if (stdout)
                     interpolate += " &> " + output + "InterPolateNulls.out";
 
@@ -521,6 +524,12 @@ public class MAKflow {
             if (!noNull) {
                 if (isDirectoryEmpty(localpath + input)) {
                     System.out.println("ERROR: The directory where the raw null files should be located: " + localpath + input + " is empty. Please check whether the MakeNull task file was successfully run and whether InterpolateNulls was successful.\nExiting now...");
+                    System.exit(1);
+                }
+                String not_averaged = checkAveraged(localpath + input);
+                if (not_averaged != null) {
+                    System.out.println("ERROR: Level 5 smooths the averaged tables of this run and no others, and " + localpath + input + " " + not_averaged +
+                            ". Nothing was smoothed. Please run level 4 with the parameters of this run.\nExiting now...");
                     System.exit(1);
                 }
 
@@ -3274,13 +3283,104 @@ public class MAKflow {
         return exists;
     }
 
+    /**
+     * @param dir
+     * @return true if the directory holds nothing, is not there or cannot be listed
+     */
     boolean isDirectoryEmpty(String dir) {
-        int num_contents = new File(dir).listFiles().length;
-        boolean directory_empty = true;
-        if (num_contents > 0) {
-            directory_empty = false;
+        String[] contents = new File(dir).list();
+        return contents == null || contents.length == 0;
+    }
+
+    /**
+     * What the smoothing of level 5 would take from a directory. tpsSmooth and tpsSmooth1D in
+     * Miner.R list it with list.files("./", pattern = "*raw.txt"). There that is a regular
+     * expression: every name that holds "raw", any one character and "txt", whatever its prefix
+     * and its ending. list.files also gives directories and links of such a name, does not look
+     * into directories, and leaves out names that begin with a dot.
+     *
+     * @param dir
+     * @return the names, sorted, or null when the directory cannot be listed
+     */
+    static String[] smoothedNames(String dir) {
+        String[] list = new File(dir).list();
+        if (list == null)
+            return null;
+        java.util.regex.Pattern taken = java.util.regex.Pattern.compile("raw.txt", java.util.regex.Pattern.DOTALL);
+        ArrayList<String> names = new ArrayList<String>();
+        for (int i = 0; i < list.length; i++)
+            if (!list[i].startsWith(".") && taken.matcher(list[i]).find())
+                names.add(list[i]);
+        Collections.sort(names);
+        return names.toArray(new String[0]);
+    }
+
+    /**
+     * Moves everything the smoothing would take from the directory of the averaged tables into a
+     * new subdirectory, set_aside_ and the first free number, so that afterwards the directory
+     * holds the averaged tables of this run or none. Nothing is deleted or overwritten. If a
+     * file cannot be moved, the flow ends with status 1.
+     *
+     * @param dir ends in a slash
+     */
+    private void setAsideAveraged(String dir) {
+        String[] names = smoothedNames(dir);
+        if (names == null) {
+            System.out.println("ERROR: The directory of the averaged null tables: " + dir + " cannot be listed, so tables of an earlier run in it cannot be set aside.\nExiting now...");
+            System.exit(1);
         }
-        return directory_empty;
+        if (names.length == 0)
+            return;
+        String aside = null, moved = "", now = "";
+        try {
+            for (int n = 1; aside == null; n++) {
+                now = dir + "set_aside_" + n;
+                try {
+                    java.nio.file.Files.createDirectory(new File(now).toPath());
+                    aside = now + "/";
+                } catch (java.nio.file.FileAlreadyExistsException e) {
+                    //an earlier level 4 made it
+                }
+            }
+            for (int i = 0; i < names.length; i++) {
+                now = dir + names[i];
+                java.nio.file.Files.move(new File(now).toPath(), new File(aside + names[i]).toPath());
+                moved += (i == 0 ? "" : ", ") + names[i];
+            }
+        } catch (IOException e) {
+            System.out.println("ERROR: What an earlier run left in " + dir + " could not be set aside: " + (aside == null ? "the directory " + now + " could not be made" :
+                    now + " could not be moved to " + aside) + ": " + e + ". " + (moved.length() == 0 ? "Nothing was moved." : "Already moved to " + aside + ": " + moved + ".") +
+                    " InterPolateNulls was not started.\nExiting now...");
+            System.exit(1);
+        }
+        System.out.println("SET ASIDE: level 5 would smooth what is left in " + dir + " from before this level 4, so it was moved to " + aside + ": " + moved);
+    }
+
+    /**
+     * Compares the directory of the averaged tables with what this run needs there: both
+     * averaged tables of every criterion that gets one (InterPolateNulls.averagedTables), each
+     * a regular file that is not empty, and nothing else that the smoothing would take.
+     *
+     * @param dir ends in a slash
+     * @return null, or what is wrong, to stand after the name of the directory
+     */
+    private String checkAveraged(String dir) {
+        ArrayList<String> needed = InterPolateNulls.averagedTables(nullprefix, criterion);
+        String missing = "", unusable = "", others = "";
+        for (String name : needed) {
+            File f = new File(dir + name);
+            if (!f.exists())
+                missing += (missing.length() == 0 ? "" : ", ") + name;
+            else if (!f.isFile() || f.length() == 0)
+                unusable += (unusable.length() == 0 ? "" : ", ") + name;
+        }
+        for (String name : smoothedNames(dir))
+            if (!needed.contains(name))
+                others += (others.length() == 0 ? "" : ", ") + name;
+        String wrong = (missing.length() == 0 ? "" : "; does not hold " + missing) +
+                (unusable.length() == 0 ? "" : "; holds as an empty file, or as something that is not a file, " + unusable) +
+                (others.length() == 0 ? "" : "; also holds, not of this run, " + others);
+        return wrong.length() == 0 ? null : wrong.substring(2);
     }
 
     /**
