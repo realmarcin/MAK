@@ -477,7 +477,7 @@ public class Miner {
                 MoreArray.printArray(MINER_STATIC.CRIT_LABELS);
             }
 
-            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX].indexOf("nonull") == -1)
+            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX - 1].indexOf("nonull") == -1)
                 require_null = false;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     b, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
@@ -511,7 +511,7 @@ public class Miner {
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
 
             boolean require_null = true;
-            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX].indexOf("nonull") == -1)
+            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX - 1].indexOf("nonull") == -1)
                 require_null = false;
 
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
@@ -547,7 +547,7 @@ public class Miner {
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
 
             boolean require_null = true;
-            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX].indexOf("nonull") == -1)
+            if (MINER_STATIC.CRIT_LABELS[rmb.irv.prm.PRECRIT_TYPE_INDEX - 1].indexOf("nonull") == -1)
                 require_null = false;
 
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
