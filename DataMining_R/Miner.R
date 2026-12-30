@@ -2184,7 +2184,7 @@ FindCut <- function(hcout, maxSize) {
 ##
 #Smoothing of the averaged null tables. MAKflow calls tpsSmooth1D and then tpsSmooth in one R session,
 #in the directory of the averaged tables. Both stop with an error, and so with a status other than 0,
-#when a table cannot be smoothed, and then leave no smoothed table of this session behind.
+#when a table cannot be smoothed, and then leave no smoothed table of this session in that directory.
 
 #the smoothed tables that this session has written
 tpsSmoothed <- new.env()
@@ -2275,8 +2275,9 @@ tpsSmoothStop <- function(problems, hint = "") {
 tpsSmoothTables <- function(files, others, oned, usePseudo, useLog, predictor) {
   done <- FALSE
   on.exit(if (!done) {
-    unlink(tpsSmoothed$files)
-    tpsSmoothed$files <- character(0)
+    here <- dirname(tpsSmoothed$files) == getwd()
+    unlink(tpsSmoothed$files[here])
+    tpsSmoothed$files <- tpsSmoothed$files[!here]
   })
   problemsOf <- function(tabs) unlist(lapply(tabs, function(tab) tab$problem))
   

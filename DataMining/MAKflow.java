@@ -468,7 +468,7 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
-                setAsideAveraged(localpath + output);
+                setAside(localpath + output, false);
 
                 if (isDirectoryEmpty(localpath + input)) {
                     System.out.println("ERROR: The directory where null output files should be located: " + localpath + input + " is empty. Please check whether the MakeNull task file was successfully run.\nExiting now...");
@@ -532,6 +532,9 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
+                //first, so that no stop of this level leaves the smoothed tables of an earlier run for level 7
+                setAside(localpath + output, true);
+
                 if (isDirectoryEmpty(localpath + input)) {
                     System.out.println("ERROR: The directory where the raw null files should be located: " + localpath + input + " is empty. Please check whether the MakeNull task file was successfully run and whether InterpolateNulls was successful.\nExiting now...");
                     System.exit(1);
@@ -542,6 +545,8 @@ public class MAKflow {
                             ". Nothing was smoothed. Please run level 4 with the parameters of this run.\nExiting now...");
                     System.exit(1);
                 }
+                //what a smoothing that was cut off has left would be moved to level5.1 with the tables of this run
+                setAside(localpath + input, true);
 
                 String Rsmooth_script = "library(\"fields\")\n";
                 System.out.println(R_path);
@@ -556,26 +561,54 @@ public class MAKflow {
                         ",usePseudo=" + (usePseudo ? "T" : "F") + ", useLog=" + (useLog ? "T" : "F") + ")";
                 String Rsmooth_script_file = basename + "_smooth.R";
 
+                //as in level 4: a log that the shell cannot open would look like a smoothing that failed
+                String smooth_log = localpath + output + Rsmooth_script_file + ".out";
+                String unopened = stdout ? cannotAppend(smooth_log) : null;
+                if (unopened != null) {
+                    System.out.println("ERROR: The smoothing was not started and the smoothed tables could not be written to " + localpath + output +
+                            ". Its log " + smooth_log + " cannot be opened for writing: " + unopened +
+                            ". Please check that this directory and the log can be written and that the disk is not full.\nExiting now...");
+                    System.exit(1);
+                }
+
                 TextFile.write(Rsmooth_script, scriptbox + Rsmooth_script_file);
 
                 String Rsmooth_cmd = "#!/bin/bash\n" +
                         "R --vanilla <" + localpath + "level5.0/" + Rsmooth_script_file;
                 if (stdout)
-                    Rsmooth_cmd += " &> " + localpath + "level5.1/" + Rsmooth_script_file + ".out";
+                    Rsmooth_cmd += " &> " + smooth_log;
 
-                String Rsmooth_shell = scriptbox + "Rsmooth_shell.sh";
-
-                TextFile.write(Rsmooth_cmd, Rsmooth_shell);
+                String Rsmooth_shell = "Rsmooth_shell.sh";
 
                 System.out.println("RUNNING " + Rsmooth_script_file);
-                System.out.println("bash " + localpath + Rsmooth_shell);
+                System.out.println("bash " + localpath + scriptbox + Rsmooth_shell);
 
-                runCmd("bash " + localpath + "/" + Rsmooth_shell);
+                String shell_log = localpath + scriptbox + Rsmooth_shell + ".out";
+                String where = " The output of R is in " + (stdout ? smooth_log + "; what the shell itself printed is in " + shell_log : shell_log) + ".";
+                int smooth_status = runCmdStatus(Rsmooth_cmd, scriptbox, Rsmooth_shell);
+                if (smooth_status != 0) {
+                    System.out.println("ERROR: The smoothing of the averaged tables in " + localpath + input + " ended with status " + smooth_status +
+                            " and no smoothed table was moved to " + localpath + output + "." + where +
+                            " Its last lines name the tables that could not be smoothed, or say why R stopped.\nExiting now...");
+                    System.exit(1);
+                }
+                String not_smoothed = checkSmoothed(localpath + input);
+                if (not_smoothed != null) {
+                    System.out.println("ERROR: The smoothing ended with status 0, but " + localpath + input + " " + not_smoothed +
+                            ". No smoothed table was moved to " + localpath + output + "." + where + "\nExiting now...");
+                    System.exit(1);
+                }
 
                 String mv_script = "mv " + localpath + "level4.1/*full.txt " + localpath + "level5.1/";
                 String mv_shell = "mv.sh";
 
-                runCmd(mv_script, scriptbox, mv_shell);
+                int mv_status = runCmdStatus(mv_script, scriptbox, mv_shell);
+                if (mv_status != 0) {
+                    System.out.println("ERROR: The smoothed tables could not all be moved from " + localpath + input + " to " + localpath + output +
+                            ": mv ended with status " + mv_status + ". What it printed is in " + localpath + scriptbox + mv_shell +
+                            ".out. Please check that both directories can be written and that the disk is not full, and run level 5 again.\nExiting now...");
+                    System.exit(1);
+                }
 
                 File testdirf = new File(testoutput);
                 System.out.println("\"" + output + "\": " + dir.length() + ", " +
@@ -3343,17 +3376,38 @@ public class MAKflow {
     }
 
     /**
-     * Moves everything the smoothing would take from the directory of the averaged tables into a
-     * new subdirectory, set_aside_ and the first free number, so that afterwards the directory
-     * holds the averaged tables of this run or none. Nothing is deleted or overwritten. If a
-     * file cannot be moved, the flow ends with status 1.
+     * The smoothed tables of a directory, as the shell takes them with *full.txt.
      *
-     * @param dir ends in a slash
+     * @param dir
+     * @return the names, sorted, or null when the directory cannot be listed
      */
-    private void setAsideAveraged(String dir) {
-        String[] names = smoothedNames(dir);
+    private static String[] fullNames(String dir) {
+        String[] list = new File(dir).list();
+        if (list == null)
+            return null;
+        ArrayList<String> names = new ArrayList<String>();
+        for (int i = 0; i < list.length; i++)
+            if (!list[i].startsWith(".") && list[i].endsWith("full.txt"))
+                names.add(list[i]);
+        Collections.sort(names);
+        return names.toArray(new String[0]);
+    }
+
+    /**
+     * Moves the null tables that an earlier run left in a directory into a new subdirectory,
+     * set_aside_ and the first free number, so that afterwards the directory holds the tables of
+     * this run or none. Nothing is deleted or overwritten. If a file cannot be moved, the flow
+     * ends with status 1.
+     *
+     * @param dir      ends in a slash
+     * @param smoothed true for the smoothed tables, which level 5 moves before it smooths; false
+     *                 for everything the smoothing would take as an averaged table, which level 4
+     *                 moves before it averages
+     */
+    private void setAside(String dir, boolean smoothed) {
+        String[] names = smoothed ? fullNames(dir) : smoothedNames(dir);
         if (names == null) {
-            System.out.println("ERROR: The directory of the averaged null tables: " + dir + " cannot be listed, so tables of an earlier run in it cannot be set aside.\nExiting now...");
+            System.out.println("ERROR: The directory of the " + (smoothed ? "smoothed" : "averaged") + " null tables: " + dir + " cannot be listed, so tables of an earlier run in it cannot be set aside.\nExiting now...");
             System.exit(1);
         }
         if (names.length == 0)
@@ -3366,7 +3420,7 @@ public class MAKflow {
                     java.nio.file.Files.createDirectory(new File(now).toPath());
                     aside = now + "/";
                 } catch (java.nio.file.FileAlreadyExistsException e) {
-                    //an earlier level 4 made it
+                    //an earlier run made it
                 }
             }
             for (int i = 0; i < names.length; i++) {
@@ -3377,10 +3431,33 @@ public class MAKflow {
         } catch (IOException e) {
             System.out.println("ERROR: What an earlier run left in " + dir + " could not be set aside: " + (aside == null ? "the directory " + now + " could not be made" :
                     now + " could not be moved to " + aside) + ": " + e + ". " + (moved.length() == 0 ? "Nothing was moved." : "Already moved to " + aside + ": " + moved + ".") +
-                    " InterPolateNulls was not started.\nExiting now...");
+                    (smoothed ? " Nothing was smoothed." : " InterPolateNulls was not started.") + "\nExiting now...");
             System.exit(1);
         }
-        System.out.println("SET ASIDE: level 5 would smooth what is left in " + dir + " from before this level 4, so it was moved to " + aside + ": " + moved);
+        System.out.println("SET ASIDE: " + (smoothed ? "the smoothed tables that are left in " + dir + " from before this level 5 would stand beside those of this run, so they were moved to " :
+                "level 5 would smooth what is left in " + dir + " from before this level 4, so it was moved to ") + aside + ": " + moved);
+    }
+
+    /**
+     * Looks for the smoothed tables this run needs: one for each averaged table of its criteria,
+     * a regular file that is not empty.
+     *
+     * @param dir ends in a slash
+     * @return null, or what is wrong, to stand after the name of the directory
+     */
+    private String checkSmoothed(String dir) {
+        String missing = "", unusable = "";
+        for (String name : InterPolateNulls.averagedTables(nullprefix, criterion)) {
+            String full = name.substring(0, name.length() - "raw.txt".length()) + "full.txt";
+            File f = new File(dir + full);
+            if (!f.exists())
+                missing += (missing.length() == 0 ? "" : ", ") + full;
+            else if (!f.isFile() || f.length() == 0)
+                unusable += (unusable.length() == 0 ? "" : ", ") + full;
+        }
+        String wrong = (missing.length() == 0 ? "" : "; does not hold " + missing) +
+                (unusable.length() == 0 ? "" : "; holds as an empty file, or as something that is not a file, " + unusable);
+        return wrong.length() == 0 ? null : wrong.substring(2);
     }
 
     /**
