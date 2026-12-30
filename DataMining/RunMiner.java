@@ -75,7 +75,7 @@ public class RunMiner extends util.Program {
         File test = new File(s);
         if (!test.exists()) {
             System.out.println("RunMiner input parameter file does not exist:\n" + s + "\nexiting");
-            System.exit(0);
+            System.exit(1);
         }
         if (debug != 0) {
             RunMinerBack rmb = new RunMinerBack(s, sysRes, debug);//options);
@@ -122,7 +122,7 @@ public class RunMiner extends util.Program {
         File test = new File(f);
         if (!test.exists()) {
             System.out.println("RunMiner input parameter file does not exist:\n" + f + "\nexiting");
-            System.exit(0);
+            System.exit(1);
         }
 
 
@@ -131,12 +131,7 @@ public class RunMiner extends util.Program {
         System.out.println("loading parameters " + f);
         prm.param_path = f;
         //orig_prm.debug = 0;
-        try {
-            prm.read(f);
-        } catch (Exception e) {
-            System.out.println("Failed to load parameter file, exiting.");
-            e.printStackTrace();
-        }
+        prm.readOrExit(f);
 
         String s = MoreArray.toString(vb.genes, ",") + "/" + MoreArray.toString(vb.exps, ",");
         prm.init_block_list = (ArrayList) Arrays.asList(s);
