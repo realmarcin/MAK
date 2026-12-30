@@ -4,7 +4,6 @@ import dtype.SystemResource;
 import util.MapArgOptions;
 import util.MoreArray;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -69,11 +68,6 @@ public class RunMinerFast extends util.Program {
         String s = prmfile;
         debug = dbg;
 
-        File test = new File(s);
-        if (!test.exists()) {
-            System.out.println("RunMiner input parameter file does not exist:\n" + s + "\nexiting");
-            System.exit(1);
-        }
         if (debug != 0) {
             RunMinerBack rmb = new RunMinerBack(s, sysRes, debug);//options);
             rmb.irv.Rengine.end();
@@ -96,13 +90,6 @@ public class RunMinerFast extends util.Program {
         System.out.println(MINER_STATIC.version);
 
         sysRes = initSystemResources();
-
-        File test = new File(f);
-        if (!test.exists()) {
-            System.out.println("RunMiner input parameter file does not exist:\n" + f + "\nexiting");
-            System.exit(1);
-        }
-
 
         Parameters prm = new Parameters();
 

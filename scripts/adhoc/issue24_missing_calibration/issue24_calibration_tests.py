@@ -4,7 +4,8 @@
 #        method sets the null table paths of levels 7 and 15 of MAKflow), #171 (the mean setting of
 #        MinerFast), #172 (the tables of ScoreMergedPairs), #173 (three small failures), #176 (a
 #        parameter file that cannot be read), #177 (the tools load the tables of their own
-#        criterion only), #178 (TF, feature and interaction tables), #180 (small things).
+#        criterion only), #178 (TF, feature and interaction tables), #180 (small things), #186 (what the
+#        message about the parameter file says).
 # Purpose: The tests that issue24_calibration_run_tests.sh starts. Every case is a run of a MAK
 #          class in a JVM of its own, with real R and the Miner.R under test. The runs that must
 #          not change are made with the reference jar and its Miner.R as well.
@@ -566,6 +567,10 @@ def unread(r, reason):
     return r.status == 1 and len(r.failures) == 1 and 'stage=reading the parameter file; ' in r.failure and reason in r.failure and not r.scores and not left
 
 
+NO_FILE = 'reason=the parameter file params.txt cannot be read: no file that can be read'
+ONE_BLOCK = 'INIT_BLOCKS = {1,2,3,4/1,2,3} #'
+
+
 def round_one():
     MINER, FAST, ARGS = 'DataMining.RunMiner', 'Issue54FastRun', ['-param', 'params.txt', '-debug', '0']
     three, four = ['MSEC', 'KENDALLC', 'FEMC'], ['MSER', 'MSEC', 'KENDALLC', 'FEMC']
@@ -602,12 +607,22 @@ def round_one():
     for word in OTHER:
         r = tool('no-data-' + word, 'new', 'MSEC_KENDALLC_FEMC', lambda d: dict(tables(d, four), **columns(d, word)), MINER, ARGS, (), 'MSECnonull')
         check(unread(r, 'null tables of %s are given, and no data: %s = (not given)' % (word, OTHER[word][0])), 'tables of %s without the data: status 1 and the name that is missing' % word, seen(r))
-    for name, (main, args, inputs) in (('RunMiner', (MINER, ARGS, ())), ('ScoreBlocks', SB)):
-        d = fresh('no-file-' + name)
+    for name, (main, args, inputs) in (('RunMiner', (MINER, ARGS, ())), ('RunMinerFast', ('DataMining.RunMinerFast', ARGS, ())), ('ScoreBlocks', SB),
+                                       ('RunMiner with a block', ('Issue24Reader', ['RunMiner', 'params.txt'], ())), ('RunMinerFast with a block', ('Issue24Reader', ['RunMinerFast', 'params.txt'], ()))):
+        d = fresh('no-file-' + name.replace(' ', '-'))
         for f in inputs:
             shutil.copy(os.path.join(F56, f), d)
         r = java(d, JARS['new'][0], [main] + args)
-        check(r.status == 1 and not files(d), name + ' without the parameter file: status 1, no result', seen(r))
+        check(unread(r, NO_FILE), name + ' without the parameter file: status 1, the failure line, no result', seen(r))
+    lines = 'INIT_BLOCKS = { #\n1,2,3,4/1,2,3\n%s\n}'
+    a, b = (tool('blocks-in-lines', s, 'MSECnonull', lambda d: {}, MINER, ARGS, (), 'MSECnonull', ((ONE_BLOCK, lines % '1,2,3/1,2,3'),)) for s in ('new', 'ref'))
+    check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), 'INIT_BLOCKS over several lines: the search of master', seen(a) + seen(b))
+    r = tool('blocks-bad-line', 'new', 'MSECnonull', lambda d: {}, MINER, ARGS, (), 'MSECnonull', ((ONE_BLOCK, lines % '1,bad/1,2'),))
+    check(unread(r, 'cannot be read: line 15, 1,bad/1,2: '), 'a word in the second line of INIT_BLOCKS: the message names that line', seen(r))
+    d = fresh('two-files')
+    parameters(d, 'new', 'MSECnonull', {}, edits=(('IMAX = 10 ', 'IMAX = ten '),))
+    r = java(d, JARS['new'][0], ['Issue24Reader', 'twice', 'params.txt', 'gone.txt'])
+    check('REFUSED ' in r.out and unread(r, NO_FILE.replace('params', 'gone')), 'one object that reads a bad file and then one that is not there: the message names no line of the first', seen(r))
 
     print('== 10. The tools load the tables of their own criterion only (issue 177) ==')
     PAIRS = ('DataMining.util.ScoreMergedPairs', ['overlap_pairs.txt', 'blocks_pairs.txt', os.path.join(F11, 'expr_main.txt'), 'params.txt'], ('overlap_pairs.txt', 'blocks_pairs.txt'))

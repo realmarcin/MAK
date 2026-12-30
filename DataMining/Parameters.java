@@ -4,8 +4,10 @@ import util.MoreArray;
 import util.StringUtil;
 import util.TextFile;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -919,6 +921,7 @@ public class Parameters {
                                 i++;
                                 cur = (String) data.get(i);
                                 while (cur.indexOf("}") == -1) {
+                                    line_read = "line " + (i + 1) + ", " + cur;
                                     extractCoords(cur);
                                     //System.out.println("Parameter adding block " + cur);
                                     i++;
@@ -1308,14 +1311,21 @@ public class Parameters {
      * Reads the parameter file of a run. A file that cannot be read, or that holds a value that
      * cannot be read, ends the process with status 1 and the reason: the values and criteria that
      * were not reached would be those a new Parameters has, and none of them is named in the file.
+     * The lines are read here, because TextFile.readtoList returns those it has when a read fails.
      *
      * @param file
      */
     public void readOrExit(String file) {
+        line_read = null;
         try {
             if (!new File(file).isFile() || !new File(file).canRead())
                 throw new IllegalArgumentException("no file that can be read");
-            read(file);
+            ArrayList data = new ArrayList();
+            try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+                for (String line = in.readLine(); line != null; line = in.readLine())
+                    data.add(line);
+            }
+            readLines(data, file);
         } catch (Exception e) {
             System.out.println("Failed to load parameter file, exiting.");
             e.printStackTrace(System.out);
@@ -2022,7 +2032,14 @@ public class Parameters {
      * @param file
      */
     public void read(String file) {
-        ArrayList pass = TextFile.readtoList(file);
+        readLines(TextFile.readtoList(file), file);
+    }
+
+    /**
+     * @param pass the lines of the parameter file
+     * @param file its name
+     */
+    private void readLines(ArrayList pass, String file) {
         String file_separator = System.getProperty("file.separator");
         if (debug >= 0)
             System.out.println("Parameters read " + file);

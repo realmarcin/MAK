@@ -1,7 +1,7 @@
 #!/bin/bash
 # Date: 2026-12-30
 # Issue: realmarcin/MAK #24 (second part: a calibration that is required and missing stops the
-#        score), #169, #171, #172 and #173.
+#        score), #169, #171, #172, #173, #176 to #178, #180, #185 and #186.
 # Purpose: Run the tests of these issues against one Miner.R and one MAK jar, so the same tests can
 #          be run against a baseline build and a candidate build. It makes the fixture files,
 #          compiles the test classes and runs one stage, issue24_calibration_tests.py, which starts
@@ -81,7 +81,7 @@ LOGS="$WORK_DIR/logs"
 CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 mkdir -p "$FIXTURES" "$LOGS" "$CLASSES" "$NOSRC" "$WORK_DIR/calibration"
-SOURCES=("$HERE/issue24_calibration_tests.py" "$HERE/Issue24Probe.java" "$HERE/Issue24Labels.java")
+SOURCES=("$HERE/issue24_calibration_tests.py" "$HERE/Issue24Probe.java" "$HERE/Issue24Labels.java" "$HERE/Issue24Reader.java")
 SHARED=("$FASTRUN" "$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/make_fixture_rdata.R"
     "$FIXTURE56/blocks_trajectory.txt" "$FIXTURE56/blocks_two.txt" "$FIXTURE56/blocks_pairs.txt" "$FIXTURE56/overlap_pairs.txt")
 
@@ -109,7 +109,7 @@ python3 --version
 # The class path holds only the jar under test and JRI.jar, and the source path is an empty
 # directory, so javac cannot compile shadow copies of MAK classes next to the tests.
 "$JAVAC" -nowarn -implicit:none -sourcepath "$NOSRC" -cp "$MAK_JAR:$JRI_DIR/JRI.jar" -d "$CLASSES" \
-    "$HERE/Issue24Probe.java" "$HERE/Issue24Labels.java" "$FASTRUN"
+    "$HERE/Issue24Probe.java" "$HERE/Issue24Labels.java" "$HERE/Issue24Reader.java" "$FASTRUN"
 STRAY="$(cd "$CLASSES" && find . -type f ! -name 'Issue*.class')"
 [ -z "$STRAY" ] || { echo "unexpected classes next to the tests: $STRAY" >&2; exit 67; }
 
