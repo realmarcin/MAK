@@ -3353,11 +3353,11 @@ public class MAKflow {
     }
 
     /**
-     * What the smoothing of level 5 would take from a directory. tpsSmooth and tpsSmooth1D in
-     * Miner.R list it with list.files("./", pattern = "*raw.txt"). There that is a regular
-     * expression: every name that holds "raw", any one character and "txt", whatever its prefix
-     * and its ending. list.files also gives directories and links of such a name, does not look
-     * into directories, and leaves out names that begin with a dot.
+     * What counts as an averaged table in a directory: every name that holds "raw", any one
+     * character and "txt", whatever its prefix and its ending, also of a directory or a link, but
+     * none that begins with a dot. tpsSmooth and tpsSmooth1D in Miner.R took all of these before
+     * #167. Now they take the tables of the prefix they are given; this stays wider, so that no
+     * table of another run is left beside those of this one.
      *
      * @param dir
      * @return the names, sorted, or null when the directory cannot be listed

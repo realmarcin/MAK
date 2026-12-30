@@ -71,12 +71,12 @@ STEEP = lambda e, g: 0.30 * math.exp(-(e + g) / 5.0) + 1e-9 * math.exp(-(e + g) 
 
 def table(f, e=E, g=G):
     """a table over both sizes as InterPolateNulls writes it"""
-    return '\t' + '\t'.join(map(str, g)) + '\n' + ''.join('%d\t%s\n' % (x, '\t'.join(repr(f(x, y)) for y in g)) for x in e)
+    return 'NaN\t' + '\t'.join(map(str, g)) + '\n' + ''.join('%d\t%s\n' % (x, '\t'.join(repr(f(x, y)) for y in g)) for x in e)
 
 
 def vector(f, g=G):
-    """a table over the gene sizes: a row of sizes after an empty cell, and a row of values"""
-    return '\t' + '\t'.join(map(str, g)) + '\n' + '\t'.join(repr(f(40, y)) for y in g) + '\n'
+    """a table over the gene sizes as InterPolateNulls writes it: a row of sizes and a row of values"""
+    return '\t'.join(map(str, g)) + '\n' + '\t'.join(repr(f(40, y)) for y in g) + '\n'
 
 
 def numbers(path):
@@ -106,23 +106,24 @@ PREFIX = 'fx_nulls_'
 class Smoothing:
     """One R session as level 5 of MAKflow starts it. tables: name without prefix and ending -> text."""
 
-    def __init__(self, name, tables, pseudo=True, log=False, miner=None, vectors=True):
-        self.dir = os.path.join(WORK, 'smooth', name)
-        self.tables, self.name = tables, name
+    def __init__(self, name, tables, pseudo=True, log=False, miner=None, vectors=True, prefix=PREFIX, first='', where=None):
+        self.dir = where or os.path.join(WORK, 'smooth', name)
+        self.tables, self.name, self.prefix = tables, name, prefix
         for n, text in tables.items():
-            write(os.path.join(self.dir, PREFIX + n + '_raw.txt'), text)
+            write(os.path.join(self.dir, prefix + n + '_raw.txt'), text)
         t = lambda b: 'T' if b else 'F'
-        script = 'library("fields")\nset.seed(759820)\nsource("%s")\nsetwd("%s")\nsessionInfo()\n' % (miner or ENV['ISSUE24_MINER'], self.dir)
+        script = 'library("fields")\nset.seed(759820)\nsource("%s")\nsetwd("%s")\nsessionInfo()\n%s' % (miner or ENV['ISSUE24_MINER'], self.dir, first)
         if vectors:
-            script += 'tpsSmooth1D("%s",2,60, usePseudo=%s)\n' % (PREFIX, t(pseudo))
-        script += 'tpsSmooth("%s",2,40,2,60,usePseudo=%s, useLog=%s)' % (PREFIX, t(pseudo), t(log))
-        write(self.dir + '.R', script)
-        with open(self.dir + '.R') as i, open(self.dir + '.out', 'w') as o:
+            script += 'tpsSmooth1D("%s",2,60, usePseudo=%s)\n' % (prefix, t(pseudo))
+        script += 'tpsSmooth("%s",2,40,2,60,usePseudo=%s, useLog=%s)' % (prefix, t(pseudo), t(log))
+        base = os.path.join(WORK, 'smooth', name)
+        write(base + '.R', script)
+        with open(base + '.R') as i, open(base + '.out', 'w') as o:
             self.exit = subprocess.run([ENV['ISSUE24_R'], '--vanilla'], stdin=i, stdout=o, stderr=subprocess.STDOUT, timeout=300).returncode
-        self.log = read(self.dir + '.out')
+        self.log = read(base + '.out')
 
     def full(self, n):
-        return os.path.join(self.dir, PREFIX + n + '_full.txt')
+        return os.path.join(self.dir, self.prefix + n + '_full.txt')
 
     def written(self):
         return sorted(f for f in os.listdir(self.dir) if f.endswith('full.txt'))
@@ -144,7 +145,7 @@ class Smoothing:
         if self.exit == 0 or self.written():
             return self.ending()
         error = self.log[self.log.rfind('\nError'):]
-        named = [n for n in self.tables if PREFIX + n + '_raw.txt' in error]
+        named = [n for n in self.tables if self.prefix + n + '_raw.txt' in error]
         if sorted(named) != sorted(names):
             return 'the error names %s: %s' % (named, self.ending())
         missing = [w for w in words if w not in self.log]
@@ -160,6 +161,46 @@ class Smoothing:
 
 
 results = {}  # the sessions of part 1 by name, for part 3
+NAMES = ['ctrl+drug', 'a_FEAT_b', 'raw_main', 'x_0.5IQR_raw.txt']
+CUTS = {'half': 'writeBin(b[1:(length(b) / 2)], file)', 'nothing': 'writeBin(raw(0), file)', 'last-digits': 'writeBin(b[1:(length(b) - 3)], file)', 'error': 'stop("No space left on device")'}
+
+
+def full_volume(good):
+    """The smoothing on a small disk image that has room for all smoothed tables but the end of the last. macOS only:
+    hdiutil needs no administrator rights. The image is detached and deleted at the end."""
+    image, mount = os.path.join(WORK, 'full-volume.dmg'), os.path.join(WORK, 'full-volume')
+    quiet = lambda *c: subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if not shutil.which('hdiutil'):
+        return print('NOT TESTED smooth a full disk: no hdiutil')
+    os.makedirs(mount)
+    try:
+        made = quiet('hdiutil', 'create', '-size', '2m', '-fs', 'HFS+', '-volname', 'issue24', image)
+        made = quiet('hdiutil', 'attach', '-nobrowse', '-mountpoint', mount, image) if made.returncode == 0 else made
+        if made.returncode or not os.path.ismount(mount):
+            return print('NOT TESTED smooth a full disk: ' + made.stdout.strip()[-200:])
+        d = os.path.join(mount, 'tables')
+        for n, text in good.items():
+            write(os.path.join(d, PREFIX + n + '_raw.txt'), text)
+        with open(os.path.join(mount, 'filler'), 'wb', buffering=0) as f:
+            try:
+                while f.write(b'x' * 4096) == 4096:
+                    pass
+            except OSError:
+                pass
+            size = f.seek(0, 2)
+            f.truncate(size - size % 4096 - 22 * 4096)
+        q = Smoothing('on-a-full-volume', good, where=d)
+        free = shutil.disk_usage(mount).free
+        print('OBSERVED smooth on-a-full-volume: %s; %s; free %d bytes' % (q.ending(), ', '.join('%s %d values' % (f, sum(len([x for x in r if x]) for r in (l.split('\t') for l in read(os.path.join(d, f)).splitlines()))) for f in q.written()), free))
+        check('smooth a full disk', 'the last table is cut off: R ends with an error that names it, says that it could not be written, and leaves no smoothed table', q.stopped(['MSER_median'], 'could not be written'))
+    finally:
+        for how in ([], ['-force']):
+            if os.path.ismount(mount):
+                quiet('hdiutil', 'detach', *how, mount)
+        if os.path.exists(image):
+            os.remove(image)
+        if os.path.isdir(mount) and not os.path.ismount(mount):
+            os.rmdir(mount)
 
 
 def smoothing():
@@ -188,6 +229,8 @@ def smoothing():
     # the same surface under names that sort before and after the good ones, two bad ones around a good one
     cases['negative and above-1, in this order'] = pairs(BINARYC=SIGNED, KENDALL=ABOVE, SPEARMAN=MEDIAN)
     cases['above-1 and negative, in this order'] = pairs(BINARYC=ABOVE, KENDALL=SIGNED, SPEARMAN=MEDIAN)
+    lowest = BEND(40, 60)
+    cases['one zero beside positive values'] = pairs(BINARYC=MEDIAN, KENDALL=lambda e, g: 0.12 * (BEND(e, g) - lowest), SPEARMAN=MEDIAN)
     cases['vectors, one above 1'] = {'FEAT_median': MEDIAN, 'FEAT_0.5IQR': SPREAD, 'MAXTF_median': ABOVE, 'MAXTF_0.5IQR': SPREAD, 'MSER_median': MEDIAN, 'MSER_0.5IQR': SPREAD}
     signed = {'FEAT_median': SIGNED, 'FEAT_0.5IQR': SPREAD, 'MAXTF_median': MEDIAN, 'MAXTF_0.5IQR': SPREAD, 'MSER_median': MEDIAN, 'MSER_0.5IQR': SPREAD}
     job('vector-negative', text(signed))
@@ -229,6 +272,18 @@ def smoothing():
            'an empty cell': ({'MSER_median': cell('')}, ['1 of its']),
            'NaN in a vector': ({'FEAT_median': good['FEAT_median'].replace(repr(MEDIAN(40, G[3])), 'NaN')}, ['1 of its %d values' % len(G)]),
            'a short row': ({'MSER_median': ''.join(lines[:4]) + lines[4].rsplit('\t', 3)[0] + '\n' + ''.join(lines[5:])}, ['cannot be read']),
+           'one row, two empty cells': ({'FEAT_median': '3\t4\t5\t6\n0.30\t\t\t0.40\n'}, ['2 of its 4 values are not finite numbers']),
+           'one row, two cells less': ({'FEAT_median': '3\t4\t5\t6\n0.30\t0.40\n'}, ['cannot be read: its rows have 4, 2 cells']),
+           'one row, a third row': ({'FEAT_median': '3\t4\t5\t6\n0.30\t0.35\t0.38\t0.40\n0.30\t0.35\t0.38\t0.40\n'}, ['cannot be read: it has 3 rows']),
+           'one row, on one line': ({'FEAT_median': good['FEAT_median'].replace('\n', '\t', 1)}, ['cannot be read: it has 1 rows']),
+           'one row, a size is NA': ({'FEAT_median': '3\tNA\t5\t6\n0.30\t0.35\t0.38\t0.40\n'}, ['cannot be read: its sizes are not']),
+           'one row, the sizes fall': ({'FEAT_median': '6\t5\t4\t3\n0.30\t0.35\t0.38\t0.40\n'}, ['cannot be read: its sizes are not']),
+           'no first cell in the row of sizes': ({'MSER_median': good['MSER_median'].replace('NaN\t', '', 1)}, ['cannot be read: its rows have %d, %d cells' % (len(G), len(G) + 1)]),
+           'a longer row': ({'MSER_median': ''.join(lines[:7]) + lines[7].rstrip('\n') + '\t' + lines[7] + ''.join(lines[8:])}, ['cannot be read: its rows have']),
+           'a size is text': ({'MSER_median': cell('abc', col=0)}, ['cannot be read: its sizes are not']),
+           'a size is Inf': ({'MSER_median': cell('Inf', row=0)}, ['cannot be read: its sizes are not']),
+           'a size twice': ({'MSER_median': cell(str(E[2]), col=0)}, ['cannot be read: its sizes are not']),
+           'two rows change places': ({'MSER_median': ''.join(lines[:3] + [lines[4], lines[3]] + lines[5:])}, ['cannot be read: its sizes are not']),
            'an empty file': ({'MSER_median': ''}, ['cannot be read']),
            'one negative number everywhere': ({'MSER_median': table(lambda e, g: -0.25)}, ['the same negative number']),
            'too few sizes to fit': ({'MSER_median': table(MEDIAN, E[:1], G[:2])}, ['the fit failed']),
@@ -244,6 +299,15 @@ def smoothing():
     job('scale-in-log', steep, log=True)
     job('stop-scale-negative-in-log', dict(good, **{'MSER_0.5IQR': table(SIGNED)}), log=True)
     job('many-tables', {('C%02d_median' % i): table(zero) for i in range(60)})
+    # names: the prefix is text, not a pattern, and what is in it is not a criterion and not the ending
+    for name in NAMES:
+        job('name-' + name, good, prefix=name + '_nulls_')
+    job('name-plain', good)
+    # what else lies in the directory is not of this prefix and is left alone
+    job('name-others', dict(good, **{'x_MSER_median': good['MSER_median'], 'MSER_mean': good['MSER_median']}))
+    # a write that is cut off: R says nothing, or an error. The last one leaves every value but the end of the last.
+    for n, cut in CUTS.items():
+        job('stop-cut-' + n, good, first='write <- function(x, file, ...) { base::write(x, file, ...); if (grepl("MSER_median", file)) { b <- readBin(file, "raw", 1e6); %s } }\n' % cut)
     # called as the older variants of MAKflow call it for a run without TF, feature or interaction data
     job('without-vectors', {n: t for n, t in steep.items() if 'FEAT' not in n}, vectors=False)
     pool.shutdown()
@@ -277,6 +341,33 @@ def smoothing():
     q = r['stop-scale-negative-in-log']
     check('smooth a negative scale', 'a 0.5IQR table with negative averages is refused with log on, and the setting log is not offered', q.stopped(['MSER_0.5IQR'], 'its averaged table holds a negative value') or ('log is offered' if 'Set log' in q.log else None))
     check('smooth 60 bad tables', 'the error names all of them', r['many-tables'].stopped(list(r['many-tables'].tables), zeros))
+    for name in NAMES:
+        q, p = r['name-' + name], r['name-plain']
+        check('smooth the data name ' + name, 'status 0, and the tables of both kinds are smoothed to the bytes they have under another name', p.good({'MSER_median': MEDIAN, 'FEAT_median': MEDIAN}) or q.as_reference(p))
+        check('smooth the data name ' + name, 'nothing else is written', None if len(q.written()) == len(good) else q.written())
+    q = r['name-others']
+    check('smooth other names in the directory', 'a table of a longer prefix and one that is no median and no 0.5IQR are not smoothed', q.good({'MSER_median': MEDIAN}) or (None if len(q.written()) == len(good) else q.written()))
+    for n in CUTS:
+        check('smooth a write that is cut off, ' + n, 'R ends with an error that names the table, says that it could not be written, and leaves no smoothed table', r['stop-cut-' + n].stopped(['MSER_median'], 'could not be written'))
+    # several calls in one session and one directory
+    def calls(name, tables, *lines):
+        d = os.path.join(WORK, 'smooth', name)
+        for n, text_ in tables.items():
+            write(os.path.join(d, n + '_raw.txt'), text_)
+        p = subprocess.run([ENV['ISSUE24_R'], '--vanilla', '--slave'], input='library(fields); source("%s"); setwd("%s")\n%s\n' % (ENV['ISSUE24_MINER'], d, '\n'.join(lines)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        write(d + '.out', p.stdout)
+        return sorted(f[:-9] for f in os.listdir(d) if f.endswith('_full.txt'))
+    two_ = lambda p: 'try(tpsSmooth("%s",2,40,2,60,TRUE,FALSE))' % p
+    one_ = lambda p: 'try(tpsSmooth1D("%s",2,60,TRUE))' % p
+    m, v = good['MSER_median'], good['FEAT_median']
+    zeros_ = lambda p: 'write.table(matrix(0, 5, 5), "%s_MSER_median_raw.txt", sep = "\\t", row.names = F, col.names = F)' % p
+    left = calls('calls-good-then-bad', {'P_MSER_median': m, 'P_FEAT_median': v}, one_('P_'), two_('P_'), zeros_('Q'), two_('Q_'))
+    check('smooth a good call and then a failing one', 'the smoothed tables of the first prefix stay', None if left == ['P_FEAT_median', 'P_MSER_median'] else 'left: %s' % left)
+    left = calls('calls-same-prefix', {'P_MSER_median': m, 'P_FEAT_median': v}, one_('P_'), two_('P_'), 'writeLines("", "P_FEAT_median_raw.txt")', one_('P_'))
+    check('smooth a good call and then a failing one', 'the same with one prefix: what a finished smoothing has written is not removed by the next', None if left == ['P_FEAT_median', 'P_MSER_median'] else 'left: %s' % left)
+    left = calls('calls-in-turns', {'P_MSER_median': m, 'P_FEAT_median': v, 'Q_MSER_median': m, 'Q_FEAT_median': v}, one_('P_'), one_('Q_'), zeros_('P'), two_('Q_'), two_('P_'))
+    check('smooth two prefixes in turns', 'the second call of the first prefix fails: its one-row table is removed too, and those of the other prefix stay', None if left == ['Q_FEAT_median', 'Q_MSER_median'] else 'left: %s' % left)
+    full_volume(good)
     # one session in two directories: the second stops, and the tables of the first are none of its business
     two = os.path.join(WORK, 'smooth', 'two-directories')
     for d, t in (('good', good['MSER_median']), ('bad', table(zero))):
@@ -296,8 +387,8 @@ THREE, ONE = ['MSER', 'FEMR', 'FEAT'], ['MSER']
 KINDS = ['0.5IQR', 'median']
 
 
-def names(crits, ending='full'):
-    return sorted('%s%s_%s_%s.txt' % (FLOW, c, k, ending) for c in crits for k in KINDS)
+def names(crits, ending='full', data='expr_main'):
+    return sorted('%s%s_%s_%s.txt' % (FLOW.replace('expr_main', data), c, k, ending) for c in crits for k in KINDS)
 
 
 def tree(d):
@@ -325,12 +416,12 @@ def java(jar, main, args, cwd, log, path=None):
     return code, read(log)
 
 
-def null_tasks(name, crits, seeds=(1, 2, 3)):
+def null_tasks(name, crits, seeds=(1, 2, 3), data='expr_main'):
     """null tasks, as level 3 of MAKflow starts them"""
     d, fx = os.path.join(WORK, 'flow', name), ENV['ISSUE24_FIXTURES']
     os.makedirs(d)
     for seed in seeds:
-        a = ['-source', ENV['ISSUE24_REF_MINER'], '-intxt', fx + '/expr_main.txt', '-inR', fx + '/expr_main.Rdata', '-out', '%s/files_of_interest/%s_%d' % (d, FLOW, seed),
+        a = ['-source', ENV['ISSUE24_REF_MINER'], '-intxt', fx + '/expr_main.txt', '-inR', fx + '/expr_main.Rdata', '-out', '%s/files_of_interest/%s_%d' % (d, FLOW.replace('expr_main', data), seed),
              '-gmin', '3', '-gmax', '6', '-emin', '3', '-emax', '6', '-nsamp', '4', '-genes', fx + '/expr_main_geneids.txt', '-seed', str(seed), '-crits', crits, '-frxnsign', 'F', '-abs', '0,0,0', '-debug', 'n']
         if 'feat' in crits.lower():
             a += ['-infeat', ENV['ISSUE24_FIXTURE11'] + '/feat_main.txt']
@@ -351,20 +442,20 @@ def stand_in(name, script):
 class Flow:
     """A workspace as levels 1 to 3 leave it."""
 
-    def __init__(self, name, tasks):
-        self.name, self.dir, self.runs = name, os.path.join(WORK, 'flow', name), 0
+    def __init__(self, name, tasks, data='expr_main'):
+        self.name, self.dir, self.runs, self.data = name, os.path.join(WORK, 'flow', name), 0, data
         os.makedirs(self.dir + '/level1.1')
         for f in ('expr_main.Rdata', 'expr_main_geneids.txt', 'expr_main_expids.txt'):
-            shutil.copy(os.path.join(ENV['ISSUE24_FIXTURES'], f), self.dir + '/level1.1')
-        shutil.copy(ENV['ISSUE24_FIXTURES'] + '/expr_main.txt', self.dir)
+            shutil.copy(os.path.join(ENV['ISSUE24_FIXTURES'], f), self.dir + '/level1.1/' + f.replace('expr_main', data))
+        shutil.copy(ENV['ISSUE24_FIXTURES'] + '/expr_main.txt', self.dir + '/%s.txt' % data)
         for d in ('files_of_interest', 'files_of_interest_out'):
             shutil.copytree(os.path.join(tasks, d), os.path.join(self.dir, 'level2.1', d))
 
     def run(self, start=4, crit='MSER_FEMR_feat', jar=None, miner=None, stdout=True, log=False, r=None, jobs=3):
         self.runs += 1
         base = '%s-run-%d' % (self.dir, self.runs)
-        write(base + '.parameters', 'R = %s\nstart = %d\nstop = 5\ndata = expr_main.txt\ncrit = %s\n%slocalpath = %s/\nworkspace = %s\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = %d\nlog = %s\n' % (
-            miner or ENV['ISSUE24_MINER'], start, crit, 'feat = %s/feat_main.txt\n' % ENV['ISSUE24_FIXTURE11'] if 'feat' in crit.lower() else '', os.path.dirname(self.dir), self.name, jobs, 'ny'[log]))
+        write(base + '.parameters', 'R = %s\nstart = %d\nstop = 5\ndata = %s.txt\ncrit = %s\n%slocalpath = %s/\nworkspace = %s\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = %d\nlog = %s\n' % (
+            miner or ENV['ISSUE24_MINER'], start, self.data, crit, 'feat = %s/feat_main.txt\n' % ENV['ISSUE24_FIXTURE11'] if 'feat' in crit.lower() else '', os.path.dirname(self.dir), self.name, jobs, 'ny'[log]))
         self.exit, self.out = java(jar or ENV['ISSUE24_JAR'], 'DataMining.MAKflow', ['-parameters', base + '.parameters'] + ([] if stdout else ['-stdout', 'n']), self.dir, base + '.log',
                                    os.path.dirname(ENV['ISSUE24_R']) if r is None else r)
         print('OBSERVED flow %s, run %d: %s; smoothed tables in level5.1: %d, in level4.1: %d' % (self.name, self.runs, self.ending().replace(WORK, 'WORK').replace(FLOW, 'PREFIX')[:700], len(self.full()), len(self.full(4))))
@@ -388,14 +479,15 @@ class Flow:
         the wanted bytes, and none is left in level4.1"""
         if self.exit or '\nLEVEL 5 COMPLETED' not in self.out:
             return self.ending()
-        if self.full() != names(crits):
+        mine = names(crits, data=self.data)
+        if self.full() != mine:
             return 'level5.1 holds %s' % self.full()
         if self.full(4):
             return 'level4.1 holds %s' % self.full(4)
         if want is None:
             return None
         got = tree(self.at('level5.1'))
-        return next(('%s has other bytes' % n for n in names(crits) if got[n] != want[n]), None)
+        return next(('%s has other bytes' % n for n, w in zip(mine, names(crits)) if got[n] != want[w]), None)
 
     def stopped(self, *words):
         """None when level 5 ended with status 1 and an ERROR line with these words, without an exception, and no
@@ -491,6 +583,13 @@ def flow():
         check('flow the %s cannot be written' % n, 'level 5 ends with status 1 before the smoothing is started, and says where the smoothed tables could not be written, which log could not be opened and why',
               f.stopped('The smoothing was not started and the smoothed tables could not be written to ' + f.at('level5.1/'), f.at('level5.1/expr_main_smooth.R.out') + ' cannot be opened for writing: ', '(Permission denied)')
               or ('it was started' if os.path.exists(f.at('level5.0/Rsmooth_shell.sh')) else None) or (None if n == 'directory' or read(f.at(target)) == 'an earlier log\n' else 'the log was changed'))
+
+    # data names that hold a sign of a pattern, a criterion or "raw"
+    for data in NAMES[:3]:
+        f = Flow('data-' + data, null_tasks('tasks-' + data, 'MSER_FEMR_feat', data=data), data).run()
+        check('flow the data name ' + data, 'levels 4 and 5 complete, and level5.1 holds the six smoothed tables with the bytes they have under another name', f.completed(THREE, want))
+        f.run(start=5)
+        check('flow the data name ' + data, 'a second level 5 completes too, with the same bytes', f.completed(THREE, want))
 
     # smoothed tables of an earlier run
     f = Flow('narrower', tasks).run()
@@ -592,8 +691,11 @@ def checker():
     shutil.rmtree(d + '/level4.1')
     code, out = checked(d)
     check('checker no averaged table', 'it says that nothing could be compared, and ends with status 2', None if code == 2 and 'NO AVERAGED TABLE was found' in out and set(verdicts(out).values()) == {'-'} else 'status %d: %s' % (code, out[-200:]))
-    code, out = checked(d + '/level5.1/..', os.path.join(WORK, 'check', 'aside', 'level4.1'))
-    check('checker two directories', 'the averaged tables can be given as a second directory', None if code == 0 else 'status %d: %s' % (code, out[-200:]))
+    code, out = checked(d, os.path.join(WORK, 'check', 'aside', 'level4.1'))
+    check('checker the averaged tables of another run', 'given beside a run without averaged tables they are not compared with it: status 2', None if code == 2 and set(verdicts(out).values()) == {'-'} and 'in the same run' in out else 'status %d: %s' % (code, out[-300:]))
+    aside = os.path.join(WORK, 'check', 'aside')
+    code, out = checked(aside + '/level5.1', aside + '/level4.1', aside, aside + '/level4.1/')
+    check('checker several directories', 'the two levels of one run can be given one by one, and twice: each table is counted once', None if code == 0 and '8 smoothed tables, 8 averaged tables: 0 damaged, 0 not compared' in out else 'status %d: %s' % (code, out[-300:]))
     empty = os.path.join(WORK, 'check', 'empty')
     os.makedirs(empty)
     code, out = checked(empty)
@@ -606,6 +708,47 @@ def checker():
     shutil.copy(os.path.join(good.dir, PREFIX + 'MSER_median_raw.txt'), d + '/level4.1')
     code, out = checked(d)
     check('checker another averaged table', 'a smoothed table beside the averaged table of another run is not ok', None if code == 1 and verdicts(out)[PREFIX + 'MSER_median_full.txt'] == 'WRONG FIT' else 'status %d: %s' % (code, verdicts(out)))
+    shutil.rmtree(os.path.join(WORK, 'check', 'both', 'b', 'level4.1'))
+    code, out = checked(os.path.join(WORK, 'check', 'both'))
+    check('checker two runs, one without averaged tables', 'the smoothed tables of that run are not compared, those of the other are ok: status 2', None if code == 2 and sorted(set(l[:16].strip() for l in out.splitlines() if '_full.txt ' in l)) == ['-', 'ok'] else 'status %d: %s' % (code, out[-300:]))
+    # two averaged tables of one name in one run
+    for n, here, there, code_, verdict in (('the copy', good, broken, 1, 'WRONG FIT'), ('the table in level4.1', broken, good, 1, 'WRONG FIT'), ('no table', good, good, 0, 'ok')):
+        t = PREFIX + 'MSER_median'
+        d = os.path.join(WORK, 'check', 'copy-' + n.replace(' ', '-'))
+        for level, source in (('level4.1', here), ('level4.1_old', there)):
+            write(os.path.join(d, level, t + '_raw.txt'), read(os.path.join(source.dir, (t if source is good else PREFIX + 'KENDALL_0.5IQR') + '_raw.txt')))
+        write(os.path.join(d, 'level5.1', t + '_full.txt'), read(good.full('MSER_median')))
+        code, out = checked(d)
+        check('checker a copy of level4.1 beside it, %s does not fit' % n, 'both averaged tables are named, and one that does not fit is enough', None if code == code_ and verdicts(out)[t + '_full.txt'] == verdict and 'level4.1/' in out and 'level4.1_old/' in out else 'status %d: %s' % (code, out[-400:]))
+    # a smoothed table that cannot be read
+    whole = read(good.full('MSER_median'))
+    for n, data in (('empty', b''), ('blank lines', b'\n\n'), ('not text', b'\xff\xfeabc\n'), ('words', b'a\tb\n'), ('cut off', whole[:len(whole) // 2].encode()), ('an empty cell', whole.replace('\t', '\t\t', 1).encode())):
+        d = layout('smoothed-' + n.replace(' ', '-'), good)
+        with open(d + '/level5.1/' + PREFIX + 'MSER_median_full.txt', 'wb') as h:
+            h.write(data)
+        code, out = checked(d)
+        check('checker a smoothed table: ' + n, 'it is damaged, with status 1, and the others are compared', None if code == 1 and verdicts(out)[PREFIX + 'MSER_median_full.txt'] == 'UNREADABLE' and '1 damaged, 0 not compared' in out else 'status %d: %s' % (code, verdicts(out)))
+    d = layout('averaged-damaged', good)
+    write(d + '/level4.1/' + PREFIX + 'MSER_median_raw.txt', '')
+    code, out = checked(d)
+    check('checker an averaged table that is empty', 'the smoothed table is not compared: status 2', None if code == 2 and '0 damaged, 1 not compared' in out else 'status %d: %s' % (code, out[-300:]))
+    # one cell at the lowest average: in log its rounding is larger than every error of the others
+    small = lambda e, g: round(-0.35 + 0.05 * g + 0.03 * e + 0.002 * g * e, 6)
+    four = [3, 4, 5, 6]
+    for n, wrong in (('the others are 0.1 to 0.2 off', 0.1), ('the others are 0.001 to 0.002 off', 0.001)):
+        d = os.path.join(WORK, 'check', 'lowest-%s' % wrong)
+        write(d + '/P_MEAN_median_raw.txt', table(small, four, four))
+        write(d + '/P_MEAN_median_full.txt', ''.join('\t'.join('%.10g' % (small(e, g) + (1e-9 if e == g == 3 else wrong * (1 + g % 2))) for g in four) + '\n' for e in four))
+        code, out = checked(d)
+        check('checker one value at the lowest average', '%s: that cell does not cover for them' % n, None if code == 1 and 'WRONG FIT' in out else 'status %d: %s' % (code, out[-300:]))
+    for n in ('signed-in-log', 'vector-negative'):
+        code, out = checked(results[n].dir)
+        check('checker negative tables in log, ' + n, 'good fits are ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
+    code, out = checked(good.dir)
+    check('checker what is checked', 'the last line and the help say that only the sizes with averages are compared', None if 'sizes that have averages' in out.splitlines()[-1] and 'sizes that have averages' in checked('--help')[1] else out[-300:])
+    for data in NAMES[:3]:
+        code, out = checked(os.path.join(WORK, 'flow', 'data-' + data))
+        check('checker the data name ' + data, 'the run of MAKflow is ok, status 0', None if code == 0 and len(verdicts(out)) == 6 else 'status %d: %s' % (code, out[-300:]))
     for n, value, verdict in (('zero', '0', 'SCALE<=0 in 1 of 2301 values'), ('nan', 'NaN', 'NOT FINITE in 1 of 2301 values')):
         d = layout('one-' + n, good)
         p = d + '/level5.1/' + PREFIX + 'MSER_0.5IQR_full.txt'

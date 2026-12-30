@@ -2184,47 +2184,70 @@ FindCut <- function(hcout, maxSize) {
 ##
 #Smoothing of the averaged null tables. MAKflow calls tpsSmooth1D and then tpsSmooth in one R session,
 #in the directory of the averaged tables. Both stop with an error, and so with a status other than 0,
-#when a table cannot be smoothed, and then leave no smoothed table of this session in that directory.
+#when a table cannot be smoothed or written, and then leave no smoothed table of this smoothing behind.
 
-#the smoothed tables that this session has written
+#the smoothed tables of the smoothings that this session has begun and not finished
 tpsSmoothed <- new.env()
 tpsSmoothed$files <- character(0)
 
-#The averaged tables in the working directory that tpsSmooth1D (oned = T) or tpsSmooth takes.
+#The criterion of each file whose name is the prefix, a criterion and _median_ or _0.5IQR_ with the
+#ending, and NA for every other file. The prefix holds the data name, so it is compared as text.
+tpsSmoothCrit <- function(prefix, files, ending) {
+  rest <- substring(files, nchar(prefix) + 1)
+  mine <- startsWith(files, prefix) & grepl(paste("^[^_]+_(median|0[.]5IQR)_", ending, "[.]txt$", sep = ""), rest)
+  ifelse(mine, sub("_.*", "", rest), NA)
+}
+
+#The averaged tables of this prefix in the working directory that tpsSmooth1D (oned = T) or tpsSmooth takes.
 #A table of MAXTF, FEAT or INTER is a vector: it has one row of values, over the gene sizes.
 tpsSmoothFiles <- function(prefix, oned) {
-  files <- list.files("./", pattern = "*raw.txt")
-  if (oned)
-    return(files[grepl(prefix, files) & grepl("_MAXTF_|_FEAT_|_INTER_", files)])
-  for (crit in c("PPI", "MAXTF", "FEAT", "INTER"))
-    files <- files[!grepl(paste(prefix, crit, sep = ""), files)]
-  files
+  files <- list.files("./")
+  crit <- tpsSmoothCrit(prefix, files, "raw")
+  files[!is.na(crit) & if (oned) crit %in% c("MAXTF", "FEAT", "INTER") else !crit %in% c("PPI", "MAXTF", "FEAT", "INTER")]
+}
+
+#Takes the smoothed tables of this prefix in the working directory off the list of this session, and
+#removes them when the smoothing has stopped.
+tpsSmoothForget <- function(prefix, remove) {
+  files <- tpsSmoothed$files
+  mine <- dirname(files) == getwd() & !is.na(tpsSmoothCrit(prefix, basename(files), "full"))
+  if (remove)
+    file.remove(files[mine & file.exists(files)])
+  tpsSmoothed$files <- files[!mine]
 }
 
 #Reads one averaged table: its sizes, its values, and what is wrong with it (NULL if nothing is).
+#InterPolateNulls writes a row of sizes and then rows of as many cells, split at tabs. Over both sizes
+#each row begins with its own size, and the first cell of the table is not used.
 tpsSmoothRead <- function(file, oned) {
-  problem <- function(why) list(file = file, problem = paste(file, ": ", why, sep = ""))
-  tab <- tryCatch(
-    if (oned) {
-      v <- scan(file, quiet = TRUE)
-      if (length(v) == 0 || length(v) %% 2 != 0)
-        stop("a row of sizes and a row of as many values are needed")
-      v <- matrix(v, nrow = 2, byrow = TRUE)
-      list(file = file, x = v[1, ], values = v[2, ])
-    } else {
-      #assumes raw coordinates are the first row and column of the TSV file
-      v <- read.table(file, sep = "\t")
-      list(file = file, y = as.matrix(v[-1, 1]), x = as.matrix(v[1, -1]), values = as.matrix(v[-1, -1]))
-    }, error = function(e) problem(paste("cannot be read:", conditionMessage(e))))
-  if (!is.null(tab$problem))
-    return(tab)
-  if (length(tab$values) == 0)
+  problem <- function(...) list(file = file, problem = paste(file, ": ", ..., sep = ""))
+  cells <- tryCatch({
+    lines <- readLines(file, warn = FALSE)
+    lines <- lines[grepl("[^ \r]", lines, useBytes = TRUE)]
+    #strsplit leaves out an empty cell at the end
+    lapply(strsplit(paste(lines, rep("end", length(lines)), sep = "\t"), "\t", fixed = TRUE, useBytes = TRUE), function(x) x[-length(x)])
+  }, error = function(e) conditionMessage(e))
+  if (is.character(cells))
+    return(problem("cannot be read: ", cells))
+  if (if (oned) length(cells) != 2 else length(cells) < 2)
+    return(problem("cannot be read: it has ", length(cells), " rows, and a row of sizes and ", if (oned) "one row" else "rows", " of values are needed"))
+  n <- unique(lengths(cells))
+  if (length(n) > 1)
+    return(problem("cannot be read: its rows have ", paste(n, collapse = ", "), " cells"))
+  cells <- do.call(rbind, cells)
+  values <- if (oned) cells[2, ] else cells[-1, -1, drop = FALSE]
+  number <- function(x) suppressWarnings({ storage.mode(x) <- "double"; x })
+  tab <- list(file = file, y = if (!oned) number(cells[-1, 1]), x = number(if (oned) cells[1, ] else cells[1, -1]), values = number(values))
+  if (length(values) == 0)
     return(problem("holds no value"))
-  bad <- if (is.numeric(tab$values)) sum(!is.finite(tab$values)) else NA
-  if (is.na(bad))
+  for (sizes in list(tab$y, tab$x))
+    if (!all(is.finite(sizes)) || any(diff(sizes) <= 0))
+      return(problem("cannot be read: its sizes are not finite numbers, each larger than the one before"))
+  if (any(is.na(tab$values) & !trimws(values) %in% c("", "NA", "NaN")))
     return(problem("holds a value that is not a number"))
+  bad <- sum(!is.finite(tab$values))
   if (bad > 0)
-    return(problem(paste(bad, "of its", length(tab$values), "values are not finite numbers")))
+    return(problem(bad, " of its ", length(values), " values are not finite numbers"))
   if (all(tab$values == 0))
     return(problem("every value is zero"))
   tab
@@ -2263,22 +2286,19 @@ tpsSmoothStop <- function(problems, hint = "") {
     cat("NOT SMOOTHED ", p, "\n", sep = "")
   old <- options(warning.length = 8170)
   on.exit(options(old))
-  stop(length(problems), if (length(problems) == 1) " null table" else " null tables", " cannot be smoothed, and no smoothed table is left: ",
+  stop(length(problems), if (length(problems) == 1) " null table" else " null tables", " cannot be smoothed, and no smoothed table of this call is left: ",
        paste(sub(": .*", "", problems), collapse = ", "), hint, call. = FALSE)
 }
 
 #Smooths tables, each by itself: looks at all of them before the first fit, and at all fits before the
 #first smoothed table is written.
+#prefix    a stop removes the smoothed tables of this prefix, also those of tpsSmooth1D
 #files     the averaged tables to smooth
 #others    averaged tables that are only looked at, because the other function smooths them later
 #predictor gives the smoothed values, as a matrix, for a table with the values to fit in tab$fit
-tpsSmoothTables <- function(files, others, oned, usePseudo, useLog, predictor) {
+tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, predictor) {
   done <- FALSE
-  on.exit(if (!done) {
-    here <- dirname(tpsSmoothed$files) == getwd()
-    unlink(tpsSmoothed$files[here])
-    tpsSmoothed$files <- tpsSmoothed$files[!here]
-  })
+  on.exit(if (!done) tpsSmoothForget(prefix, TRUE))
   problemsOf <- function(tabs) unlist(lapply(tabs, function(tab) tab$problem))
   
   tabs <- lapply(files, tpsSmoothRead, oned)
@@ -2304,7 +2324,7 @@ tpsSmoothTables <- function(files, others, oned, usePseudo, useLog, predictor) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(!is.finite(smoothed)), " of its ", length(smoothed), " smoothed values are not finite numbers", sep = "")
     }
     #the 0.5IQR is the scale of the null distribution: at or below zero it gives no score
-    else if (grepl("0\\.5IQR_raw", tab$file) && min(smoothed) <= 0) {
+    else if (grepl("_0[.]5IQR_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
                                   if (tab$shift > 0) "; its averaged table holds a negative value", sep = "")
       if (!useLog && tab$shift == 0)
@@ -2315,9 +2335,17 @@ tpsSmoothTables <- function(files, others, oned, usePseudo, useLog, predictor) {
   tpsSmoothStop(problemsOf(tabs), hint)
   
   for (tab in tabs) {
-    Ffile <- sub("raw", "full", tab$file)
+    Ffile <- sub("raw[.]txt$", "full.txt", tab$file)
     tpsSmoothed$files <- c(tpsSmoothed$files, file.path(getwd(), Ffile))
-    write(t(tab$smoothed), file = Ffile, ncolumns = dim(tab$smoothed)[2], sep = "\t")
+    why <- tryCatch({
+      write(t(tab$smoothed), file = Ffile, ncolumns = dim(tab$smoothed)[2], sep = "\t")
+      ""
+    }, error = function(e) paste(" (", conditionMessage(e), ")", sep = ""))
+    #R can end a write on a full disk without an error; a tab or the end of a line follows each value
+    held <- if (file.exists(Ffile)) sum(as.integer(readBin(Ffile, "raw", file.size(Ffile))) %in% c(9, 10)) else 0
+    if (why != "" || held != length(tab$smoothed))
+      tpsSmoothStop(paste(tab$file, ": its smoothed table could not be written: ", held, " of its ", length(tab$smoothed), " values are in the file", why, sep = ""),
+                    ". Please check that the disk is not full")
     cat("wrote ", Ffile, "\n")
   }
   done <- TRUE
@@ -2331,8 +2359,8 @@ tpsSmooth <- function(prefix,
                      max2,
                      usePseudo = F,
                      useLog = T) {
-  #takes the files of the working directory which have "raw.txt" in their name, without the vectors
-  #writes a file with the same name but with "raw" replaced with "full"
+  #takes the averaged tables of this prefix in the working directory, without the vectors
+  #writes a file with the same name but with "raw.txt" at its end replaced with "full.txt"
   #the written matrix has coordinates as specified by fullCors
   
   fullCors = expand.grid(x1 = min1:max1, x2 = min2:max2)
@@ -2340,11 +2368,14 @@ tpsSmooth <- function(prefix,
   filesN <- tpsSmoothFiles(prefix, F)
   print(filesN)
   #require(fields)
-  tpsSmoothTables(filesN, character(0), F, usePseudo, useLog, function(tab) {
+  tpsSmoothTables(prefix, filesN, character(0), F, usePseudo, useLog, function(tab) {
     tps1 = Tps(expand.grid(tab$y, tab$x), as.vector(tab$fit), scale.type = "unscaled")
     #also is at the limit of the bandwidth range
     matrix(predict(tps1, x = fullCors), ncol = length(unique(fullCors[, 2])))
   })
+  #the smoothing of this prefix is finished: a later call does not remove its tables
+  tpsSmoothForget(prefix, FALSE)
+  invisible(NULL)
 }
 
 #The same for the vectors, always fitted in log. It runs before tpsSmooth, so it looks at the tables
@@ -2352,7 +2383,7 @@ tpsSmooth <- function(prefix,
 tpsSmooth1D <- function(crit, min, max, usePseudo) {
   files <- tpsSmoothFiles(crit, T)
   print(files)
-  tpsSmoothTables(files, tpsSmoothFiles(crit, F), T, usePseudo, T, function(tab)
+  tpsSmoothTables(crit, files, tpsSmoothFiles(crit, F), T, usePseudo, T, function(tab)
     matrix(predict(sreg(tab$x, as.vector(tab$fit)), x = min:max), ncol = 1))
 }
 
