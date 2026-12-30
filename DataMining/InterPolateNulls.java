@@ -596,8 +596,9 @@ public class InterPolateNulls {
      * report has a table;
      * - the tasks whose tables are averaged together, which are those of one criterion, were
      * made alike, by the settings in their redraw reports (compareSettings);
-     * - every table can be read, holds finite numbers, and has the sizes of the other tables
-     * of its criterion.
+     * - every table can be read, has the rows and the numbers of cells that MakeNull writes
+     * (checkLines), holds finite numbers, and has the sizes of the other tables of its
+     * criterion.
      * <p/>
      * Everything that fails is collected. Standard output says what was taken and what was
      * passed by. If anything failed, nothing is written, standard output lists it, standard
@@ -1329,14 +1330,15 @@ public class InterPolateNulls {
      * a number, the cell that is no number as NaN. A vector: the first row without its first
      * cell, the sizes, and the second row without its last cell, the values. A vector has
      * exactly two rows; a file under the label of a vector criterion with another number of
-     * rows is not read as one.
+     * rows is not read as one. Before a file is read its lines are looked at (checkLines),
+     * because the reader makes every row as wide as the first without a word.
      *
      * @param file
      * @param special true for a vector
      * @param why     takes, in its first place, what is wrong with a file that is no table
      * @return the table, or null when the file is no table
      */
-    private static double[][] readTable(File file, boolean special, String[] why) {
+    private static double[][] readTable(File file, boolean special, String[] why) throws IOException {
         if (!file.isFile()) {
             why[0] = "is not a regular file";
             return null;
@@ -1349,9 +1351,27 @@ public class InterPolateNulls {
             why[0] = "is an empty file";
             return null;
         }
+        ArrayList<String> lines = new ArrayList<String>();
+        BufferedReader in = new BufferedReader(new FileReader(file));
+        try {
+            for (String s = in.readLine(); s != null; s = in.readLine())
+                lines.add(s);
+        } finally {
+            in.close();
+        }
+        why[0] = checkLines(lines, special);
+        if (why[0] == null && !endsWithLineEnd(file))
+            why[0] = "does not end with the end of a line, as every table of MakeNull does: its last number may be cut";
+        if (why[0] != null)
+            return null;
         String[][] g = TabFile.readtoArray(file.getPath());
         if (g == null || g.length == 0) {
             why[0] = "holds no row";
+            return null;
+        }
+        //the reader prints an error of the disk and returns what it has
+        if (g.length != lines.size()) {
+            why[0] = "could not be read whole: " + g.length + " of its " + lines.size() + " rows were read";
             return null;
         }
         if (!special)
@@ -1368,6 +1388,68 @@ public class InterPolateNulls {
         data = MoreArray.removeEntry(data, data.length);
         String[][] newdata = {ind, data};
         return MoreArray.convfromString(newdata);
+    }
+
+    /**
+     * Looks at the lines of a table before it is read. DelimFile.read takes the number of cells
+     * from the first line. Of a longer line it drops the rest and a shorter one it fills up,
+     * both without a word, and it passes by the lines at the start of a file that begin with
+     * its comment character. MakeNull writes, on both of its paths:
+     * - a table over both sizes: the row of the experiment sizes after an empty cell, then for
+     * each gene size a row with that size first. Every row has the same number of cells;
+     * - a vector: the row of the gene sizes after an empty cell, then the values, with no size
+     * before them. The row of values is one cell shorter.
+     * The first cell must be empty: a row of sizes that lost it, in a file whose numbers of
+     * cells fit all the same, would put every size over the wrong value.
+     *
+     * @param lines
+     * @param special true for a vector. One with another number of rows than two is left to
+     *                readTable, which says so
+     * @return null, or what is wrong
+     */
+    private static String checkLines(ArrayList<String> lines, boolean special) {
+        for (int i = 0; i < lines.size(); i++)
+            if (lines.get(i).length() == 0)
+                return "has an empty line, row " + (i + 1) + " of " + lines.size();
+        if (lines.size() == 0 || (special && lines.size() != 2))
+            return null;
+        int first = countCells(lines.get(0));
+        for (int i = 1; i < lines.size(); i++) {
+            int cells = countCells(lines.get(i));
+            if (cells != (special ? first - 1 : first))
+                return "has " + cells + (cells == 1 ? " cell" : " cells") + " in row " + (i + 1) + " and " + first + " in row 1, where " +
+                        (special ? "the row of values of a vector has one cell less than its row of sizes" : "every row of a table over both sizes has the same number");
+        }
+        if (!lines.get(0).startsWith("\t"))
+            return "does not begin with an empty cell, as the row of sizes does in every table of MakeNull";
+        return null;
+    }
+
+    /**
+     * @param line
+     * @return its number of cells, empty ones at its end included
+     */
+    private static int countCells(String line) {
+        int cells = 1;
+        for (int i = 0; i < line.length(); i++)
+            if (line.charAt(i) == '\t')
+                cells++;
+        return cells;
+    }
+
+    /**
+     * @param file a file that is not empty
+     * @return true if its last character ends a line
+     */
+    private static boolean endsWithLineEnd(File file) throws IOException {
+        RandomAccessFile in = new RandomAccessFile(file, "r");
+        try {
+            in.seek(in.length() - 1);
+            int last = in.read();
+            return last == '\n' || last == '\r';
+        } finally {
+            in.close();
+        }
     }
 
     /**
