@@ -193,7 +193,7 @@ public class Issue140AveragedTables {
         if (crits.toUpperCase().contains("MAXTF")) cmd.addAll(Arrays.asList("-inTF", new File(fixture11, "tf_map.txt").getPath()));
         if (crits.toLowerCase().contains("feat")) cmd.addAll(Arrays.asList("-infeat", new File(fixture11, "feat_main.txt").getPath()));
         cmd.addAll(Arrays.asList(more));
-        return child(dir(d), cmd, null, new File(d, "task-" + seed + "-" + crits));
+        return child(dir(d), cmd, null, new File(d, "task-" + seed + "-" + crits.substring(0, Math.min(crits.length(), 200))));
     }
 
     /* Three null tasks, seeds 1 to 3. */
@@ -703,14 +703,18 @@ public class Issue140AveragedTables {
         final Map<String, String> files = reference(d);
         final Run probe = child(d, Arrays.asList(javaBin, "-cp", need("classes") + File.pathSeparator + jar, "Issue140LabelProbe", PREFIX), null, new File(d, "probe"));
         final Map<String, String> said = new TreeMap<String, String>();
-        for (String l : probe.stdout.split("\n")) if (l.startsWith("PROBE\t")) said.put(l.split("\t")[1], l.split("\t")[2]);
+        final TreeSet<String> every = new TreeSet<String>();
+        for (String l : probe.stdout.split("\n")) {
+            if (l.startsWith("LABEL\t")) every.add(l.split("\t")[1]);
+            if (l.startsWith("PROBE\t")) said.put(l.split("\t")[1], l.split("\t")[2]);
+        }
         System.out.println("OBSERVED labels: the reference jar leaves " + files.size() + " averages of one task with " + real.length + " criteria, and of copies for " + Arrays.asList(copied) + "; the probe names the tables of " + said.size() + " labels, " + probe.ending());
         check("labels every-table", "the task leaves two averages for each of the 27 criteria, and the copies two for each of the other four", () -> files.size() == 62 ? null : files.size() + " files");
         check("labels every-label", "for every label without nonull the named tables are the two real files of each of its parts, and together they are all the files", () -> {
-            if (probe.exit != 0 || said.size() < 200) return probe.ending() + ", " + said.size() + " labels, " + Arrays.asList(probe.errLines());
+            if (probe.exit != 0 || every.size() < 200 || !said.keySet().equals(every)) return probe.ending() + ", " + said.size() + " of " + every.size() + " labels, " + Arrays.asList(probe.errLines());
             TreeSet<String> all = new TreeSet<String>();
             for (String l : said.keySet()) {
-                if (l.contains("NONULL")) continue;
+                if (l.contains("NONULL")) continue; //the next three checks
                 TreeSet<String> want = new TreeSet<String>(), got = new TreeSet<String>(Arrays.asList(said.get(l).substring(1, said.get(l).length() - 1).split(", ")));
                 for (String p : l.split("_")) for (String k : KINDS) want.add(raw(p, k));
                 if (!got.equals(want) || !files.keySet().containsAll(got)) return l + ": " + said.get(l);
@@ -718,7 +722,58 @@ public class Issue140AveragedTables {
             }
             return all.equals(files.keySet()) ? null : "never named: " + files.keySet() + " without " + all;
         });
-        check("labels nonull", "a label that is one criterion with nonull names no table", () -> "[]".equals(said.get("MSERNONULL")) && "[]".equals(said.get("FEATNONULL")) ? null : said.get("MSERNONULL"));
+
+        //The labels with nonull (#161). What is expected of each is what MakeNull of the reference jar does with
+        //the same label: the tables it leaves, or the part it refuses. The single criteria go to it in one run.
+        final TreeSet<String> single = new TreeSet<String>();
+        final Map<String, String> parts = new TreeMap<String, String>(), refused = new TreeMap<String, String>();
+        for (String l : every) if (l.contains("NONULL")) {
+            if (!l.contains("_")) {
+                single.add(l);
+                continue;
+            }
+            File one = new File(work, "nonull-" + l);
+            Run m = makeNull(referenceJar, one, 1, l);
+            if (m.exit == 0) parts.put(l, "" + tablesLeft(one));
+            else refused.put(l, failure(m, 2) != null ? "MakeNull: " + failure(m, 2) : "refused: " + m.errLines()[0].replaceAll("^.*; reason=-crits " + l + ": |; .*$", ""));
+        }
+        final File all = new File(work, "nonull-single");
+        final Run none = single.isEmpty() ? null : makeNull(referenceJar, all, 1, String.join("_", single));
+        System.out.println("OBSERVED labels with nonull: " + single.size() + " are one criterion, and MakeNull of the reference jar given all of them: " + (none == null ? "not run" : none.ending() + ", tables " + tablesLeft(all)));
+        System.out.println("OBSERVED labels with nonull: of the others MakeNull makes tables or none for " + parts.toString().replace(PREFIX, "") + " and refuses " + refused);
+        check("labels nonull", "each of the 27 labels that are one criterion with nonull names no table, and MakeNull makes none for them", () -> {
+            if (none == null || none.exit != 0 || !tablesLeft(all).isEmpty()) return none == null ? "no labels" : none.ending() + ", " + tablesLeft(all);
+            Map<String, String> want = new TreeMap<String, String>();
+            for (String l : single) want.put(l, "[]");
+            return asMakeNull(probe, said, want, 27);
+        });
+        check("labels nonull-in-a-part", "each of the 7 labels that join criteria, some or all with nonull, names the two averages of the criteria that MakeNull makes tables for, and no other", () -> asMakeNull(probe, said, parts, 7));
+        check("labels nonull-refused", "each of the 7 labels with nonull or noninvert behind an underscore is refused as MakeNull refuses it, with the name of that part", () -> asMakeNull(probe, said, refused, 7));
+    }
+
+    /* the averages that belong to the medians and the ranges that the first null task left in a directory, in alphabetical order */
+    static TreeSet<String> tablesLeft(File d) {
+        TreeSet<String> l = new TreeSet<String>();
+        String[] names = new File(d, TABLES).list();
+        java.util.regex.Pattern averaged = java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(PREFIX) + "_1(?:_abs000)?_expr_(.+)_(median|0\\.5IQR)_1\\.txt");
+        if (names != null) for (String n : names) {
+            java.util.regex.Matcher m = averaged.matcher(n);
+            if (m.matches()) l.add(raw(m.group(1), m.group(2)));
+        }
+        return l;
+    }
+
+    /* null, or the first label for which the probe did not say what is wanted; a probe that failed or passed a label by is a failure */
+    static String asMakeNull(Run probe, Map<String, String> said, Map<String, String> want, int size) {
+        if (probe.exit != 0) return "the probe: " + probe.ending() + ", " + Arrays.asList(probe.errLines());
+        if (want.size() != size) return want.size() + " labels: " + want.keySet();
+        for (String l : want.keySet()) {
+            String s = said.get(l);
+            if (s == null) return l + " is missing";
+            if (s.startsWith("[") && s.length() > 2) s = "" + new TreeSet<String>(Arrays.asList(s.substring(1, s.length() - 1).split(", ")));
+            if (!s.equals(want.get(l))) return l + ": " + s + ", and MakeNull: " + want.get(l);
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ 5. levels 4 and 5 of MAKflow
