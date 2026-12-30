@@ -21,10 +21,15 @@ The installation has been tested in the bash shell on Linux and Mac OS.
 ```
 MAK_build/MAK.jar
 ```
-or build it from scratch
+or build it from the sources of this checkout. This needs a JDK, version 9 or later, and the JRI.jar file of the R package rJava (see the next two steps):
 ```
-cd MAK_build/
-source antbuild_git.sh
+bash MAK_build/build.sh path/to/JRI/JRI.jar path/to/new/directory
+```
+The directory must be outside the checkout. It then holds the new MAK.jar.
+
+MAK.jar and DataMining_R/Miner.R must come from the same version of this repo: do not use a MAK.jar with the Miner.R of another version. This command shows the commit that a MAK.jar was built from:
+```
+unzip -p MAK_build/MAK.jar META-INF/MANIFEST.MF
 ```
 - Install R package dependencies with these R commands on the R command line:
 ```
