@@ -58,7 +58,7 @@ def smoothed(path):
 def run_of(path):
     """the directory of the run: the one that holds the level directory of the file, or else its own"""
     parts = os.path.dirname(path).split(os.sep)
-    level = [i for i, x in enumerate(parts) if re.match(r'level\d', x)]
+    level = [i for i, x in enumerate(parts) if re.match(r'level\d+\.\d', x)]
     return os.sep.join(parts[:level[-1]] if level else parts)
 
 
@@ -150,7 +150,7 @@ def compare(raw, full, one_row):
         return 'SHIFTED', note + ', moved by %.4g' % -abs(low)
     if fits[2]:
         return 'NOT SHIFTED BACK', note + ', moved by %.4g' % -low
-    if None in fits:
+    if fits[0] is None:
         return '-', 'not compared: several values lie so near the lowest one that their digits do not tell; ' + note
     return 'WRONG FIT', note
 

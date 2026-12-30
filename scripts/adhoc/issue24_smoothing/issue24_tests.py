@@ -745,6 +745,17 @@ def checker():
         write(d + '/P_MEAN_median_full.txt', ''.join('\t'.join('%.10g' % (small(e, g) + (1e-9 if e == g == 3 else wrong * (1 + g % 2))) for g in four) + '\n' for e in four))
         code, out = checked(d)
         check('checker one value at the lowest average', '%s: that cell does not cover for them' % n, None if code == 1 and 'WRONG FIT' in out else 'status %d: %s' % (code, out[-300:]))
+    d = os.path.join(WORK, 'check', 'only-zeros')
+    write(d + '/P_MEAN_median_raw.txt', table(small, four, four))
+    write(d + '/P_MEAN_median_full.txt', '0\t0\t0\t0\n' * 4)
+    code, out = checked(d)
+    check('checker zeros for negative averages', 'it is certain that the table is not ok, so it is damaged, although not every kind of damage can be told', None if code == 1 and 'WRONG FIT' in out else 'status %d: %s' % (code, out[-300:]))
+    # each of these directories holds both kinds of tables, so it is a run; the one above them only has the name of a level
+    above = os.path.join(WORK, 'check', 'level3')
+    for n, source in (('a', good), ('b', results['noise-reference'])):
+        shutil.copytree(source.dir, os.path.join(above, n))
+    code, out = checked(above)
+    check('checker two runs below a directory named level3', 'each smoothed table is compared with the averaged table beside it', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
     for n in ('signed-in-log', 'vector-negative'):
         code, out = checked(results[n].dir)
         check('checker negative tables in log, ' + n, 'good fits are ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
