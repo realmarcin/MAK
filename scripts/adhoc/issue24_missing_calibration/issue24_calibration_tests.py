@@ -238,7 +238,7 @@ def components():
             check(new.status == 0 and len(new.scores) == 2 and all(numbers(s[1])[slot] == numbers(s[2])[slot] != 0 for s in new.scores),
                   n + ' nonull without a table: scored, raw; master asks for a table of it and ends', seen(new) + ' ' + str(new.scores))
             q = probe(n + '-nonull-with-tables', 'ref', nonull, lambda d, n=n: tables(d, [n]), [B43])
-            print('OBSERVED master, %s without a table: %s; with its tables: %s' % (nonull, seen(ref), 'calibrated %s, raw %s, now both %s' % (numbers(q.scores[0][1])[slot], numbers(q.scores[0][2])[slot], numbers(new.scores[0][1])[slot]) if q.scores else seen(q)))
+            print('OBSERVED master, %s without a table: %s; with its tables: %s' % (nonull, seen(ref), 'calibrated %s, raw %s, now both %s' % (numbers(q.scores[0][1])[slot], numbers(q.scores[0][2])[slot], numbers(new.scores[0][1])[slot]) if q.scores and new.scores else seen(q)))
         if n not in UNSCORED:
             r = done[n, 'nonull with tables']
             check(r.status == 0 and len(r.scores) == 2 and r.scores == new.scores, n + ' nonull with its tables given: the same raw scores', seen(r) + ' ' + str(r.scores))
