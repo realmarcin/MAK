@@ -2,7 +2,9 @@
 # Date: 2026-12-30
 # Issue: realmarcin/MAK #24 (a calibration that is required and missing stops the score), #169 (one
 #        method sets the null table paths of levels 7 and 15 of MAKflow), #171 (the mean setting of
-#        MinerFast), #172 (the tables of ScoreMergedPairs), #173 (three small failures).
+#        MinerFast), #172 (the tables of ScoreMergedPairs), #173 (three small failures), #176 (a
+#        parameter file that cannot be read), #177 (the tools load the tables of their own
+#        criterion only), #178 (TF, feature and interaction tables), #180 (small things).
 # Purpose: The tests that issue24_calibration_run_tests.sh starts. Every case is a run of a MAK
 #          class in a JVM of its own, with real R and the Miner.R under test. The runs that must
 #          not change are made with the reference jar and its Miner.R as well.
@@ -293,8 +295,8 @@ def joined():
         r = probe('binary-' + crit, 'new', crit, lambda d: {}, [B43])
         check(loading(r, comp, crit, key, '(not given)'), crit + ' without a table is refused with status 1' + ('' if crit == 'Binary' else ' and asks for the table of Binary (issue 174)'), seen(r))
     # TF, features and interactions
-    for crit, comp, key, data in (('MSECnonull_KENDALLCnonull_FEMCnonull', 'MAXTF', 'MEANTF_PATH', {'TFTARGETMAP_PATH': 'tf_map.txt'}), ('featnonull', 'feat', 'MEANFEAT_PATH', {'FEAT_DATA_PATH': 'feat_main.txt'}),
-                                  ('internonull', 'inter', 'MEANINTERACT_PATH', {'INTERACT_DATA_PATH': 'feat_main.txt'})):  # the reader takes the two paths only together
+    for crit, comp, key, data in (('MSECnonull_KENDALLCnonull_FEMCnonull', 'MAXTF', 'MEANTF_PATH', {'TFTARGETMAP_PATH': 'tf_map.txt'}), ('feat', 'feat', 'MEANFEAT_PATH', {'FEAT_DATA_PATH': 'feat_main.txt'}),
+                                  ('inter', 'inter', 'MEANINTERACT_PATH', {'INTERACT_DATA_PATH': 'feat_main.txt'})):
         name = 'other-' + comp
         ed = tuple((k + ' =  #', k + ' = %s #' % os.path.join(F11, v)) for k, v in data.items())
         r = probe(name, 'new', crit, lambda d: {k: os.path.join(d, 'no-such-file.txt') for k in (key, key.replace('MEAN', 'SD'))}, [B43], edits=ed)
@@ -332,7 +334,7 @@ def labels():
 
 def files(d):
     """What a run left in its directory, besides what the test put there."""
-    given = ('params.txt', 'stdout.log', 'stderr.log', 'blocks_trajectory.txt', 'blocks_pairs.txt', 'overlap_pairs.txt')
+    given = ('params.txt', 'stdout.log', 'stderr.log', 'blocks_trajectory.txt', 'blocks_pairs.txt', 'overlap_pairs.txt', 'blocks_groups.txt', 'tree_levels.txt')
     return sorted(f for f in os.listdir(d) if f not in given and not f.endswith('_PATH.txt'))
 
 
@@ -538,6 +540,140 @@ def makflow():
             check(r.status == 0 and not r.failures and any(f.endswith('_toplist.txt') for f in files(d)), '%s: the miner ends its search with the parameter file of level %d' % (l, k), seen(r) + str(files(d)))
 
 
+# TF, features and interactions: the word in the path names, the data, a criterion that is calibrated
+# with the table and nothing else, and one that is nonull. A TF map makes every criterion score TF, so
+# TF has no nonull criterion.
+OTHER = {'TF': ('TFTARGETMAP_PATH', 'tf_map.txt', 'MSECnonull_KENDALLCnonull_FEMCnonull', None), 'feat': ('FEAT_DATA_PATH', 'feat_main.txt', 'feat', 'featnonull'),
+         'inter': ('INTERACT_DATA_PATH', 'feat_main.txt', 'inter', 'internonull')}
+
+
+def keys_of(word):
+    return tuple('%s%s_PATH' % (k, {'inter': 'INTERACT'}.get(word, word.upper())) for k in ('MEAN', 'SD'))
+
+
+def columns(directory, word, cells=None):
+    """Good tables with one column, a line for each number of genes from 2 to 10; cells: {(0 or 1, genes): text}"""
+    return {key: write(os.path.join(directory, key + '.txt'), ''.join((cells or {}).get((which, g), '%.4f' % (start + step * g)) + '\n' for g in range(2, 11)))
+            for which, (key, start, step) in enumerate(zip(keys_of(word), (0.40, 0.10), (0.01, 0.004)))}
+
+
+def with_data(*words):
+    return tuple((OTHER[w][0] + ' =  #', OTHER[w][0] + ' = %s #' % os.path.join(F11, OTHER[w][1])) for w in words)
+
+
+def unread(r, reason):
+    left = [f for f in files(r.dir) if 'failed' not in f]
+    return r.status == 1 and len(r.failures) == 1 and 'stage=reading the parameter file; ' in r.failure and reason in r.failure and not r.scores and not left
+
+
+def round_one():
+    MINER, FAST, ARGS = 'DataMining.RunMiner', 'Issue54FastRun', ['-param', 'params.txt', '-debug', '0']
+    three, four = ['MSEC', 'KENDALLC', 'FEMC'], ['MSER', 'MSEC', 'KENDALLC', 'FEMC']
+    top = lambda r: {f: t for f, t in outputs(r.dir).items() if 'failed' not in f}
+    lower = (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = s '),)
+
+    print('== 9. A parameter file that cannot be read, and data without null tables (issue 176) ==')
+    # In its upper-case stages master's MinerFast adds a raw mean (issue 171), so it is compared over the lower-case one
+    for name, main in (('Miner', MINER), ('MinerFast', FAST)):
+        s = with_data('feat') + (lower if name == 'MinerFast' else ())
+        a = tool('feat-nonull-no-table-' + name, 'new', 'featnonull', lambda d: tables(d, four), main, ARGS, (), 'featnonull', s)
+        b = tool('feat-nonull-table-' + name, 'ref', 'featnonull', lambda d: dict(tables(d, four), **columns(d, 'feat')), main, ARGS, (), 'featnonull', s)
+        check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), name + ': featnonull with a feature matrix and no feature table makes the search that master makes with a table', seen(a) + str(files(a.dir)) + seen(b))
+        for q, s in (('s', lower), ('sS', ()))[:1 if name == 'MinerFast' else 2]:
+            a = tool('unused-%s-%d%s' % (q.lower(), len(q), name), 'new', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', s + with_data('feat', 'inter'))
+            b = tool('unused-%s-%d%s' % (q.lower(), len(q), name), 'ref', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', s)
+            check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), '%s, stages %s: feature and interaction data without tables change nothing for a criterion without them' % (name, q), seen(a) + seen(b))
+    for word, crit in (('feat', 'MSEC_KENDALLC_FEMC_feat'), ('feat', 'feat'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF'), ('TF', 'MAXTF'), ('TF', 'MSEC_KENDALLC_FEMC'), ('inter', 'inter'), ('inter', 'MSEC_FEMC_inter')):
+        for which, key in enumerate(keys_of(word)):
+            r = tool('no-table-%s-%s-%d' % (word, crit, which), 'new', crit, lambda d: without(dict(tables(d, four), **columns(d, word)), key), MINER, ARGS, (), 'MSECnonull', with_data(word) + lower)
+            check(loading(r, word, crit, key, '(not given)') and not top(r), '%s with %s data and without %s: status 1, component, criterion and path, no result' % (crit, word, key), seen(r) + str(files(r.dir)))
+    r = probe('internonull-no-table', 'new', 'internonull', lambda d: {}, [], edits=with_data('inter'))
+    check(r.status == 0 and 'READY' in r.out, 'internonull with interaction data and no table: the run starts', seen(r))
+    r = tool('pre-feat', 'new', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three), MINER, ARGS, (), 'feat', with_data('feat'))
+    check(r.status == 1 and 'the null table of feat for the preliminary criterion feat cannot be loaded: MEANFEAT_PATH = (not given)' in r.failure and not top(r), 'a preliminary criterion that is calibrated with the feature table: refused in the same way', seen(r))
+    SB = ('DataMining.util.ScoreBlocks', ['-bic', 'blocks_trajectory.txt', '-param', 'params.txt', '-crits', 'KENDALLC'], ('blocks_trajectory.txt',))
+    LM = ('DataMining.ListMergeMembers', ['-dir', 'blocks_groups.txt', '-crit', 'FEMC', '-param', 'params.txt', '-out', 'merged.txt'], ('blocks_groups.txt',))
+    for name, (main, args, inputs) in (('RunMiner', (MINER, ARGS, ())), ('MinerFast', (FAST, ARGS, ())), ('ScoreBlocks', SB), ('ListMergeMembers', LM)):
+        r = tool('number-' + name, 'new', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, four), main, args, inputs, 'MSECnonull', (('IMAX = 10 ', 'IMAX = ten '),) + (lower if name != 'MinerFast' else ()))
+        check(unread(r, 'line 24, IMAX = ten ') and 'For input string: "ten"' in r.failure and 'Failed to load parameter file, exiting.' in r.out,
+              name + ' with a number that cannot be read: status 1, one message with the line, no result', seen(r) + str(files(r.dir)))
+    r = tool('percent', 'new', 'MSEC_KENDALLC_FEMC', lambda d: dict(tables(d, four), PERCENT_ALLOWED_MISSING_IN_BLOCK='some'), MINER, ARGS, (), 'MSECnonull')
+    check(unread(r, 'PERCENT_ALLOWED_MISSING_IN_BLOCK = some'), 'the same for a number whose default was used without a stop', seen(r))
+    for word in OTHER:
+        r = tool('no-data-' + word, 'new', 'MSEC_KENDALLC_FEMC', lambda d: dict(tables(d, four), **columns(d, word)), MINER, ARGS, (), 'MSECnonull')
+        check(unread(r, 'null tables of %s are given, and no data: %s = (not given)' % (word, OTHER[word][0])), 'tables of %s without the data: status 1 and the name that is missing' % word, seen(r))
+    for name, (main, args, inputs) in (('RunMiner', (MINER, ARGS, ())), ('ScoreBlocks', SB)):
+        d = fresh('no-file-' + name)
+        for f in inputs:
+            shutil.copy(os.path.join(F56, f), d)
+        r = java(d, JARS['new'][0], [main] + args)
+        check(r.status == 1 and not files(d), name + ' without the parameter file: status 1, no result', seen(r))
+
+    print('== 10. The tools load the tables of their own criterion only (issue 177) ==')
+    PAIRS = ('DataMining.util.ScoreMergedPairs', ['overlap_pairs.txt', 'blocks_pairs.txt', os.path.join(F11, 'expr_main.txt'), 'params.txt'], ('overlap_pairs.txt', 'blocks_pairs.txt'))
+    PRE = ('DataMining.ListMergeMembersPreComputed',) + LM[1:]
+    TREE = ('DataMining.TreeMergeMembers', ['tree_levels.txt', 'blocks_groups.txt', 'treeout', 'FEMC', 'params.txt', '0.001'], ('tree_levels.txt', 'blocks_groups.txt'))
+    # name: how it is started, its own criterion and components, whether it ends by itself
+    tools = {'ScoreBlocks': (SB, 'KENDALLC', ['KENDALLC'], True), 'ScoreMergedPairs': (PAIRS, 'MSEC_KENDALLC_FEMC', three, False), 'ListMergeMembers': (LM, 'FEMC', ['FEMC'], True),
+             'ListMergeMembersPreComputed': (PRE, 'FEMC', ['FEMC'], True), 'TreeMergeMembers': (TREE, 'FEMC', ['FEMC'], False)}
+    CASES = (('own', None, None, ()), ('other', 'MSER', 'MSECnonull', ()), ('other-pre', 'MSECnonull', 'MSER', ()), ('tf', 'MSECnonull', 'MSECnonull', with_data('TF')),
+             ('mean', 'MSECnonull', 'MSECnonull', (('USE_MEAN = false ', 'USE_MEAN = true '),)))
+    jobs = {}
+    for name, ((main, args, inputs), own, parts, ends) in tools.items():
+        for side in ('new', 'ref'):
+            for what, crit, pre, edits in CASES:
+                jobs[name, what, side] = POOL.submit(tool, '%s-%s' % (name, what), side, crit or own, lambda d, parts=parts: tables(d, parts), main, args, inputs, pre or own, edits, 150 if ends else 25)
+        jobs[name, 'none', 'new'] = POOL.submit(tool, name + '-none', 'new', 'MSER', lambda d: tables(d, ['MSER']), main, args, inputs, 'MSER', (), 150 if ends else 25)
+    for name, (_, own, parts, ends) in tools.items():
+        good = jobs[name, 'own', 'ref'].result()
+        ended = 0 if ends else 'stopped by the test'
+        check(good.status == ended and top(good), name + ': master with a parameter file for its own criterion gives results to compare with', seen(good) + str(files(good.dir)))
+        for what, crit, pre, _ in CASES:
+            r = jobs[name, what, 'new'].result()
+            check(r.status == ended and not r.failures and top(r) == top(good), '%s, criterion %s and preliminary criterion %s in the file%s: the results of its own criterion, as on master' % (
+                name, crit or own, pre or own, {'tf': ', with a TF map and no TF table', 'mean': ', USE_MEAN true and no table of the mean'}.get(what, '')), seen(r) + str(files(r.dir)))
+            if what != 'own':
+                q = jobs[name, what, 'ref'].result()
+                print('OBSERVED master, %s, %s: status %s, %s' % (name, what, q.status, 'the same results' if top(q) == top(good) else 'other results' if top(q) else 'no results'))
+        r = jobs[name, 'none', 'new'].result()
+        check(loading(r, parts[0], own, C[parts[0]][2], '(not given)') and not top(r), name + ' without the table of its own criterion, and with that of the file: status 1, and the message names its own', seen(r) + str(files(r.dir)))
+
+    print('== 11. TF, feature and interaction tables (issue 178) ==')
+    for word, (_, _, crit, nonull) in OTHER.items():
+        mean, sd = keys_of(word)
+        for what, make in (('gone', lambda d: os.path.join(d, 'no-such-file.txt')), ('without a number', lambda d: write(os.path.join(d, 'garbage.txt'), 'no\nnumber\n')), ('a directory', lambda d: d)):
+            for key in (mean, sd):
+                r = probe('%s-%s-%s' % (word, what.replace(' ', '-'), key), 'new', crit, lambda d: dict(columns(d, word), **{key: make(d)}), [B43], edits=with_data(word))
+                check(loading(r, word, crit, key, make(r.dir)), '%s: %s %s is refused at the start' % (word, key, what), seen(r))
+            if nonull:
+                r = probe('%s-nonull-%s' % (word, what.replace(' ', '-')), 'new', nonull, lambda d: dict(columns(d, word), **{mean: make(d), sd: make(d)}), [], edits=with_data(word))
+                check(r.status == 0 and 'READY' in r.out, '%s: tables %s do not stop the start' % (nonull, what), seen(r))
+                r = probe('%s-unused-%s' % (word, what.replace(' ', '-')), 'new', 'FEMC', lambda d: dict(tables(d, ['FEMC']), **{mean: make(d), sd: make(d)}), [B43], edits=with_data(word))
+                check(r.status == 0 and len(r.scores) == 1, '%s: tables %s do not stop a criterion that does not use them' % (word, what), seen(r))
+        for what, which, cell in (('NaN median', 0, 'NaN'), ('no median', 0, 'NA'), ('NaN scale', 1, 'NaN'), ('infinite scale', 1, 'Infinity'), ('zero scale', 1, '0'), ('negative scale', 1, '-0.1')):
+            r = probe('%s-cell-%s' % (word, what.replace(' ', '-')), 'new', crit, lambda d: columns(d, word, {(which, 5): cell}), [B53], edits=with_data(word))
+            check(r.status == 1 and not r.scores and re.search(r'no calibration for %s in the criterion %s at 5 genes: ' % (word, crit), r.failure) and 'covers 2 to 10 genes' in r.failure and WAY_OUT in r.failure,
+                  '%s, %s: the message names the component, the number of genes and the range' % (word, what), seen(r))
+    for word, crit in (('feat', 'feat'), ('feat', 'MSEC_KENDALLC_FEMC_feat'), ('TF', 'MAXTF'), ('TF', 'MSEC_KENDALLC_FEMC'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF')):
+        good = lambda d: dict(tables(d, four), **columns(d, word))
+        for name, main in (('Miner', MINER), ('MinerFast', FAST)):
+            a, b = (tool('complete-%s-%s-%s' % (word, crit, name), s, crit, good, main, ARGS, (), crit, with_data(word) + (lower if name == 'MinerFast' else ())) for s in ('new', 'ref'))
+            check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), '%s, %s with %s data and complete tables: the search of master' % (name, crit, word), seen(a) + seen(b))
+        r = tool('hole-%s-%s' % (word, crit), 'new', crit, lambda d: dict(tables(d, four), **columns(d, word, {(1, g): '0' for g in (3, 5, 6)})), MINER, ARGS, (), crit, with_data(word))
+        check(r.status == 1 and len(r.failures) == 1 and 'no calibration for %s in the criterion %s at ' % (word, crit) in r.failure and not top(r), '%s with %s data: a search that meets a scale of zero ends with the calibration message and no result' % (crit, word), seen(r) + str(files(r.dir)))
+
+    print('== 12. Small things (issue 180) ==')
+    for what, crit in (('nonull', 'MSECnonull'), ('calibrated', 'MSEC')):
+        d = fresh('locked-' + what)
+        parameters(d, 'new', crit, tables(d, ['MSEC'], {('MSEC', 1): {(5, 3): '0'}}))
+        r = java(d, JARS['new'][0], ['Issue24Probe', d + '/params.txt', B43, B53], ['-Dissue24.criterion=full', '-Dissue24.lock=nullMSEData'])
+        check(r.status == 1 and len(r.scores) == 1 and 'reason=could not clear nullMSEData in R; ' in r.failure, 'R cannot clear the pair of the block before, %s criterion: the score stops' % what, seen(r))
+    for name, main in (('Miner', MINER), ('MinerFast', FAST)):
+        for crit, need, pre in (('MEDCMEANnonull', [], 'MSECnonull'), ('MEDCMEAN', ['MEDCMEAN'], 'MSECnonull'), ('MEDRMEAN', ['MEDRMEAN'], 'MSERnonull')):
+            a, b = (tool('mean-%s-%s' % (crit, name), s, crit, lambda d: tables(d, need), main, ARGS, (), pre, (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = sSBNM '),)) for s in ('new', 'ref'))
+            check(a.status == 0 and a.status == b.status and top(a) == top(b), '%s: %s with the preliminary criterion %s, which has no mean: the search of master' % (name, crit, pre), seen(a) + str(files(a.dir)) + seen(b) + str(files(b.dir)))
+
+
 def main():
     global LABELS
     r = java(fresh('names'), JARS['new'][0], ['Issue24Labels'])
@@ -549,6 +685,7 @@ def main():
     labels()
     miners()
     makflow()
+    round_one()
     print('ISSUE24 CALIBRATION TOTAL pass=%d fail=%d' % (passed, failed), flush=True)
     return 1 if failed else 0
 
