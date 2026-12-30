@@ -301,6 +301,8 @@ public class ScoreMergedPairs extends Program {
 
         rmb.orig_prm.crit = criterion;
 
+        //the tables of this criterion, which the parameter file may have for another one
+        rmb.irv.onv = new ObtainNullValues(rmb.irv.Rengine, rmb.orig_prm, debug);
     }
 
     /**
