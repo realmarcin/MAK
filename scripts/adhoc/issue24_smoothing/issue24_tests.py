@@ -303,6 +303,7 @@ def smoothing():
     for name in NAMES:
         job('name-' + name, good, prefix=name + '_nulls_')
     job('name-plain', good)
+    job('name-signed', dict(good, MSER_median=table(SIGNED)), prefix=NAMES[3] + '_nulls_')
     # what else lies in the directory is not of this prefix and is left alone
     job('name-others', dict(good, **{'x_MSER_median': good['MSER_median'], 'MSER_mean': good['MSER_median']}))
     # a write that is cut off: R says nothing, or an error. The last one leaves every value but the end of the last.
@@ -345,6 +346,7 @@ def smoothing():
         q, p = r['name-' + name], r['name-plain']
         check('smooth the data name ' + name, 'status 0, and the tables of both kinds are smoothed to the bytes they have under another name', p.good({'MSER_median': MEDIAN, 'FEAT_median': MEDIAN}) or q.as_reference(p))
         check('smooth the data name ' + name, 'nothing else is written', None if len(q.written()) == len(good) else q.written())
+    check('smooth the data name %s, negative medians' % NAMES[3], 'a median table is not taken for a 0.5IQR table for its data name: status 0', r['name-signed'].good({'MSER_median': SIGNED, 'MSER_0.5IQR': SPREAD}))
     q = r['name-others']
     check('smooth other names in the directory', 'a table of a longer prefix and one that is no median and no 0.5IQR are not smoothed', q.good({'MSER_median': MEDIAN}) or (None if len(q.written()) == len(good) else q.written()))
     for n in CUTS:
@@ -367,6 +369,8 @@ def smoothing():
     check('smooth a good call and then a failing one', 'the same with one prefix: what a finished smoothing has written is not removed by the next', None if left == ['P_FEAT_median', 'P_MSER_median'] else 'left: %s' % left)
     left = calls('calls-in-turns', {'P_MSER_median': m, 'P_FEAT_median': v, 'Q_MSER_median': m, 'Q_FEAT_median': v}, one_('P_'), one_('Q_'), zeros_('P'), two_('Q_'), two_('P_'))
     check('smooth two prefixes in turns', 'the second call of the first prefix fails: its one-row table is removed too, and those of the other prefix stay', None if left == ['Q_FEAT_median', 'Q_MSER_median'] else 'left: %s' % left)
+    left = calls('calls-both-open', {'P_MSER_median': m, 'P_FEAT_median': v, 'Q_MSER_median': m, 'Q_FEAT_median': v}, one_('P_'), one_('Q_'), zeros_('P'), two_('P_'))
+    check('smooth two prefixes in turns', 'the first prefix fails while the other is not finished: only its own table is removed', None if left == ['Q_FEAT_median'] else 'left: %s' % left)
     full_volume(good)
     # one session in two directories: the second stops, and the tables of the first are none of its business
     two = os.path.join(WORK, 'smooth', 'two-directories')
