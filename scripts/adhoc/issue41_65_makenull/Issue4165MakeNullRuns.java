@@ -113,6 +113,9 @@ public class Issue4165MakeNullRuns {
         for (String c : new String[]{"EUCR", "EUCC"}) SLOT.put(c, 5);
         for (String c : new String[]{"SPEARMAN", "SPEARMANR", "SPEARMANC"}) SLOT.put(c, 6);
         SLOT.put("inter", 7);
+        //the methods file gives zero in every slot for a Binary criterion (issue 103), and the
+        //value is the sum of the slots, so its values are compared with one of the zeros
+        SLOT.put("BinaryR", 0);
     }
 
     static int pass = 0, fail = 0;
@@ -525,8 +528,9 @@ public class Issue4165MakeNullRuns {
         redrawOnce(nanC, cleanC, "undefined");
         observeOutcome(nanC);
 
-        //a mean-only criterion in first position is combined by a sum without weights, which skips a NaN
-        final Run nanMean = run(new Spec("nan-once-unweighted-sum", "MEAN").inject("nan", "blocks:7").slot(1));
+        //MEAN first in an unchunked run. Its value was a sum without weights until issue 148; it
+        //is weighted now, as on the chunked path. The plain sum is tested with BinaryR below.
+        final Run nanMean = run(new Spec("nan-once-unchunked-MEAN", "MEAN").inject("nan", "blocks:7").slot(1));
         redrawOnce(nanMean, cleanMean, "undefined");
 
         final Run again = run(new Spec("error-once-unchunked-again", "MSER").inject("error", "blocks:7"));
@@ -795,10 +799,21 @@ public class Issue4165MakeNullRuns {
                 "the component feat is undefined (NaN), and the cell has had its 20 redraws", null, "*", null);
         reportIs(featOneChunked, "failed", new String[]{"!feat\t1\t6\t0\t20\tnone"});
 
-        //With the plain sum every slot is tested. MEAN in first position of an unchunked run is
-        //combined by the plain sum; the NaN is in the slot of another component.
-        final Run plain = run(new Spec("nan-in-another-slot-of-the-plain-sum", "MEAN").inject("nan", "blocks:7").slot(2));
-        redrawOnce(plain, cleanMean, "undefined", "expr_MSE", "NaN");
+        //With the plain sum every slot is tested, also the TF slot, which a weighted value of an
+        //expression criterion does not read. BinaryR is combined by the plain sum on both paths.
+        final Run cleanBinaryU = run(new Spec("clean-unchunked-BinaryR", "BinaryR"));
+        cleanUnchunked(cleanBinaryU);
+        final Run plain = run(new Spec("nan-in-the-mean-slot-of-the-plain-sum", "BinaryR").inject("nan", "blocks:7").slot(1));
+        redrawOnce(plain, cleanBinaryU, "undefined", "expr_MEAN", "NaN");
+        final Run plainTF = run(new Spec("nan-in-the-TF-slot-of-the-plain-sum", "BinaryR").inject("nan", "blocks:7").slot(10));
+        redrawOnce(plainTF, cleanBinaryU, "undefined", "minTF", "NaN");
+        final Run plainTFChunked = run(new Spec("nan-in-the-TF-slot-of-the-plain-sum-chunked", "BinaryR").chunked().inject("nan", "blocks:7").slot(10));
+        redrawOnce(plainTFChunked, cleanBinary, "undefined", "minTF", "NaN");
+
+        //The weighted value of MEAN, first in an unchunked run, sums the seven expression slots,
+        //so a NaN in the slot of another component makes it undefined too.
+        final Run weightedMean = run(new Spec("nan-in-another-slot-of-the-weighted-sum-MEAN", "MEAN").inject("nan", "blocks:7").slot(2));
+        redrawOnce(weightedMean, cleanMean, "undefined", "expr_MSE", "NaN");
 
         //The weighted value of MSER sums the seven expression slots, whatever its mask says.
         final Run weighted = run(new Spec("nan-in-another-slot-of-the-weighted-sum", "MSER").inject("nan", "blocks:7").slot(3));
@@ -1496,8 +1511,21 @@ public class Issue4165MakeNullRuns {
         return String.format(java.util.Locale.ROOT, "%.4f", (double) redraws / (double) (nsamp + redraws));
     }
 
+    /*The lines of the report with the settings of the run (issue 149), between the criteria
+    that were passed by and the column names. The tests of that issue check their values.*/
+    static final java.util.regex.Pattern SETTINGS = java.util.regex.Pattern.compile("table_form\t1\ncriteria\t[^\t\n]+\ngene_sizes\t[0-9]+(,[0-9]+)*\nexperiment_sizes\t[0-9]+(,[0-9]+)*\n"
+            + "abs\t[01],[01],[01]\nfrxnsign\t(true|false)\npath\t(un)?chunked\n(sha256_-(source|intxt|inR|infeat|inTF|genes)\t[0-9a-f]{64}\n){3,6}");
+
+    /*The lines of a report without those of the settings; null when it does not have them, in
+    their order and in their place.*/
+    static String[] withoutSettings(String text) {
+        int start = text.indexOf("\ntable_form\t") + 1, end = text.indexOf("\n" + HEADER + "\n") + 1;
+        if (start == 0 || end < start || !SETTINGS.matcher(text.substring(start, end)).matches()) return null;
+        return (text.substring(0, start) + text.substring(end)).split("\n");
+    }
+
     /*The report: the outcome, the samples for a cell, the criteria that were passed by, the
-    column names, and exactly the given rows. A row is given without its share of dropped
+    settings of the run, the column names, and exactly the given rows. A row is given without its share of dropped
     draws, which is worked out here from its two counts and the samples of the run and is
     expected before the last column. A row given with ! in front is that of the cell in which
     a failed run stopped sampling, where the report says incomplete (issue 122). A row that has a * holds R's error text there: it starts
@@ -1518,8 +1546,8 @@ public class Issue4165MakeNullRuns {
                 if (r.wrote() == null) return "no report, or more than one, in the _out directory: " + r.filesIn("tables_out");
                 String text = read(r.wrote());
                 if (!text.endsWith("\n")) return "the last line is not ended";
-                String[] lines = text.split("\n");
-                if (lines.length != rows.length + 4) return text;
+                String[] lines = withoutSettings(text);
+                if (lines == null || lines.length != rows.length + 4) return text;
                 if (!lines[0].equals("outcome\t" + outcome) || !lines[1].equals("samples_per_cell\t" + r.nsamp) ||
                         !lines[2].equals("criteria_passed_by\t" + passedBy) || !lines[3].equals(HEADER)) return text;
                 for (int a = 0; a < rows.length; a++) {

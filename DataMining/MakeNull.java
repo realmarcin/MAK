@@ -173,9 +173,25 @@ public class MakeNull extends Program {
 
     boolean[] neednull;
 
-    /*The most redraws one table cell may need. A cell is one criterion at one gene size and
-    one experiment size. The next redraw a cell needs ends the run.*/
-    final static int MAX_REDRAWS_PER_CELL = 20;
+    /*The number of the form of the tables, which the redraw report records and InterPolateNulls
+    compares. It is raised by one when what a table holds changes: its layout, or the rule of
+    a score. Tables of two forms are never averaged together.*/
+    final static int TABLE_FORM = 1;
+    /*The names of the settings in the redraw report. The digest of an input file has the name
+    INPUT_DIGEST and the option after it.*/
+    final static String FORM_LINE = "table_form", SAMPLES_LINE = "samples_per_cell", CRITERIA_LINE = "criteria",
+            GENES_LINE = "gene_sizes", EXPS_LINE = "experiment_sizes", ABS_LINE = "abs", FRXNSIGN_LINE = "frxnsign",
+            PATH_LINE = "path", INPUT_DIGEST = "sha256_";
+    /*The options that name an input file, in the order they are checked.*/
+    final static String[] INPUT_OPTIONS = {"-source", "-intxt", "-inR", "-infeat", "-inTF", "-genes"};
+    /*The redraws a table cell may have at least, whatever its number of samples. A cell is one
+    criterion at one gene size and one experiment size. The limit of a cell is the larger of
+    this and the number of samples (redrawLimit); a cell in which no sample has a score yet
+    has this limit alone. The next redraw a cell needs ends the run.*/
+    final static int MIN_REDRAW_LIMIT = 20;
+    /*Whether the value of a sample is weighted: always, for every criterion, as in the miners.
+    The mask that goes with it is that of valueMask.*/
+    final static boolean WEIGH_VALUE = true;
     /*The longest file name, in bytes, that the common file systems take.*/
     final static int MAX_FILE_NAME = 255;
     /*The two reasons for a redraw: R raised an error for the block, or its score is undefined.*/
@@ -221,6 +237,8 @@ public class MakeNull extends Program {
     ArrayList passedBy = new ArrayList();
     /*The labels as -crits gave them. AssignCrit shortens some.*/
     String[] givenLabels;
+    /*For each input file that was given: the option and the SHA-256 digest of its content.*/
+    LinkedHashMap<String, String> inputDigests = new LinkedHashMap<String, String>();
 
 
     /**
@@ -408,14 +426,14 @@ public class MakeNull extends Program {
     }
 
     /**
-     * The redraw report of the run. Four lines head it: the outcome; the number of samples for
-     * a cell; the criteria that were passed by because their label holds nonull, separated by
-     * commas, or none; and the column names. Then one row for each table cell that had a
-     * redraw, with the criterion, the gene size, the experiment size, the redraws after a block
+     * The redraw report of the run. It is headed by the outcome; the number of samples for a
+     * cell; the criteria that were passed by because their label holds nonull, separated by
+     * commas, or none; the settings of the run (settingsText); and the column names. Then one
+     * row for each table cell that had a redraw, with the criterion, the gene size, the experiment size, the redraws after a block
      * failure, the redraws after an undefined score, the share of the draws of the cell that
      * were dropped, and the first R error text of the cell: that of a block of the cell that R
      * raised an error for, or that of the failure that ended the run in the cell
-     * (recordFailureError). A run with no redraw has the four first lines.
+     * (recordFailureError). A run with no redraw has no row.
      * <p/>
      * The share is the redraws of the row over the samples for a cell plus those redraws: every
      * redraw is one dropped draw, and a cell is complete when it has its samples. It has four
@@ -430,11 +448,12 @@ public class MakeNull extends Program {
     private String reportText(String outcome) {
         StringBuffer text = new StringBuffer();
         text.append("outcome\t" + outcome + "\n");
-        text.append("samples_per_cell\t" + num_samples + "\n");
+        text.append(SAMPLES_LINE + "\t" + num_samples + "\n");
         String passed = "";
         for (int a = 0; a < passedBy.size(); a++)
             passed += (a == 0 ? "" : ",") + passedBy.get(a);
         text.append("criteria_passed_by\t" + (passedBy.size() == 0 ? "none" : passed) + "\n");
+        text.append(settingsText());
         text.append("criterion\tgenes\texperiments\tredraws_block_failure\tredraws_undefined\tshare_dropped\tfirst_R_error\n");
         for (int a = 0; a < redrawCells.size(); a++) {
             String cell = (String) redrawCells.get(a);
@@ -451,6 +470,40 @@ public class MakeNull extends Program {
                     "\t" + share + "\t" + (rerror == null ? "none" : rerror) + "\n");
         }
         return text.toString();
+    }
+
+    /**
+     * The settings of the run, for its report: what decides which values its tables hold, apart
+     * from the number of samples and the seed. InterPolateNulls averages the tables of tasks
+     * only when these agree. One line each, a name, a tab and the value:
+     * - table_form: TABLE_FORM;
+     * - criteria: the criteria of the run, separated by commas, by the labels its tables are
+     * named with. AssignCrit takes MAXTF out of a label that joins it to another criterion, so
+     * the table of MSERMAXTF is named MSER: such a label has the one given after it in brackets;
+     * - gene_sizes and experiment_sizes: the sizes the run used, which are those that head its
+     * tables, and not the text of the options;
+     * - abs: the three values that are used, separated by commas; frxnsign: true or false;
+     * - path: chunked or unchunked. It is recorded only: both draw from one distribution;
+     * - sha256_ and an option: the digest of the content of the file that option gave, for each
+     * input file. There is no path and no file name in the report.
+     *
+     * @return the lines
+     */
+    private String settingsText() {
+        String criteria = "";
+        for (int a = 0; a < SELECT_CRIT_LABELS.length; a++)
+            criteria += (a == 0 ? "" : ",") + SELECT_CRIT_LABELS[a] +
+                    (givenLabels[a].equals(SELECT_CRIT_LABELS[a]) ? "" : "(" + givenLabels[a] + ")");
+        String text = FORM_LINE + "\t" + TABLE_FORM + "\n" +
+                CRITERIA_LINE + "\t" + criteria + "\n" +
+                GENES_LINE + "\t" + MoreArray.toString(genesteps_ind, ",") + "\n" +
+                EXPS_LINE + "\t" + MoreArray.toString(expsteps_ind, ",") + "\n" +
+                ABS_LINE + "\t" + MoreArray.toString(use_abs, ",") + "\n" +
+                FRXNSIGN_LINE + "\t" + useFrxnSign + "\n" +
+                PATH_LINE + "\t" + (chunked ? "chunked" : "unchunked") + "\n";
+        for (Map.Entry<String, String> input : inputDigests.entrySet())
+            text += INPUT_DIGEST + input.getKey() + "\t" + input.getValue() + "\n";
+        return text;
     }
 
     /**
@@ -1171,15 +1224,13 @@ public class MakeNull extends Program {
         for (int i = 0; i < assignCrit.CRITindex.length; i++) {
             if (isPassedBy(i))
                 continue;
-            if (assignCrit.CRITTF[i] == 1) {
+            if (assignCrit.CRITTF[i] == 1)
                 needsTF = true;
-                if (options.get("-inTF") == null)
-                    throw badInput("the criterion " + givenLabels[i] + " needs a TF map, and there is no -inTF", null);
-                if (options.get("-genes") == null)
-                    throw badInput("the criterion " + givenLabels[i] + " needs the gene labels, and there is no -genes", null);
-            }
-            if ((assignCrit.CRITindex[i] == 166 || assignCrit.CRITindex[i] == 167) && inputfeat == null)
-                throw badInput("the criterion " + givenLabels[i] + " needs a feature matrix, and there is no -infeat", null);
+            String[] needed = InterPolateNulls.neededInputs(givenLabels[i]);
+            for (int k = 0; k < needed.length; k++)
+                if (options.get(needed[k]) == null)
+                    throw badInput("the criterion " + givenLabels[i] + " needs " + (needed[k].equals("-inTF") ? "a TF map" :
+                            needed[k].equals("-genes") ? "the gene labels" : "a feature matrix") + ", and there is no " + needed[k], null);
         }
 
         int lastind = outf.lastIndexOf("/");
@@ -1190,12 +1241,12 @@ public class MakeNull extends Program {
         System.out.println("init g " + genemin + "\t" + genemax);
         System.out.println("init e " + expmin + "\t" + expmax);
 
-        inputFile("-source");
-        inputFile("-intxt");
-        inputFile("-inR");
-        inputFile("-infeat");
-        inputFile("-inTF");
-        inputFile("-genes");
+        for (int i = 0; i < INPUT_OPTIONS.length; i++)
+            inputFile(INPUT_OPTIONS[i]);
+        //every file that was given is read, whatever the criteria, so each is recorded
+        for (int i = 0; i < INPUT_OPTIONS.length; i++)
+            if (options.get(INPUT_OPTIONS[i]) != null)
+                inputDigests.put(INPUT_OPTIONS[i], inputDigest(INPUT_OPTIONS[i]));
 
         if (options.get("-inTF") != null) {
             String path = (String) options.get("-inTF");
@@ -1340,6 +1391,32 @@ public class MakeNull extends Program {
             throw badInput(option + " " + path + ": it is not a regular file", null);
         if (!f.canRead())
             throw badInput(option + " " + path + ": the file cannot be read", null);
+    }
+
+    /**
+     * @param option an option that gave an input file, which inputFile has checked
+     * @return the SHA-256 digest of the content of the file, 64 hexadecimal digits. It is taken
+     *         at start-up, just before the file is read for the run.
+     */
+    private String inputDigest(String option) {
+        String path = (String) options.get(option);
+        try {
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            java.io.InputStream in = new java.io.FileInputStream(path);
+            try {
+                byte[] part = new byte[1 << 16];
+                for (int n = in.read(part); n != -1; n = in.read(part))
+                    sha.update(part, 0, n);
+            } finally {
+                in.close();
+            }
+            String hex = "";
+            for (byte b : sha.digest())
+                hex += Integer.toHexString(0x100 + (b & 0xff)).substring(1);
+            return hex;
+        } catch (Exception e) {
+            throw badInput(option + " " + path + ": the file cannot be read: " + MinerFailure.describe(e), e);
+        }
     }
 
     /**
@@ -1676,10 +1753,9 @@ public class MakeNull extends Program {
                         "\tsize exps " + i + "\tgenes " + j + "\t" + label);
             }
 
-            boolean[] passcrits = Criterion.getExprCritTypes(criterion, true,
-                    assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
+            boolean[] passcrits = valueMask(criterion, assignCrit.CRITmean[CRIT_IND] == 1, debug);
             //the weighted full criterion of this sample: its block is scored, or drawn again until one is
-            double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, true);
+            double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits);
             //after a redraw this is the block that was scored
             VBPInitial = scoredBlock;
             double[] critsraw = scoredCrits;
@@ -1701,7 +1777,7 @@ public class MakeNull extends Program {
             int posFull = ValueBlockListMethods.findPosFull(topNlist, fullcrit, MAX_TOPLIST_LEN);
             if (posFull != -1) {
                 ValueBlock VBPInitialblock = new ValueBlock(VBPInitial[0], VBPInitial[1]);
-                VBPInitialblock.updateCrit(critsraw, true, passcrits, debug);
+                VBPInitialblock.updateCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                 if (posFull < topNlist.size() || topNlist.size() == 0) {
                     topNlist.add(posFull, VBPInitialblock);
                 } else if (topNlist.size() < MAX_TOPLIST_LEN)
@@ -1719,15 +1795,36 @@ public class MakeNull extends Program {
     }
 
     /**
+     * The mask of the value of a sample, for the criterion of a table. With WEIGH_VALUE it is
+     * the one rule for that value, on the chunked and on the unchunked path and wherever the
+     * criterion stands in the run: the test for an undefined component, the combined value and
+     * the value in the ranking file all use it. It is the rule of the miners, which score a
+     * block with Criterion.getExprCritTypes and the mean entry set for a criterion with a mean.
+     * <p/>
+     * Three labels are outside that rule: MEANMAXTF, MEDRMEANMAXTF and MEDCMEANMAXTF.
+     * AssignCrit sets no mean for them, so their value is the TF score alone, where a miner
+     * with a TF map adds the mean (issue 158).
+     *
+     * @param c     the criterion
+     * @param mean  whether AssignCrit sets a mean for the label of the criterion
+     * @param debug
+     * @return the entries of ValueBlock.computeFullCrit: the seven expression criteria and TF
+     */
+    final static boolean[] valueMask(Criterion c, boolean mean, boolean debug) {
+        return Criterion.getExprCritTypes(c, WEIGH_VALUE, mean, debug);
+    }
+
+    /**
      * Scores one sample of one table cell. A block that R could not score (a block failure) or
-     * whose score is undefined is drawn again and counted, up to MAX_REDRAWS_PER_CELL redraws
-     * for the cell over all its samples; the next redraw the cell needs ends the run. Nothing
-     * stands in for a score, and each attempt evaluates the R call once.
+     * whose score is undefined is drawn again and counted, up to the limit of the cell over all
+     * its samples (redrawLimit); the next redraw the cell needs ends the run. Nothing stands in
+     * for a score, and each attempt evaluates the R call once.
      * <p/>
      * A score is undefined when a component that enters the combined value is not finite, or
      * when the combined value is not finite. The components are tested before they are
-     * combined, because the sum without weights skips a NaN. Which components enter is decided
-     * by the mask and the weighting the value is computed with (undefinedComponent).
+     * combined, because the plain sum of a mask with no entry skips a NaN. Which components
+     * enter is decided by the mask and the weighting the value is computed with
+     * (undefinedComponent).
      * <p/>
      * The block that was scored and its raw criteria are left in scoredBlock and scoredCrits.
      * A redrawn block is not written back to sampleHash, and a block that was not scored never
@@ -1737,11 +1834,10 @@ public class MakeNull extends Program {
      * @param genes     gene size of the cell
      * @param exps      experiment size of the cell
      * @param ns        sample number
-     * @param passcrits the mask the combined value is computed with
-     * @param weigh     whether the combined value is weighted
+     * @param passcrits the mask the combined value is computed with (valueMask)
      * @return the combined value of the block that was scored; it is finite
      */
-    private double scoreSample(int[][] first, int genes, int exps, int ns, boolean[] passcrits, boolean weigh) {
+    private double scoreSample(int[][] first, int genes, int exps, int ns, boolean[] passcrits) {
         atCell(genes, exps);
         atSample = ns;
         randRedraw = null;
@@ -1751,9 +1847,9 @@ public class MakeNull extends Program {
             atCall = null;
             double[] critsraw = scoreAttempt(block);
             if (critsraw != null) {
-                int bad = undefinedComponent(critsraw, passcrits, weigh);
+                int bad = undefinedComponent(critsraw, passcrits, WEIGH_VALUE);
                 if (bad == -1) {
-                    double fullcrit = ValueBlock.computeFullCrit(critsraw, weigh, passcrits, debug);
+                    double fullcrit = ValueBlock.computeFullCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                     if (MinerFailure.finite(fullcrit)) {
                         scoredBlock = block;
                         scoredCrits = critsraw;
@@ -1781,8 +1877,9 @@ public class MakeNull extends Program {
             //one that ends the run
             if (attemptRError != null && redrawFirstError.get(cell) == null)
                 redrawFirstError.put(cell, attemptRError);
-            if (had >= MAX_REDRAWS_PER_CELL)
-                throw MinerFailure.score(attemptReason + ", and the cell has had its " + MAX_REDRAWS_PER_CELL + " redraws",
+            int limit = redrawLimit(ns, num_samples);
+            if (had >= limit)
+                throw MinerFailure.score(attemptReason + ", and the cell has had its " + limit + " redraws" + whichLimit(ns, num_samples),
                         atCall, block[0], block[1], attemptRError, null);
             if (counts == null) {
                 counts = new int[2];
@@ -1797,6 +1894,32 @@ public class MakeNull extends Program {
             atCall = null;
             block = redrawBlock(genes, exps, ns);
         }
+    }
+
+    /**
+     * The redraws a cell may have when one of its samples needs another. The samples of a cell
+     * are scored in order, from 0, so at sample 0 none has a score yet: the cell can then
+     * hardly be scored at all, and its limit does not grow with the number of samples.
+     *
+     * @param ns      the sample that needs a redraw, counted from 0
+     * @param samples the samples for a cell
+     * @return MIN_REDRAW_LIMIT while no sample of the cell has a score, then the larger of it
+     *         and the number of samples
+     */
+    final static int redrawLimit(int ns, int samples) {
+        return ns == 0 ? MIN_REDRAW_LIMIT : Math.max(MIN_REDRAW_LIMIT, samples);
+    }
+
+    /**
+     * @param ns      as for redrawLimit
+     * @param samples as for redrawLimit
+     * @return which of the two limits ended the run, to end the reason of the failure with;
+     *         nothing for up to MIN_REDRAW_LIMIT samples, where the two are one
+     */
+    private static String whichLimit(int ns, int samples) {
+        if (samples <= MIN_REDRAW_LIMIT)
+            return "";
+        return ns == 0 ? ", the limit while no sample of the cell has a score" : ", the limit for " + samples + " samples";
     }
 
     /**
@@ -2186,26 +2309,14 @@ public class MakeNull extends Program {
                         //e.printStackTrace();
                     }
 
-                    boolean[] passcrits = null;
-
-                    if (CRIT_IND > 0) {
-                        passcrits = Criterion.getExprCritTypes(criterion, true,
-                                assignCrit.CRITmean[CRIT_IND] == 1 ? true : false, debug);
-                    } else {
-                        passcrits = Criterion.getExprCritTypes(criterion, false, false, debug);
-                    }
-
-                    //compute weighted full criterion
-
-                    boolean weigh = true;
-                    if (label1 != null && label1.toLowerCase().contains("Binary".toLowerCase()))
-                        weigh = false;
+                    //the rule of the value, that of the chunked path too
+                    boolean[] passcrits = valueMask(criterion, assignCrit.CRITmean[CRIT_IND] == 1, debug);
 
                     if (debug)
-                        System.out.println("computeCrit " + label1 + "\t" + weigh);
+                        System.out.println("computeCrit " + label1 + "\t" + WEIGH_VALUE);
 
                     //the full criterion of this sample: its block is scored, or drawn again until one is
-                    double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits, weigh);
+                    double fullcrit = scoreSample(VBPInitial, j, i, ns, passcrits);
                     //after a redraw this is the block that was scored. It is not written back to
                     //sampleHash, which the criteria of the run share.
                     VBPInitial = scoredBlock;
@@ -2224,7 +2335,7 @@ public class MakeNull extends Program {
                     //System.out.println("posFull " + posFull);
                     if (posFull != -1) {
                         ValueBlock VBPInitialblock = new ValueBlock(VBPInitial[0], VBPInitial[1]);
-                        VBPInitialblock.updateCrit(critsraw, true, passcrits, debug);
+                        VBPInitialblock.updateCrit(critsraw, WEIGH_VALUE, passcrits, debug);
                         if (posFull < topNlist.size() || topNlist.size() == 0) {
                             topNlist.add(posFull, VBPInitialblock);
                             //System.out.println("posFull added " + topNlist.size() + "\t" + fullcrit);

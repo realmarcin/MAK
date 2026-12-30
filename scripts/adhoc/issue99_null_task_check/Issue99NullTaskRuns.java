@@ -617,7 +617,9 @@ public class Issue99NullTaskRuns {
         incomplete(full(reportEmpty), 1, "[1] the redraw report of seed 2 does not say outcome ok: the first line of " + report(PREFIX, 2, CRITS) + " is missing");
         final File twoReports = caseOf("two-reports-for-task-2", made, (t, r) -> {
             r.mkdirs();
-            write(new File(r, report(PREFIX, 2, "MSER")), okReport);
+            //made as the others were, so that the second report is the one thing that is wrong
+            File first = new File(r, report(PREFIX, 2, CRITS));
+            write(new File(r, report(PREFIX, 2, "MSER")), first.isFile() ? read(first) : okReport);
         });
         incomplete(full(twoReports), 1, "[1] there are 2 redraw reports for task 2: ");
         //a semicolon in what a report says: in the failure line it is a comma, so that the line keeps its nine fields
