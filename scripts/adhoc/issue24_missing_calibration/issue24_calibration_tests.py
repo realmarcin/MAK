@@ -4,8 +4,9 @@
 #        method sets the null table paths of levels 7 and 15 of MAKflow), #171 (the mean setting of
 #        MinerFast), #172 (the tables of ScoreMergedPairs), #173 (three small failures), #176 (a
 #        parameter file that cannot be read), #177 (the tools load the tables of their own
-#        criterion only), #178 (TF, feature and interaction tables), #180 (small things), #186 (what the
-#        message about the parameter file says).
+#        criterion only), #178 (TF, feature and interaction tables), #180 (small things), #185 (a
+#        criterion with TF, features or interactions and no data for it), #186 (what the message
+#        about the parameter file says).
 # Purpose: The tests that issue24_calibration_run_tests.sh starts. Every case is a run of a MAK
 #          class in a JVM of its own, with real R and the Miner.R under test. The runs that must
 #          not change are made with the reference jar and its Miner.R as well.
@@ -687,6 +688,19 @@ def round_one():
         for crit, need, pre in (('MEDCMEANnonull', [], 'MSECnonull'), ('MEDCMEAN', ['MEDCMEAN'], 'MSECnonull'), ('MEDRMEAN', ['MEDRMEAN'], 'MSERnonull')):
             a, b = (tool('mean-%s-%s' % (crit, name), s, crit, lambda d: tables(d, need), main, ARGS, (), pre, (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = sSBNM '),)) for s in ('new', 'ref'))
             check(a.status == 0 and a.status == b.status and top(a) == top(b), '%s: %s with the preliminary criterion %s, which has no mean: the search of master' % (name, crit, pre), seen(a) + str(files(a.dir)) + seen(b) + str(files(b.dir)))
+
+    print('== 13. A criterion with TF, features or interactions, and no data for it (issue 185) ==')
+    joined = 'MSEC_KENDALLC_FEMC'
+    for name in ('ScoreBlocks', 'ListMergeMembers', 'ListMergeMembersPreComputed', 'TreeMergeMembers'):
+        (main, args, inputs), own, _, _ = tools[name]
+        r = tool('no-map-' + name, 'new', 'MSECnonull', lambda d: tables(d, three), main, [joined + '_MAXTF' if x == own else x for x in args], inputs, 'MSECnonull', (), 25)
+        check(loading(r, 'TF', joined, 'MEANTF_PATH', '(not given)') and not top(r), name + ' with a MAXTF criterion and no TF map: status 1, no result', seen(r) + str(files(r.dir)))
+    for name, main in (('Miner', MINER), ('MinerFast', FAST)):
+        a, b = (tool('no-map-' + name, s, joined + '_MAXTF', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', lower if name == 'MinerFast' else ()) for s in ('new', 'ref'))
+        check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), name + ' with a MAXTF criterion and no TF map: the search of master', seen(a) + seen(b))
+    for word, crit in (('feat', 'feat'), ('feat', joined + '_feat'), ('inter', 'inter')):
+        r = tool('no-data-for-' + crit, 'new', crit, lambda d: tables(d, three), MINER, ARGS, (), 'MSECnonull')
+        check(loading(r, word, crit, keys_of(word)[0], '(not given)') and not top(r), '%s without %s data and tables: status 1, no result' % (crit, word), seen(r) + str(files(r.dir)))
 
 
 def main():
