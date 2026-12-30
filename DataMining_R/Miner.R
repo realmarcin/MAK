@@ -2182,6 +2182,147 @@ FindCut <- function(hcout, maxSize) {
 ##
 ###Code for null distribution sampling expansion and smoothing
 ##
+#Smoothing of the averaged null tables. MAKflow calls tpsSmooth1D and then tpsSmooth in one R session,
+#in the directory of the averaged tables. Both stop with an error, and so with a status other than 0,
+#when a table cannot be smoothed, and then leave no smoothed table of this session behind.
+
+#the smoothed tables that this session has written
+tpsSmoothed <- new.env()
+tpsSmoothed$files <- character(0)
+
+#The averaged tables in the working directory that tpsSmooth1D (oned = T) or tpsSmooth takes.
+#A table of MAXTF, FEAT or INTER is a vector: it has one row of values, over the gene sizes.
+tpsSmoothFiles <- function(prefix, oned) {
+  files <- list.files("./", pattern = "*raw.txt")
+  if (oned)
+    return(files[grepl(prefix, files) & grepl("_MAXTF_|_FEAT_|_INTER_", files)])
+  for (crit in c("PPI", "MAXTF", "FEAT", "INTER"))
+    files <- files[!grepl(paste(prefix, crit, sep = ""), files)]
+  files
+}
+
+#Reads one averaged table: its sizes, its values, and what is wrong with it (NULL if nothing is).
+tpsSmoothRead <- function(file, oned) {
+  problem <- function(why) list(file = file, problem = paste(file, ": ", why, sep = ""))
+  tab <- tryCatch(
+    if (oned) {
+      v <- scan(file, quiet = TRUE)
+      if (length(v) == 0 || length(v) %% 2 != 0)
+        stop("a row of sizes and a row of as many values are needed")
+      v <- matrix(v, nrow = 2, byrow = TRUE)
+      list(file = file, x = v[1, ], values = v[2, ])
+    } else {
+      #assumes raw coordinates are the first row and column of the TSV file
+      v <- read.table(file, sep = "\t")
+      list(file = file, y = as.matrix(v[-1, 1]), x = as.matrix(v[1, -1]), values = as.matrix(v[-1, -1]))
+    }, error = function(e) problem(paste("cannot be read:", conditionMessage(e))))
+  if (!is.null(tab$problem))
+    return(tab)
+  if (length(tab$values) == 0)
+    return(problem("holds no value"))
+  bad <- if (is.numeric(tab$values)) sum(!is.finite(tab$values)) else NA
+  if (is.na(bad))
+    return(problem("holds a value that is not a number"))
+  if (bad > 0)
+    return(problem(paste(bad, "of its", length(tab$values), "values are not finite numbers")))
+  if (all(tab$values == 0))
+    return(problem("every value is zero"))
+  tab
+}
+
+#Shifts a table with a negative value up by its own smallest value, adds the pseudocount and takes
+#the log, where they are asked for. Adds to the table the values to fit and the shift.
+tpsSmoothPrepare <- function(tab, usePseudo, useLog) {
+  findmin1 <- min(tab$values)
+  tab$shift <- if (findmin1 < 0) abs(findmin1) else 0
+  tab$fit <- if (findmin1 < 0) tab$values + tab$shift else tab$values
+  #if usePseudo then add arbitrary pseudocount
+  if (usePseudo) {
+    nonzero <- tab$fit
+    nonzero[nonzero == 0] <- Inf
+    pseudo <- min(nonzero) / 1000
+    print(paste("pseudocount", tab$file, pseudo))
+    tab$fit <- tab$fit + pseudo
+  }
+  else {
+    print(paste("no pseudocount", tab$file))
+  }
+  if (useLog)
+    tab$fit <- log(tab$fit)
+  if (!all(is.finite(tab$fit)))
+    tab$problem <- paste(tab$file, if (usePseudo) ": every value is the same negative number, which leaves only zeros after the shift"
+                         else ": it has a zero, or a negative value that is shifted to zero, and no log without a pseudocount (the setting \"pseudo\" of the MAKflow parameter file)", sep = "")
+  tab
+}
+
+#Ends with an error that names the tables, after one line for each that says what is wrong with it.
+tpsSmoothStop <- function(problems, hint = "") {
+  if (length(problems) == 0)
+    return(invisible(NULL))
+  for (p in problems)
+    cat("NOT SMOOTHED ", p, "\n", sep = "")
+  old <- options(warning.length = 8170)
+  on.exit(options(old))
+  stop(length(problems), if (length(problems) == 1) " null table" else " null tables", " cannot be smoothed, and no smoothed table is left: ",
+       paste(sub(": .*", "", problems), collapse = ", "), hint, call. = FALSE)
+}
+
+#Smooths tables, each by itself: looks at all of them before the first fit, and at all fits before the
+#first smoothed table is written.
+#files     the averaged tables to smooth
+#others    averaged tables that are only looked at, because the other function smooths them later
+#predictor gives the smoothed values, as a matrix, for a table with the values to fit in tab$fit
+tpsSmoothTables <- function(files, others, oned, usePseudo, useLog, predictor) {
+  done <- FALSE
+  on.exit(if (!done) {
+    unlink(tpsSmoothed$files)
+    tpsSmoothed$files <- character(0)
+  })
+  problemsOf <- function(tabs) unlist(lapply(tabs, function(tab) tab$problem))
+  
+  tabs <- lapply(files, tpsSmoothRead, oned)
+  tpsSmoothStop(c(problemsOf(tabs), problemsOf(lapply(others, tpsSmoothRead, !oned))))
+  tabs <- lapply(tabs, tpsSmoothPrepare, usePseudo, useLog)
+  tpsSmoothStop(problemsOf(tabs))
+  
+  hint <- ""
+  for (fi in seq_along(tabs)) {
+    tab <- tabs[[fi]]
+    print(paste(if (oned) "tpsSmooth1D" else "tpsSmooth", fi, tab$file, sep = " "))
+    smoothed <- tryCatch(predictor(tab), error = function(e) paste(tab$file, ": the fit failed: ", conditionMessage(e), sep = ""))
+    if (is.character(smoothed)) {
+      tabs[[fi]]$problem <- smoothed
+      next
+    }
+    if (useLog)
+      smoothed <- exp(smoothed)
+    #deshift smoothed values back to negative
+    if (tab$shift > 0)
+      smoothed <- smoothed - tab$shift
+    if (!all(is.finite(smoothed))) {
+      tabs[[fi]]$problem <- paste(tab$file, ": ", sum(!is.finite(smoothed)), " of its ", length(smoothed), " smoothed values are not finite numbers", sep = "")
+    }
+    #the 0.5IQR is the scale of the null distribution: at or below zero it gives no score
+    else if (grepl("0\\.5IQR_raw", tab$file) && min(smoothed) <= 0) {
+      tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
+                                  if (tab$shift > 0) "; its averaged table holds a negative value", sep = "")
+      if (!useLog && tab$shift == 0)
+        hint <- ". Set log = y in the MAKflow parameter file to fit the tables in log, which keeps them above zero"
+    }
+    tabs[[fi]]$smoothed <- smoothed
+  }
+  tpsSmoothStop(problemsOf(tabs), hint)
+  
+  for (tab in tabs) {
+    Ffile <- sub("raw", "full", tab$file)
+    tpsSmoothed$files <- c(tpsSmoothed$files, file.path(getwd(), Ffile))
+    write(t(tab$smoothed), file = Ffile, ncolumns = dim(tab$smoothed)[2], sep = "\t")
+    cat("wrote ", Ffile, "\n")
+  }
+  done <- TRUE
+  invisible(NULL)
+}
+
 tpsSmooth <- function(prefix,
                      min1,
                      max1,
@@ -2189,257 +2330,29 @@ tpsSmooth <- function(prefix,
                      max2,
                      usePseudo = F,
                      useLog = T) {
-  #assumes raw coordinates are the first row and column of the TSV file
-  #requires a vector of character file names which have "_raw" in their filename
-  #returns a new file with the same name but with "raw" replaced with "full"
-  #returned matrix has coordinates as specified by fullCors
+  #takes the files of the working directory which have "raw.txt" in their name, without the vectors
+  #writes a file with the same name but with "raw" replaced with "full"
+  #the written matrix has coordinates as specified by fullCors
   
   fullCors = expand.grid(x1 = min1:max1, x2 = min2:max2)
   
-  filesN <- list.files("./", pattern = "*raw.txt")
-  filesN = filesN[as.vector(sapply(filesN, function(x)
-    length(grep(
-      paste(prefix, "PPI", sep = ""), x
-    )))) == 0]
-  filesN = filesN[as.vector(sapply(filesN, function(x)
-    length(grep(
-      paste(prefix, "MAXTF", sep = ""), x
-    )))) == 0]
-  filesN = filesN[as.vector(sapply(filesN, function(x)
-    length(grep(
-      paste(prefix, "FEAT", sep = ""), x
-    )))) == 0]
-  filesN = filesN[as.vector(sapply(filesN, function(x)
-    length(grep(
-      paste(prefix, "INTER", sep = ""), x
-    )))) == 0]
-  
+  filesN <- tpsSmoothFiles(prefix, F)
   print(filesN)
-  neg <- 0
   #require(fields)
-  if (length(filesN) > 0) {
-    for (fi in 1:length(filesN)) {
-      print(paste("tpsSmooth", fi, filesN[fi], sep = " "))
-      tr1 = read.table(filesN[fi], sep = "\t")
-      tr1scale = 100 * tr1
-      #print(dim(tr1))
-      yc = as.matrix(tr1[-1, 1])  #as.numeric(rownames(tr1))
-      xc = as.matrix(tr1[1,-1])  #as.numeric(colnames(tr1))
-      txtfile = as.matrix(tr1[-1,-1])
-      
-      findmin1 <- min(txtfile)
-      txtfileplus <- txtfile
-      #shift values to positive for log
-      if (findmin1 < 0) {
-        neg <- 1
-        txtfileplus <- txtfile + abs(findmin1)
-        #print("shift to positive")
-        #print(abs(findmin1))
-      }
-      
-      #haszero <- 0
-      #if(findmin1 >= 0) {
-      # haszero <-  length(which(txtfile == 0))
-      #}
-      #else if(findmin1 < 0) {
-      # haszero <-  length(which(txtfileplus == 0))
-      #}
-      
-      #print(paste("haszero",haszero))
-      #print(head(txtfile))
-      
-      #if usePseudo then add arbitrary pseudocount
-      if (usePseudo) {
-        # && haszero > 0) {
-        txtfileinf <- txtfileplus
-        txtfileinf[txtfileinf == 0] <- Inf
-        findminnonzero <- min(txtfileinf)
-        #print(findminnonzero)
-        pseudo <- findminnonzero / 1000
-        print(paste("pseudocount1", pseudo))
-        ###adds pseudocount
-        txtfileplus <- txtfileplus + pseudo
-      }
-      else {
-        print("no pseudocount")
-      }
-      
-      if (useLog) {
-        txtfileplus <- log(txtfileplus)
-      }
-      cors1 = expand.grid(yc, xc)
-      #print("1")
-      #print(txtfileplus)
-      tps1 = Tps(cors1, as.vector(txtfileplus), scale.type = "unscaled")
-      
-      
-      #also is at the limit of the bandwidth range
-      corsA = fullCors   #expand.grid(min:max,min:max)
-      tps1p = matrix(predict(tps1, x = corsA), ncol = length(unique(fullCors[, 2])))
-      if (useLog) {
-        tps1p <- exp(tps1p)
-      }
-      #tps1p=tpsSmooth(ifiles1[1],rawCors=NULL,fullCors=expand.grid(x1=min:max,x2=min:max))
-      Ffile = sub("raw", "full", filesN[fi])
-      if (min(tps1p) < 0 || max(tps1p) > 1) {
-        yc = as.matrix(tr1scale[-1, 1])  #as.numeric(rownames(tr1))
-        xc = as.matrix(tr1scale[1,-1])  #as.numeric(colnames(tr1))
-        txtfile = as.matrix(tr1scale[-1,-1])
-        
-        findmin1 <- min(txtfile)
-        txtfileplus <- txtfile
-        #shift values to positive for log
-        if (findmin1 < 0) {
-          neg <- 1
-          txtfileplus <- txtfile + abs(findmin1)
-        }
-        
-        #  haszero <- 0
-        #if(findmin1 >= 0) {
-        # haszero <-  length(which(txtfile == 0))
-        #}
-        #else if(findmin1 < 0) {
-        # haszero <-  length(which(txtfileplus == 0))
-        #}
-        
-        #print(paste("haszero",haszero))
-        
-        if (usePseudo) {
-          # && haszero > 0) {
-          txtfileinf <- txtfileplus
-          txtfileinf[txtfileinf == 0] <- Inf
-          findminnonzero <- min(txtfileinf)
-          #print(findminnonzero)
-          pseudo <- findminnonzero / 1000
-          print(paste("pseudocount2", pseudo))
-          ###adds pseudocount
-          txtfileplus <- txtfileplus + pseudo
-        }
-        else {
-          print("no pseudocount")
-        }
-        
-        if (useLog) {
-          txtfileplus <- log(txtfileplus)
-        }
-        cors1 = expand.grid(yc, xc)
-        tps1 = Tps(cors1, as.vector(txtfileplus), scale.type =
-                     "unscaled")
-        #also is at the limit of the bandwidth range
-        corsA = fullCors   #expand.grid(min:max,min:max)
-        tps1p = matrix(predict(tps1, x = corsA), ncol = length(unique(fullCors[, 2])))
-        if (useLog) {
-          tps1p <- exp(tps1p)
-        }
-        tps1p <- tps1p / 100
-      }
-      #deshift smoothed values back to negative
-      if (neg == 1) {
-        tps1p <- tps1p - abs(findmin1)
-        #print("8")
-      }
-      #write(t(tps1p),file=Ffile,ncolumns=dim(tps1p)[2],sep="\t")
-      write(
-        t(tps1p),
-        ncolumns = dim(tps1p)[2],
-        file = Ffile,
-        sep = "\t"
-      )
-      print(cat("wrote ", Ffile))
-    }
-  }
+  tpsSmoothTables(filesN, character(0), F, usePseudo, useLog, function(tab) {
+    tps1 = Tps(expand.grid(tab$y, tab$x), as.vector(tab$fit), scale.type = "unscaled")
+    #also is at the limit of the bandwidth range
+    matrix(predict(tps1, x = fullCors), ncol = length(unique(fullCors[, 2])))
+  })
 }
 
+#The same for the vectors, always fitted in log. It runs before tpsSmooth, so it looks at the tables
+#of tpsSmooth too: a table that cannot be smoothed is named before the first fit.
 tpsSmooth1D <- function(crit, min, max, usePseudo) {
-  ifiles <- list.files("./", pattern = "*raw.txt")
-  iIfiles1 = ifiles[as.vector(sapply(ifiles, function(x)
-    grep(crit, x) * grep("raw", x))) == 1]
-  iIfiles1 = iIfiles1[!is.na(iIfiles1)]
-  len <- length(iIfiles1)
-  
-  tf_crit <- "_MAXTF_"
-  feat_crit <- "_FEAT_"
-  inter_crit <- "_INTER_"
-  
-  if (len > 0) {
-    for (fi in 1:len) {
-      if (!is.null(iIfiles1[fi])) {
-        print(iIfiles1[fi])
-        print(typeof(iIfiles1[fi]))
-        print(grepl(tf_crit, iIfiles1[fi]))
-        if (grepl(tf_crit, iIfiles1[fi]) |
-            grepl(feat_crit, iIfiles1[fi]) |
-            grepl(inter_crit, iIfiles1[fi])) {
-          print(paste("tpsSmooth1D", iIfiles1[fi], sep = " "))
-          tr1 = matrix(scan(iIfiles1[fi]), nrow = 2, byrow = TRUE)
-          tr1scale = tr1 * 100
-          #print(dim(tr1))
-          #print(tr1)
-          xc = tr1[1, ]
-          corsA = min:max
-          txtfile = tr1[-1, ]
-          print(txtfile)
-          findmin1 <- min(txtfile)
-          txtfileplus <- txtfile
-          #shift values to positive for log
-          if (findmin1 < 0) {
-            neg <- 1
-            txtfileplus <- txtfile + abs(findmin1)
-          }
-          
-          #haszero <- 0
-          #if (findmin1 >= 0) {
-          #  haszero <-  length(which(txtfile == 0))
-          #}
-          #else if (findmin1 < 0) {
-          #  haszero <-  length(which(txtfileplus == 0))
-          #}
-          
-          #print(paste("haszero",haszero))
-          if (usePseudo) {
-            #haszero > 0) {
-            # txtfile[1, 1] #####
-            txtfileinf <- txtfileplus
-            txtfileinf[txtfileinf == 0] <- Inf
-            findminnonzero <- min(txtfileinf)
-            #print(findminnonzero)
-            pseudo <- findminnonzero / 1000
-            print(paste("pseudocount", pseudo))
-            ###adds pseudocount
-            txtfileplus <- txtfileplus + pseudo
-          }
-          else {
-            print("no pseudocount")
-          }
-          
-          txtfile <- txtfileplus
-          
-          txtfile = log(txtfile)
-          tps1 = log(txtfile)
-          tps1 = sreg(xc, as.vector(txtfile))
-          tps1p = matrix(predict(tps1, x = corsA), ncol = 1)
-          tps1p = exp(tps1p)
-          if (min(tps1p) < 0) {
-            xc = tr1scale[1, ]
-            corsA = min:max
-            txtfile = tr1scale[-1, ]
-            tps1 = log(txtfile)
-            tps1 = sreg(xc, as.vector(txtfile))
-            tps1p = matrix(predict(tps1, x = corsA), ncol = 1)
-            tps1p = exp(tps1p)
-            tps1p = tps1p / 100
-          }
-          Ffile = sub("raw", "full", iIfiles1[fi])
-          write(
-            t(tps1p),
-            file = Ffile,
-            ncolumns = 1,
-            sep = "\t"
-          )
-        }
-      }
-    }
-  }
+  files <- tpsSmoothFiles(crit, T)
+  print(files)
+  tpsSmoothTables(files, tpsSmoothFiles(crit, F), T, usePseudo, T, function(tab)
+    matrix(predict(sreg(tab$x, as.vector(tab$fit)), x = min:max), ncol = 1))
 }
 
 ##
