@@ -1,7 +1,6 @@
 package DataMining.func;
 
 import DataMining.*;
-import gnu.trove.map.hash.THashMap;
 import mathy.stat;
 import util.MoreArray;
 import util.StringUtil;
@@ -60,7 +59,7 @@ public class FindCombRegbySiteChunked {
     String[] exp_labels;
     HashMap done_pairsforgene_hash;// = new HashMap();
     //HashMap<String, String> globalcountpval;// = new HashMap();
-    THashMap<String, String> globalcountpval;// = new HashMap();
+    HashMap<String, String> globalcountpval;// = new HashMap();
 
 
     //HashMap biclusterpairsitepair_count = new HashMap();
@@ -290,7 +289,7 @@ public class FindCombRegbySiteChunked {
 
         //double expected_maximal_number_of_data = 100000000d;
         //int capacity = (int) ((expected_maximal_number_of_data) / 0.75 + 1);
-        globalcountpval = new THashMap<String, String>();//(capacity);
+        globalcountpval = new HashMap<String, String>();//(capacity);
 
         globalcountoverlapgenes = new HashMap();
         globalcountoverlapexps = new HashMap();
