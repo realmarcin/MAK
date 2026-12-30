@@ -485,6 +485,16 @@ public class MAKflow {
 
                 String interpolate_shell = "runInterpolate.sh";
 
+                //The shell opens the log before it starts java. If it cannot, it ends with status 1, which
+                //would look like null tables that were refused, so the log is opened here first.
+                String unopened = stdout ? cannotAppend(output + "InterPolateNulls.out") : null;
+                if (unopened != null) {
+                    System.out.println("ERROR: InterPolateNulls was not started and the averaged tables could not be written to " + localpath + output +
+                            ". Its log " + localpath + output + "InterPolateNulls.out cannot be opened for writing: " + unopened +
+                            ". Please check that this directory and the log can be written and that the disk is not full.\nExiting now...");
+                    System.exit(1);
+                }
+
                 int interpolate_status = runCmdStatus(interpolate, scriptbox, interpolate_shell);
                 if (interpolate_status != 0) {
                     //status 3: the null tables are good and their averages could not be written
@@ -3285,11 +3295,28 @@ public class MAKflow {
 
     /**
      * @param dir
-     * @return true if the directory holds nothing, is not there or cannot be listed
+     * @return true if the directory holds nothing or is not there; false for one that is there
+     *         and cannot be listed, because nobody knows what it holds
      */
     boolean isDirectoryEmpty(String dir) {
         String[] contents = new File(dir).list();
-        return contents == null || contents.length == 0;
+        return contents == null ? !new File(dir).exists() : contents.length == 0;
+    }
+
+    /**
+     * Opens a file for writing at its end and closes it. What it holds stays; a file that is not
+     * there is made, empty.
+     *
+     * @param path
+     * @return null, or why the file cannot be opened
+     */
+    private static String cannotAppend(String path) {
+        try {
+            new FileOutputStream(path, true).close();
+            return null;
+        } catch (IOException e) {
+            return e.getMessage();
+        }
     }
 
     /**
@@ -3365,6 +3392,9 @@ public class MAKflow {
      * @return null, or what is wrong, to stand after the name of the directory
      */
     private String checkAveraged(String dir) {
+        String[] taken = smoothedNames(dir);
+        if (taken == null)
+            return "cannot be listed";
         ArrayList<String> needed = InterPolateNulls.averagedTables(nullprefix, criterion);
         String missing = "", unusable = "", others = "";
         for (String name : needed) {
@@ -3374,7 +3404,7 @@ public class MAKflow {
             else if (!f.isFile() || f.length() == 0)
                 unusable += (unusable.length() == 0 ? "" : ", ") + name;
         }
-        for (String name : smoothedNames(dir))
+        for (String name : taken)
             if (!needed.contains(name))
                 others += (others.length() == 0 ? "" : ", ") + name;
         String wrong = (missing.length() == 0 ? "" : "; does not hold " + missing) +

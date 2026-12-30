@@ -466,10 +466,11 @@ public class Issue140AveragedTables {
 
         //MAKflow says for status 3 that the tables could not be written
         for (final boolean toFile : new boolean[]{true, false}) {
-            String name = "flow-cannot-write" + (toFile ? "" : "-stdout-off");
+            String name = "flow-cannot-write" + (toFile ? "-log-there" : "-stdout-off");
             final File w = workspace(name, madeFlow);
             final File four = dir(new File(w, "level4.1"));
-            write(new File(four, "InterPolateNulls.out"), "");
+            //with a log of an earlier run that can be written, InterPolateNulls is started and finds out itself
+            if (toFile) write(new File(four, "InterPolateNulls.out"), "");
             four.setWritable(false, false);
             final Run m;
             try {
@@ -485,6 +486,34 @@ public class Issue140AveragedTables {
                 if (!l.startsWith("ERROR: InterPolateNulls ended with status 3 and the averaged tables could not be written to " + w.getPath() + "/level4.1/. Its output, with the line that says why, is in " + log)) return l;
                 if (l.contains("MakeNull")) return l;
                 return count(read(new File(log)), "MAK FAILED exit=3; ") == 1 ? null : "no such failure line in " + log;
+            });
+        }
+
+        //the log of InterPolateNulls cannot be opened: in a directory that cannot be written, and an earlier log that cannot be written (#160)
+        for (final boolean there : new boolean[]{false, true}) {
+            String name = there ? "flow-cannot-write-the-log" : "flow-cannot-write";
+            final File w = workspace(name, madeFlow);
+            final File four = dir(new File(w, "level4.1")), log = new File(four, "InterPolateNulls.out");
+            if (there) write(log, "an earlier log\n");
+            final File held = there ? log : four;
+            held.setWritable(false, false);
+            final Run m;
+            try {
+                m = mak(name, 4, 5, "MSER_FEMR_feat", true, false);
+            } finally {
+                held.setWritable(true, true);
+            }
+            observedFlow(name, m, w);
+            check(name, "MAKflow ends with status 1 at level 4, before InterPolateNulls is started; its ERROR line says that the averaged tables could not be written, where, which log could not be opened and why, and does not ask to check the null tasks", () -> {
+                String l = errorLine(m);
+                if (m.exit != 1 || m.stdout.contains("LEVEL 4 COMPLETED") || m.stdout.contains("\nLEVEL 5\n") || m.errLines().length > 0) return flowLines(m) + ", " + Arrays.asList(m.errLines());
+                if (!l.startsWith("ERROR: InterPolateNulls was not started and the averaged tables could not be written to " + w.getPath() + "/level4.1/. Its log " + log.getPath() + " cannot be opened for writing: ")
+                        || !l.contains("(Permission denied)") || l.contains("MakeNull")) return l;
+                return new File(w, "level4.0/runInterpolate.sh").exists() ? "the script was written" : null;
+            });
+            check(name, there ? "level4.1 holds the earlier log as it was, and nothing else" : "level4.1 is empty", () -> {
+                Map<String, String> l = tree(four);
+                return !there ? (l.isEmpty() ? null : "" + l.keySet()) : l.size() != 1 ? "" + l.keySet() : read(log).equals("an earlier log\n") ? null : "the log was changed";
             });
         }
     }
@@ -822,6 +851,25 @@ public class Issue140AveragedTables {
         fiveStops("flow-no-directory", none, CRIT, "ERROR: The directory where the raw null files should be located: " + none.getPath() + "/level4.1/ is empty. ");
         dir(new File(none, "level4.1"));
         fiveStops("flow-empty-directory", none, CRIT, "ERROR: The directory where the raw null files should be located: " + none.getPath() + "/level4.1/ is empty. ");
+
+        //a directory that is there and cannot be listed (#160)
+        final File hidden = workspace("flow-cannot-list", madeFlow);
+        mak("flow-cannot-list", 4, 4, CRIT, true, false);
+        final File unread = new File(hidden, "level4.1");
+        final Map<String, String> held5 = four(hidden);
+        unread.setReadable(false, false);
+        final Run u;
+        try {
+            u = mak("flow-cannot-list", 5, 5, CRIT, true, false);
+        } finally {
+            unread.setReadable(true, true);
+        }
+        observedFlow("flow-cannot-list", u, hidden);
+        check("flow-cannot-list", "a start at level 5 ends with status 1, no exception, no script of the smoothing, level4.1 as it was, and a message that says that the directory cannot be listed", () -> {
+            if (u.exit != 1 || u.errLines().length > 0) return flowLines(u) + ", " + Arrays.asList(u.errLines());
+            if (!errorLine(u).contains(not + unread.getPath() + "/ cannot be listed. Nothing was smoothed. ")) return errorLine(u);
+            return smoothingStarted(hidden) ? "the smoothing was started" : held5.equals(four(hidden)) ? null : "level4.1 was changed";
+        });
 
         //no null tables at all: the message of before in place of an exception, and nothing old is left to smooth
         final File gone = workspace("flow-no-null-tables", madeFlow);
