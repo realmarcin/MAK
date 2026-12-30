@@ -4,8 +4,10 @@ import util.MoreArray;
 import util.StringUtil;
 import util.TextFile;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -96,6 +98,9 @@ public class Parameters {
     public int PRECRIT_TYPE_INDEX = default_precrit_type_index;
 
     public Criterion crit, precrit;
+
+    /*The line of the parameter file that is being read, for the message when it cannot be read.*/
+    private String line_read;
 
 
     public ArrayList FEATURE_INDICES;//ArrayList of integers specifying which feature set to use, 0 means no FEATURES.
@@ -704,6 +709,7 @@ public class Parameters {
             reverse_separator = '/';
         for (int i = 0; i < data.size(); i++) {
             String cur = (String) data.get(i);
+            line_read = "line " + (i + 1) + ", " + cur;
             //System.out.println("Parameters read cur "+i+"\t"+cur);
             if (cur.indexOf("#") != 0) {
                 int openBrack = cur.indexOf("{");
@@ -915,6 +921,7 @@ public class Parameters {
                                 i++;
                                 cur = (String) data.get(i);
                                 while (cur.indexOf("}") == -1) {
+                                    line_read = "line " + (i + 1) + ", " + cur;
                                     extractCoords(cur);
                                     //System.out.println("Parameter adding block " + cur);
                                     i++;
@@ -1011,35 +1018,15 @@ public class Parameters {
                         } else if (cur.matches("(?i)JMAX =.*")) {
                             JMAX = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)DATA_LEN_GENES =.*")) {
-                            try {
-                                DATA_LEN_GENES = Integer.parseInt(extractStr);
-                            } catch (NumberFormatException e) {
-                                e.printStackTrace();
-                            }
+                            DATA_LEN_GENES = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)DATA_LEN_EXPS =.*")) {
-                            try {
-                                DATA_LEN_EXPS = Integer.parseInt(extractStr);
-                            } catch (NumberFormatException e) {
-                                e.printStackTrace();
-                            }
+                            DATA_LEN_EXPS = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)PERCENT_ALLOWED_MISSING_GENES =.*")) {
-                            try {
-                                PERCENT_ALLOWED_MISSING_GENES = Double.parseDouble(extractStr);
-                            } catch (NumberFormatException e) {
-                                e.printStackTrace();
-                            }
+                            PERCENT_ALLOWED_MISSING_GENES = Double.parseDouble(extractStr);
                         } else if (cur.matches("(?i)PERCENT_ALLOWED_MISSING_EXP =.*")) {
-                            try {
-                                PERCENT_ALLOWED_MISSING_EXP = Double.parseDouble(extractStr);
-                            } catch (NumberFormatException e) {
-                                e.printStackTrace();
-                            }
+                            PERCENT_ALLOWED_MISSING_EXP = Double.parseDouble(extractStr);
                         } else if (cur.matches("(?i)PERCENT_ALLOWED_MISSING_IN_BLOCK =.*")) {
-                            try {
-                                PERCENT_ALLOWED_MISSING_IN_BLOCK = Double.parseDouble(extractStr);
-                            } catch (NumberFormatException e) {
-                                e.printStackTrace();
-                            }
+                            PERCENT_ALLOWED_MISSING_IN_BLOCK = Double.parseDouble(extractStr);
                         } else if (cur.matches("(?i)TRUNCATE_DATA100 =.*")) {
                             if (extractStr.equalsIgnoreCase("T") || extractStr.equalsIgnoreCase("true") ||
                                     extractStr.equalsIgnoreCase("y") || extractStr.equalsIgnoreCase("yes"))
@@ -1284,32 +1271,17 @@ public class Parameters {
             }
         }
 
-        boolean TFcrit = TFTARGETMAP_PATH != null && MEANTF_PATH != null && SDTF_PATH != null ? true : false;
-        if (TFTARGETMAP_PATH != null && (MEANTF_PATH == null || SDTF_PATH == null)) {
-            throw new IllegalStateException("ERROR TFcrit nulls missing");
-        }
-        if (TFTARGETMAP_PATH == null && (MEANTF_PATH != null && SDTF_PATH != null)) {
-            throw new IllegalStateException("ERROR TFcrit data missing");
-        }
+        line_read = null;
+
+        //a TF map makes every criterion score TF, whatever its label. Whether the null tables of TF, feat
+        //and inter are there is asked where they are loaded, for the criteria that are calibrated with them
+        boolean TFcrit = TFTARGETMAP_PATH != null;
         if (debug >= 0)
             System.out.println("TFTARGETMAP_PATH set " + TFcrit);
         /*TODO separate use of TF crit for precrit and full crit */
-
-
-        if (FEAT_DATA_PATH != null && (MEANFEAT_PATH == null || SDFEAT_PATH == null)) {
-            throw new IllegalStateException("ERROR feat nulls missing");
-        }
-        if (FEAT_DATA_PATH == null && (MEANFEAT_PATH != null && SDFEAT_PATH != null)) {
-            throw new IllegalStateException("ERROR feat data missing");
-        }
-
-        if (INTERACT_DATA_PATH != null && (MEANINTERACT_PATH == null || SDINTERACT_PATH == null)) {
-            throw new IllegalStateException("ERROR int nulls missing");
-        }
-        if (INTERACT_DATA_PATH == null && (MEANINTERACT_PATH != null && SDINTERACT_PATH != null)) {
-            throw new IllegalStateException("ERROR int data missing");
-        }
-
+        dataMissing("TF", "TFTARGETMAP_PATH", TFTARGETMAP_PATH, MEANTF_PATH, SDTF_PATH);
+        dataMissing("feat", "FEAT_DATA_PATH", FEAT_DATA_PATH, MEANFEAT_PATH, SDFEAT_PATH);
+        dataMissing("inter", "INTERACT_DATA_PATH", INTERACT_DATA_PATH, MEANINTERACT_PATH, SDINTERACT_PATH);
 
         setInvert();
 
@@ -1321,6 +1293,46 @@ public class Parameters {
 
         if (debug >= 0)
             System.out.println("Parameters a/f read\n" + toString());
+    }
+
+    /**
+     * @param component
+     * @param name      of the path of its data in the parameter file
+     * @param data
+     * @param mean      the paths of its null tables
+     * @param sd
+     */
+    private static void dataMissing(String component, String name, String data, String mean, String sd) {
+        if (data == null && mean != null && sd != null)
+            throw new IllegalStateException("null tables of " + component + " are given, and no data: " + name + " = (not given)");
+    }
+
+    /**
+     * Reads the parameter file of a run. A file that cannot be read, or that holds a value that
+     * cannot be read, ends the process with status 1 and the reason: the values and criteria that
+     * were not reached would be those a new Parameters has, and none of them is named in the file.
+     * The lines are read here, because TextFile.readtoList returns those it has when a read fails.
+     *
+     * @param file
+     */
+    public void readOrExit(String file) {
+        line_read = null;
+        try {
+            if (!new File(file).isFile() || !new File(file).canRead())
+                throw new IllegalArgumentException("no file that can be read");
+            ArrayList data = new ArrayList();
+            try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+                for (String line = in.readLine(); line != null; line = in.readLine())
+                    data.add(line);
+            }
+            readLines(data, file);
+        } catch (Exception e) {
+            System.out.println("Failed to load parameter file, exiting.");
+            e.printStackTrace(System.out);
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "reading the parameter file",
+                    "the parameter file " + file + " cannot be read: " + (line_read == null ? "" : line_read + ": ") +
+                            (e instanceof IllegalStateException || e.getClass() == IllegalArgumentException.class ? e.getMessage() : e.toString()), null, null, null, e));
+        }
     }
 
     /**
@@ -2020,7 +2032,14 @@ public class Parameters {
      * @param file
      */
     public void read(String file) {
-        ArrayList pass = TextFile.readtoList(file);
+        readLines(TextFile.readtoList(file), file);
+    }
+
+    /**
+     * @param pass the lines of the parameter file
+     * @param file its name
+     */
+    private void readLines(ArrayList pass, String file) {
         String file_separator = System.getProperty("file.separator");
         if (debug >= 0)
             System.out.println("Parameters read " + file);
@@ -2169,6 +2188,9 @@ public class Parameters {
      * @return
      */
     public String replace(String p) {
+        //a path the parameter file leaves empty
+        if (p == null)
+            return null;
 
         int index = p.indexOf("//");
         while (index != -1) {
@@ -2425,7 +2447,7 @@ public class Parameters {
                 s5caz += SDBINARYR_PATH;
             pw.println(s5caz + " #BinaryR sd null distribution");
 
-            String s5ccz = "SDBINARC_PATH = ";
+            String s5ccz = "SDBINARYC_PATH = ";
             if (SDBINARYC_PATH != null)
                 s5ccz += SDBINARYC_PATH;
             pw.println(s5ccz + " #BinaryC sd null column distribution");

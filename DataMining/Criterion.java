@@ -146,7 +146,8 @@ public class Criterion {
         neednull[1] = true;
         if (crit > 0 && (MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("MSEnonull") != -1 ||
                 MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("MSERnonull") != -1 ||
-                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("MSECnonull") != -1)) {
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("MSECnonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("MADRnonull") != -1)) {
             neednull[1] = false;
             requires_null = false;
         }
@@ -155,7 +156,10 @@ public class Criterion {
         neednull[2] = true;
         if (crit > 0 && (MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("FEMnonull") != -1 ||
                 MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("FEMCnonull") != -1 ||
-                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("FEMRnonull") != -1)) {
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("FEMRnonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("LARSnonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("LARSREnonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("LARSCEnonull") != -1)) {
             neednull[2] = false;
             requires_null = false;
         }
@@ -186,11 +190,11 @@ public class Criterion {
             requires_null = false;
         }
 
-        //SPEAR
+        //SPEAR, whose nonull labels are written with an underscore
         neednull[6] = true;
-        if (crit > 0 && (MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMANnonull") != -1 ||
-                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMANCnonull") != -1 ||
-                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMANRnonull") != -1)) {
+        if (crit > 0 && (MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMAN_nonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMANC_nonull") != -1 ||
+                MINER_STATIC.CRIT_LABELS[crit - 1].indexOf("SPEARMANR_nonull") != -1)) {
             neednull[6] = false;
             requires_null = false;
         }
@@ -211,6 +215,7 @@ public class Criterion {
     private void setParam(Criterion c) {
         crit = c.crit;
         requires_null = c.requires_null;
+        neednull = c.neednull == null ? null : c.neednull.clone();
         isMSER = c.isMSER;
         isMSE = c.isMSE;
         isMSEC = c.isMSEC;

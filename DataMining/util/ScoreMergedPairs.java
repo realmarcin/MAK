@@ -283,7 +283,7 @@ public class ScoreMergedPairs extends Program {
 
         expr = new SimpleMatrix(args[2]);
 
-        rmb = new RunMinerBack(args[3], sysRes, 3, false);
+        rmb = RunMinerBack.forTool(args[3], sysRes, 3);
 
         assignCrit = new AssignCrit(CRITlabels);
 
@@ -299,8 +299,8 @@ public class ScoreMergedPairs extends Program {
         System.out.println("doing " + curCRIT + "\t" + assignCrit.labels[0] +
                 "\tisMeanCrit " + assignCrit.CRITmean[0] + "\tisTFCrit " + assignCrit.CRITTF[0]);
 
-        rmb.orig_prm.crit = criterion;
-
+        //the tables of this criterion only: the parameter file may name others
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
     }
 
     /**

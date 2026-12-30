@@ -33,6 +33,8 @@ public class InitRandVar {
     /*Look-up annotations by gene name*/
     HashMap annotations;
     SystemResource sysRes;
+    /*False when the tables of the criteria of the parameter file are not wanted.*/
+    private boolean load_nulls = true;
 
     long seed = MINER_STATIC.RANDOM_SEEDS[0];//759820;
 
@@ -71,6 +73,17 @@ public class InitRandVar {
      * @param d
      */
     public InitRandVar(Parameters p, SystemResource s, boolean d) {
+        this(p, s, d, true);
+    }
+
+    /**
+     * @param p
+     * @param s
+     * @param d
+     * @param nulls false for a tool that loads the null tables of a criterion of its own
+     */
+    public InitRandVar(Parameters p, SystemResource s, boolean d, boolean nulls) {
+        load_nulls = nulls;
         sysRes = s;
         debug = d;
         System.out.println("InitRandVar debug " + d);
@@ -172,7 +185,8 @@ public class InitRandVar {
         }
 
         if (prm != null) {
-            onv = new ObtainNullValues(Rengine, prm, debug);
+            if (load_nulls)
+                onv = new ObtainNullValues(Rengine, prm, debug);
 
             System.out.println("read prm.TFTARGETMAP_PATH " + prm.TFTARGETMAP_PATH);
             if (prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0) {

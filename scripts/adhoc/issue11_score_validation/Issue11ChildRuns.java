@@ -207,12 +207,10 @@ public class Issue11ChildRuns {
             return this;
         }
 
-        /* a TF map, with the two null-table files or with two empty files */
-        Spec tfMap(boolean table) {
+        /* a TF map, with the two null-table files */
+        Spec tfMap() {
             edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = __TESTFIX__/tf_map.txt #TF target map file\nMEANTF_PATH = "
-                    + (table ? "__TESTFIX__/null_table_mean.txt" : "__RUNDIR__/no_table_mean.txt") + " #\nSDTF_PATH = "
-                    + (table ? "__TESTFIX__/null_table_sd.txt" : "__RUNDIR__/no_table_sd.txt") + " #");
-            if (!table) emptyFile("no_table_mean.txt").emptyFile("no_table_sd.txt");
+                    + "__TESTFIX__/null_table_mean.txt #\nSDTF_PATH = __TESTFIX__/null_table_sd.txt #");
             return this;
         }
     }
@@ -698,22 +696,23 @@ public class Issue11ChildRuns {
         check(!fnNone.timedOut && !fnTable.timedOut && fnNone.exit == 0 && fnTable.exit == 0 && sameBodies(fnNone, fnTable),
                 "featnonull gives the same trajectory and rankings with and without a feature null table");
 
-        System.out.println("== feat: the calibrated feature criterion needs its null table (issue 58) ==");
+        // Since issue 178 a table without a number is refused at the start, so the p-value fails in R here.
+        System.out.println("== feat: a p-value of the calibrated feature criterion that fails in R (issue 58) ==");
         Run featTable = run(new Spec("feat-with-table").features(166, true));
         completedRun(featTable, "feat run with a feature null table");
-        Run featNone = run(new Spec("feat-no-table").features(166, false));
+        Run featNone = run(new Spec("feat-p-value-fails").features(166, true).inject("pcauchy-error", 0));
         String featCall = "pcauchy(" + rawFeatureScore("1,2,3,4/1,2,3", featureFixture()) + ",nullFeatData[1],nullFeatData[2])";
-        failedRun(featNone, "feat run without a feature null table",
+        failedRun(featNone, "feat run whose p-value fails",
                 head + "stage=starting block; reason=R returned no result for the feature criterion; call=pcauchy\\(.*\\); block=1,2,3,4/1,2,3; R error=.*pcauchy\\(.*", 0, false);
-        exactLine(featNone, "feat run without a feature null table", first, "starting block", featCall, "1,2,3,4/1,2,3");
+        exactLine(featNone, "feat run whose p-value fails", first, "starting block", featCall, "1,2,3,4/1,2,3");
 
-        System.out.println("== A TF map: every criterion reads a TF p-value, which needs the TF null table ==");
-        // No criterion label says that a TF part is scored without a null table. With a TF map
-        // and two empty null-table files the p-value cannot be read. This pins what happens.
-        Run tfTable = run(new Spec("tf-with-table").tfMap(true));
+        System.out.println("== A TF map: every criterion reads a TF p-value ==");
+        // No criterion label says that a TF part is scored without a null table. This pins what
+        // happens when R cannot give the p-value.
+        Run tfTable = run(new Spec("tf-with-table").tfMap());
         completedRun(tfTable, "run with a TF map and a TF null table");
-        Run tfNone = run(new Spec("tf-no-table").tfMap(false));
-        failedRun(tfNone, "run with a TF map and no TF null table",
+        Run tfNone = run(new Spec("tf-p-value-fails").tfMap().inject("pcauchy-error", 0));
+        failedRun(tfNone, "run with a TF map whose p-value fails",
                 head + "stage=starting block; reason=R returned no result for the TF criterion; call=pcauchy\\(.*,nullTFData\\[1\\],nullTFData\\[2\\]\\); block=1,2,3,4/1,2,3; R error=.*pcauchy\\(.*", 0, false);
 
         System.out.println("== The plateau step after every shortlisted candidate was skipped (issue 59) ==");

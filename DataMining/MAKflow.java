@@ -162,6 +162,12 @@ public class MAKflow {
     String[] levelNames = new String[50];
     int levelIndex = 0;
 
+    /*The components that have a null table of their own, by the names levels 3 to 5 give the tables.*/
+    private final static String[] CALIBRATED = {"MSE", "MSEC", "MSER", "MADR", "FEM", "FEMC", "FEMR", "LARS", "LARSCE", "LARSRE",
+            "KENDALL", "KENDALLC", "KENDALLR", "COR", "CORC", "CORR", "EUC", "EUCC", "EUCR", "SPEARMAN",
+            "SPEARMANC", "SPEARMANR", "BINARY", "BINARYC", "BINARYR", "MEAN", "MEDCMEAN", "MEDRMEAN"};
+    private final static List<String> MEANS = Arrays.asList("MEAN", "MEDCMEAN", "MEDRMEAN");
+
     String TF_file = null;
     String feat_file = null;
     String inter_file = null;
@@ -837,257 +843,7 @@ public class MAKflow {
                     prm.USE_ABS_AR = absvectIntArray;
                 }
 
-                prm.MEANTF_PATH = "";
-                prm.SDTF_PATH = "";
-                prm.TFTARGETMAP_PATH = "";
-
-                prm.MEANFEAT_PATH = "";
-                prm.SDFEAT_PATH = "";
-                prm.FEAT_DATA_PATH = "";
-
-                prm.MEANINTERACT_PATH = "";
-                prm.SDINTERACT_PATH = "";
-                prm.INTERACT_DATA_PATH = "";
-
-                prm.MEANFEM_PATH = "";
-                prm.SDFEM_PATH = "";
-                prm.MEANFEMC_PATH = "";
-                prm.SDFEMC_PATH = "";
-                prm.MEANFEMR_PATH = "";
-                prm.SDFEMR_PATH = "";
-
-                prm.MEANKEND_PATH = "";
-                prm.MEANKENDC_PATH = "";
-                prm.MEANKENDR_PATH = "";
-                prm.SDKEND_PATH = "";
-                prm.SDKENDC_PATH = "";
-                prm.SDKENDR_PATH = "";
-
-                prm.MEANMSE_PATH = "";
-                prm.MEANMSEC_PATH = "";
-                prm.MEANMSER_PATH = "";
-                prm.SDMSER_PATH = "";
-                prm.SDMSE_PATH = "";
-                prm.SDMSEC_PATH = "";
-
-                prm.MEANMEAN_PATH = "";
-                prm.SDMEAN_PATH = "";
-
-                // Specify Transcription Factor Criterion Data/Null Locations
-                if (TF_file != null) {
-                    prm.MEANTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_median_full.txt";
-                    prm.SDTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANTF_PATH) || !doesFileExist(prm.SDTF_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MAXTF criteria are incorrect. " +
-                                "Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                    prm.TFTARGETMAP_PATH = TF_file;
-                }
-
-                // Specify Features Criterion Data/Null Locations
-                if (feat_file != null) {
-                    prm.MEANFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_median_full.txt";
-                    prm.SDFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEAT_PATH) || !doesFileExist(prm.SDFEAT_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the feat criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                    prm.FEAT_DATA_PATH = feat_file;
-                }
-
-                // Specify Protein-Protein Interaction Criterion Data/Null Locations
-                if (inter_file != null) {
-                    prm.MEANINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_median_full.txt";
-                    prm.SDINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_0.5IQR_full.txt";
-                    prm.INTERACT_DATA_PATH = inter_file;
-                    if (!doesFileExist(prm.MEANINTERACT_PATH) || !doesFileExist(prm.SDINTERACT_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the inter criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                // Specify Expression Criterion
-                if (criterion.contains("FEM") && !criterion.contains("FEMC") && !criterion.contains("FEMR") && !criterion.toLowerCase().contains("FEMnonull".toLowerCase())) {
-                    prm.MEANFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_median_full.txt";
-                    prm.SDFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEM_PATH) || !doesFileExist(prm.SDFEM_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEM criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("FEMC") && !criterion.toLowerCase().contains("FEMCnonull".toLowerCase())) {
-                    prm.MEANFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_median_full.txt";
-                    prm.SDFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEMC_PATH) || !doesFileExist(prm.SDFEMC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEMC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("FEMR") && !criterion.toLowerCase().contains("FEMRnonull".toLowerCase())) {
-                    prm.MEANFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_median_full.txt";
-                    prm.SDFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEMR_PATH) || !doesFileExist(prm.SDFEMR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEMR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSE") && !criterion.contains("MSEC") && !criterion.contains("MSER") && !criterion.toLowerCase().contains("MSEnonull".toLowerCase())) {
-                    prm.MEANMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_median_full.txt";
-                    prm.SDMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSE_PATH) || !doesFileExist(prm.SDMSE_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSE criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSEC") && !criterion.toLowerCase().contains("MSECnonull".toLowerCase())) {
-                    prm.MEANMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_median_full.txt";
-                    prm.SDMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSEC_PATH) || !doesFileExist(prm.SDMSEC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSEC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSER") && !criterion.toLowerCase().contains("MSERnonull".toLowerCase())) {
-                    prm.MEANMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_median_full.txt";
-                    prm.SDMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSER_PATH) || !doesFileExist(prm.SDMSER_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSER criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALL") && !criterion.contains("KENDALLC") && !criterion.contains("KENDALLR") && !criterion.toLowerCase().contains("KENDALLnonull".toLowerCase())) {
-                    prm.MEANKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_median_full.txt";
-                    prm.SDKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKEND_PATH) || !doesFileExist(prm.SDKEND_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALL criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALLR") && !criterion.toLowerCase().contains("KENDALLRnonull".toLowerCase())) {
-                    prm.MEANKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_median_full.txt";
-                    prm.SDKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKENDR_PATH) || !doesFileExist(prm.SDKENDR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALLR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALLC") && !criterion.toLowerCase().contains("KENDALLCnonull".toLowerCase())) {
-                    prm.MEANKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_median_full.txt";
-                    prm.SDKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKENDC_PATH) || !doesFileExist(prm.SDKENDC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALLC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("COR") && !criterion.contains("CORC") && !criterion.contains("CORR") && !criterion.toLowerCase().contains("CORnonull".toLowerCase())) {
-                    prm.MEANCOR_PATH = localpath + "level5.1/" + nullprefix + "COR_median_full.txt";
-                    prm.SDCOR_PATH = localpath + "level5.1/" + nullprefix + "COR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCOR_PATH) || !doesFileExist(prm.SDCOR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the COR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("CORR") && !criterion.toLowerCase().contains("CORRnonull".toLowerCase())) {
-                    prm.MEANCORR_PATH = localpath + "level5.1/" + nullprefix + "CORR_median_full.txt";
-                    prm.SDCORR_PATH = localpath + "level5.1/" + nullprefix + "CORR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCORR_PATH) || !doesFileExist(prm.SDCORR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the CORR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("CORC") && !criterion.toLowerCase().contains("CORCnonull".toLowerCase())) {
-                    prm.MEANCORC_PATH = localpath + "level5.1/" + nullprefix + "CORC_median_full.txt";
-                    prm.SDCORC_PATH = localpath + "level5.1/" + nullprefix + "CORC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCORC_PATH) || !doesFileExist(prm.SDCORC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the CORC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("EUC") && !criterion.contains("EUCC") && !criterion.contains("EUCR") && !criterion.toLowerCase().contains("EUCnonull".toLowerCase())) {
-                    prm.MEANEUC_PATH = localpath + "level5.1/" + nullprefix + "EUC_median_full.txt";
-                    prm.SDEUC_PATH = localpath + "level5.1/" + nullprefix + "EUC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUC_PATH) || !doesFileExist(prm.SDEUC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("EUCR") && !criterion.toLowerCase().contains("EUCRnonull".toLowerCase())) {
-                    prm.MEANEUCR_PATH = localpath + "level5.1/" + nullprefix + "EUCR_median_full.txt";
-                    prm.SDEUCR_PATH = localpath + "level5.1/" + nullprefix + "EUCR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUCR_PATH) || !doesFileExist(prm.SDEUCR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUCR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("EUCC") && !criterion.toLowerCase().contains("EUCCnonull".toLowerCase())) {
-                    prm.MEANEUCC_PATH = localpath + "level5.1/" + nullprefix + "EUCC_median_full.txt";
-                    prm.SDEUCC_PATH = localpath + "level5.1/" + nullprefix + "EUCC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUCC_PATH) || !doesFileExist(prm.SDEUCC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUCC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("SPEARMAN") && !criterion.contains("SPEARMANC") && !criterion.contains("SPEARMANR") && !criterion.toLowerCase().contains("SPEARMANnonull".toLowerCase())) {
-                    prm.MEANSPEAR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMAN_median_full.txt";
-                    prm.SDSPEAR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMAN_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEAR_PATH) || !doesFileExist(prm.SDSPEAR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEAR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("SPEARMANR") && !criterion.toLowerCase().contains("SPEARMANRnonull".toLowerCase())) {
-                    prm.MEANSPEARR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANR_median_full.txt";
-                    prm.SDSPEARR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEARR_PATH) || !doesFileExist(prm.SDSPEARR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEARMANR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("SPEARMANC") && !criterion.toLowerCase().contains("SPEARMANCnonull".toLowerCase())) {
-                    prm.MEANSPEARC_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANC_median_full.txt";
-                    prm.SDSPEARC_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEARC_PATH) || !doesFileExist(prm.SDSPEARC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEARMANC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("BINARY") && !criterion.contains("BINARYC") && !criterion.contains("BINARYR") && !criterion.toLowerCase().contains("BINARYnonull".toLowerCase())) {
-                    prm.MEANBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_median_full.txt";
-                    prm.SDBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANBINARY_PATH) || !doesFileExist(prm.SDBINARY_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the BINARY criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("BINARYR") && !criterion.toLowerCase().contains("BINARYRnonull".toLowerCase())) {
-                    prm.MEANBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_median_full.txt";
-                    prm.SDBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANBINARYR_PATH) || !doesFileExist(prm.SDBINARYR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the BINARYR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("BINARYC") && !criterion.toLowerCase().contains("BINARYCnonull".toLowerCase())) {
-                    prm.MEANBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_median_full.txt";
-                    prm.SDBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANBINARYC_PATH) || !doesFileExist(prm.SDBINARYC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the BINARYC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.equalsIgnoreCase("MEAN") && !criterion.toLowerCase().contains("MEANnonull".toLowerCase())) {
-                    prm.MEANMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_median_full.txt";
-                    prm.SDMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMEAN_PATH) || !doesFileExist(prm.SDMEAN_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MEAN criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
+                setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
 
                 System.out.println("writing parameters " + prm_path);
                 prm.write(prm_path);
@@ -1668,236 +1424,11 @@ public class MAKflow {
                     prm.USE_ABS_AR = absvectIntArray;
                 }
 
-                prm.MEANTF_PATH = "";
-                prm.SDTF_PATH = "";
-                prm.TFTARGETMAP_PATH = "";
-
-                prm.MEANFEAT_PATH = "";
-                prm.SDFEAT_PATH = "";
-                prm.FEAT_DATA_PATH = "";
-
-                prm.MEANINTERACT_PATH = "";
-                prm.SDINTERACT_PATH = "";
-                prm.INTERACT_DATA_PATH = "";
-
-                prm.MEANFEM_PATH = "";
-                prm.SDFEM_PATH = "";
-                prm.MEANFEMC_PATH = "";
-                prm.SDFEMC_PATH = "";
-                prm.MEANFEMR_PATH = "";
-                prm.SDFEMR_PATH = "";
-
-                prm.MEANKEND_PATH = "";
-                prm.MEANKENDC_PATH = "";
-                prm.MEANKENDR_PATH = "";
-                prm.SDKEND_PATH = "";
-                prm.SDKENDC_PATH = "";
-                prm.SDKENDR_PATH = "";
-
-                prm.MEANMSE_PATH = "";
-                prm.MEANMSEC_PATH = "";
-                prm.MEANMSER_PATH = "";
-                prm.SDMSER_PATH = "";
-                prm.SDMSE_PATH = "";
-                prm.SDMSEC_PATH = "";
-
-                prm.MEANMEAN_PATH = "";
-                prm.SDMEAN_PATH = "";
-
                 criterion_index = StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, criterion);
                 if (precriterion != null)
                     precriterion_index = StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, precriterion);
 
-
-                // Specify Transcription Factor Criterion Data/Null Locations
-                if (TF_file != null) {
-                    prm.MEANTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_median_full.txt";
-                    prm.SDTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANTF_PATH) || !doesFileExist(prm.SDTF_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MAXTF criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                    prm.TFTARGETMAP_PATH = TF_file;
-                }
-
-                // Specify Features Criterion Data/Null Locations
-                if (feat_file != null) {
-                    prm.MEANFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_median_full.txt";
-                    prm.SDFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEAT_PATH) || !doesFileExist(prm.SDFEAT_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the feat criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                    prm.FEAT_DATA_PATH = feat_file;
-                }
-
-                // Specify Protein-Protein Interaction Criterion Data/Null Locations
-                if (inter_file != null) {
-                    prm.MEANINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_median_full.txt";
-                    prm.SDINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_0.5IQR_full.txt";
-                    prm.INTERACT_DATA_PATH = inter_file;
-                    if (!doesFileExist(prm.MEANINTERACT_PATH) || !doesFileExist(prm.SDINTERACT_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the inter criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                // Specify Expression Criterion
-                if (criterion.contains("FEM") && !criterion.contains("FEMC") && !criterion.contains("FEMR") && !criterion.toLowerCase().contains("FEMnonull".toLowerCase())) {
-                    prm.MEANFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_median_full.txt";
-                    prm.SDFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEM_PATH) || !doesFileExist(prm.SDFEM_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEM criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("FEMC") && !criterion.toLowerCase().contains("FEMCnonull".toLowerCase())) {
-                    prm.MEANFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_median_full.txt";
-                    prm.SDFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEMC_PATH) || !doesFileExist(prm.SDFEMC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEMC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("FEMR") && !criterion.toLowerCase().contains("FEMRnonull".toLowerCase())) {
-                    prm.MEANFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_median_full.txt";
-                    prm.SDFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANFEMR_PATH) || !doesFileExist(prm.SDFEMR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the FEMR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSE") && !criterion.contains("MSEC") && !criterion.contains("MSER") && !criterion.toLowerCase().contains("MSEnonull".toLowerCase())) {
-                    prm.MEANMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_median_full.txt";
-                    prm.SDMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSE_PATH) || !doesFileExist(prm.SDMSE_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSE criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSEC") && !criterion.toLowerCase().contains("MSECnonull".toLowerCase())) {
-                    prm.MEANMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_median_full.txt";
-                    prm.SDMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSEC_PATH) || !doesFileExist(prm.SDMSEC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSEC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("MSER") && !criterion.toLowerCase().contains("MSERnonull".toLowerCase())) {
-                    prm.MEANMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_median_full.txt";
-                    prm.SDMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMSER_PATH) || !doesFileExist(prm.SDMSER_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MSER criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALL") && !criterion.contains("KENDALLC") && !criterion.contains("KENDALLR") && !criterion.toLowerCase().contains("KENDALLnonull".toLowerCase())) {
-                    prm.MEANKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_median_full.txt";
-                    prm.SDKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKEND_PATH) || !doesFileExist(prm.SDKEND_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALL criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALLR") && !criterion.toLowerCase().contains("KENDALLRnonull".toLowerCase())) {
-                    prm.MEANKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_median_full.txt";
-                    prm.SDKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKENDR_PATH) || !doesFileExist(prm.SDKENDR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALLR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("KENDALLC") && !criterion.toLowerCase().contains("KENDALLCnonull".toLowerCase())) {
-                    prm.MEANKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_median_full.txt";
-                    prm.SDKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANKENDC_PATH) || !doesFileExist(prm.SDKENDC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the KENDALLC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.equalsIgnoreCase("MEAN") && !criterion.toLowerCase().contains("MEANnonull".toLowerCase())) {
-                    prm.MEANMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_median_full.txt";
-                    prm.SDMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANMEAN_PATH) || !doesFileExist(prm.SDMEAN_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the MEAN criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("COR") && !criterion.contains("CORC") && !criterion.contains("CORR") && !criterion.toLowerCase().contains("CORnonull".toLowerCase())) {
-                    prm.MEANCOR_PATH = localpath + "level5.1/" + nullprefix + "COR_median_full.txt";
-                    prm.SDCOR_PATH = localpath + "level5.1/" + nullprefix + "COR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCOR_PATH) || !doesFileExist(prm.SDCOR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the COR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("CORR") && !criterion.toLowerCase().contains("CORRnonull".toLowerCase())) {
-                    prm.MEANCORR_PATH = localpath + "level5.1/" + nullprefix + "CORR_median_full.txt";
-                    prm.SDCORR_PATH = localpath + "level5.1/" + nullprefix + "CORR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCORR_PATH) || !doesFileExist(prm.SDCORR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the CORR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("CORC") && !criterion.toLowerCase().contains("CORCnonull".toLowerCase())) {
-                    prm.MEANCORC_PATH = localpath + "level5.1/" + nullprefix + "CORC_median_full.txt";
-                    prm.SDCORC_PATH = localpath + "level5.1/" + nullprefix + "CORC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANCORC_PATH) || !doesFileExist(prm.SDCORC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the CORC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("EUC") && !criterion.contains("EUCC") && !criterion.contains("EUCR") && !criterion.toLowerCase().contains("EUCnonull".toLowerCase())) {
-                    prm.MEANEUC_PATH = localpath + "level5.1/" + nullprefix + "EUC_median_full.txt";
-                    prm.SDEUC_PATH = localpath + "level5.1/" + nullprefix + "EUC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUC_PATH) || !doesFileExist(prm.SDEUC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("EUCR") && !criterion.toLowerCase().contains("EUCCnonull".toLowerCase())) {
-                    prm.MEANEUCR_PATH = localpath + "level5.1/" + nullprefix + "EUCR_median_full.txt";
-                    prm.SDEUCR_PATH = localpath + "level5.1/" + nullprefix + "EUCR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUCR_PATH) || !doesFileExist(prm.SDEUCR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUCR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("EUCC") && !criterion.toLowerCase().contains("EUCRnonull".toLowerCase())) {
-                    prm.MEANEUCC_PATH = localpath + "level5.1/" + nullprefix + "EUCC_median_full.txt";
-                    prm.SDEUCC_PATH = localpath + "level5.1/" + nullprefix + "EUCC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANEUCC_PATH) || !doesFileExist(prm.SDEUCC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the EUCC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-
-                if (criterion.contains("SPEARMAN") && !criterion.contains("SPEARMANC") && !criterion.contains("SPEARMANR") && !criterion.toLowerCase().contains("SPEARnonull".toLowerCase())) {
-                    prm.MEANSPEAR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMAN_median_full.txt";
-                    prm.SDSPEAR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEAR_PATH) || !doesFileExist(prm.SDSPEAR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEARMAN criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("SPEARMANR") && !criterion.toLowerCase().contains("SPEARMANRnonull".toLowerCase())) {
-                    prm.MEANSPEARR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANR_median_full.txt";
-                    prm.SDSPEARR_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANR_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEARR_PATH) || !doesFileExist(prm.SDSPEARR_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEARMANR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
-                if (criterion.contains("SPEARMANC") && !criterion.toLowerCase().contains("SPEARMANCnonull".toLowerCase())) {
-                    prm.MEANSPEARC_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANC_median_full.txt";
-                    prm.SDSPEARC_PATH = localpath + "level5.1/" + nullprefix + "SPEARMANC_0.5IQR_full.txt";
-                    if (!doesFileExist(prm.MEANSPEARC_PATH) || !doesFileExist(prm.SDSPEARC_PATH)) {
-                        System.out.println("ERROR: The paths to the null files for the SPEARMANC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
-                        System.exit(1);
-                    }
-                }
+                setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
 
                 prm.clean_paths();
                 prm.write(prm_path);
@@ -3318,6 +2849,201 @@ public class MAKflow {
     long fileLen(File f) {
         long length = f.length();
         return length;
+    }
+
+    /**
+     * Sets the paths of the null tables, and of the data that goes with them, in the parameters of
+     * the miner runs. Levels 7 and 15 both call it, so the two cannot name different tables. A table
+     * is named after its component: SPEARMAN takes SPEARMAN_median_full.txt and
+     * SPEARMAN_0.5IQR_full.txt. A nonull component gets no table. The tables of MAXTF, feat and inter
+     * go with their data files, also for featnonull and internonull. The flow ends when a table is
+     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true.
+     *
+     * @param prm
+     * @param criterion  label of the criterion; the components are divided by "_"
+     * @param tables     start of the file names of the tables, with the directory
+     * @param TF_file    or null
+     * @param feat_file  or null
+     * @param inter_file or null
+     */
+    static void setNullPaths(Parameters prm, String criterion, String tables, String TF_file, String feat_file, String inter_file) {
+        String[] t = {"", ""};
+        prm.MEANTF_PATH = prm.SDTF_PATH = prm.TFTARGETMAP_PATH = "";
+        prm.MEANFEAT_PATH = prm.SDFEAT_PATH = prm.FEAT_DATA_PATH = "";
+        prm.MEANINTERACT_PATH = prm.SDINTERACT_PATH = prm.INTERACT_DATA_PATH = "";
+        //the mean of a run with USE_MEAN is no word of the criterion, and the levels before make no
+        //table of it, so the template names its tables and keeps them
+        for (String component : CALIBRATED)
+            if (!prm.USE_MEAN || !MEANS.contains(component))
+                setNullPaths(prm, component, t);
+
+        if (TF_file != null) {
+            t = nullTables(tables, "MAXTF");
+            prm.MEANTF_PATH = t[0];
+            prm.SDTF_PATH = t[1];
+            prm.TFTARGETMAP_PATH = TF_file;
+        }
+        if (feat_file != null) {
+            t = nullTables(tables, "FEAT");
+            prm.MEANFEAT_PATH = t[0];
+            prm.SDFEAT_PATH = t[1];
+            prm.FEAT_DATA_PATH = feat_file;
+        }
+        if (inter_file != null) {
+            t = nullTables(tables, "INTER");
+            prm.MEANINTERACT_PATH = t[0];
+            prm.SDINTERACT_PATH = t[1];
+            prm.INTERACT_DATA_PATH = inter_file;
+        }
+
+        String[] parts = criterion.toUpperCase().split("_");
+        for (int i = 0; i < parts.length; i++) {
+            //a nonull component is one word, as in MSECnonull, or two, as in SPEARMAN_nonull
+            boolean nonull = i + 1 < parts.length && parts[i + 1].equals("NONULL");
+            if (!nonull && Arrays.asList(CALIBRATED).contains(parts[i]))
+                setNullPaths(prm, parts[i], nullTables(tables, parts[i]));
+        }
+    }
+
+    /**
+     * The paths of the median and the 0.5IQR of one component. Ends the flow when a file is missing.
+     *
+     * @param tables
+     * @param component
+     * @return
+     */
+    private static String[] nullTables(String tables, String component) {
+        String[] t = {tables + component + "_median_full.txt", tables + component + "_0.5IQR_full.txt"};
+        if (!new File(t[0]).exists() || !new File(t[1]).exists()) {
+            System.out.println("ERROR: The paths to the null files for the " + component + " criteria are incorrect. " +
+                    "Please check that these null files exist in level5.1/\nExiting now...");
+            System.exit(1);
+        }
+        return t;
+    }
+
+    /**
+     * @param prm
+     * @param component one of CALIBRATED
+     * @param t         the paths of the median and the 0.5IQR
+     */
+    private static void setNullPaths(Parameters prm, String component, String[] t) {
+        switch (component) {
+            case "MSE":
+                prm.MEANMSE_PATH = t[0];
+                prm.SDMSE_PATH = t[1];
+                break;
+            case "MSEC":
+                prm.MEANMSEC_PATH = t[0];
+                prm.SDMSEC_PATH = t[1];
+                break;
+            case "MSER":
+                prm.MEANMSER_PATH = t[0];
+                prm.SDMSER_PATH = t[1];
+                break;
+            case "MADR":
+                prm.MEANMADR_PATH = t[0];
+                prm.SDMADR_PATH = t[1];
+                break;
+            case "FEM":
+                prm.MEANFEM_PATH = t[0];
+                prm.SDFEM_PATH = t[1];
+                break;
+            case "FEMC":
+                prm.MEANFEMC_PATH = t[0];
+                prm.SDFEMC_PATH = t[1];
+                break;
+            case "FEMR":
+                prm.MEANFEMR_PATH = t[0];
+                prm.SDFEMR_PATH = t[1];
+                break;
+            case "LARS":
+                prm.MEANLARS_PATH = t[0];
+                prm.SDLARS_PATH = t[1];
+                break;
+            case "LARSCE":
+                prm.MEANLARSCE_PATH = t[0];
+                prm.SDLARSCE_PATH = t[1];
+                break;
+            case "LARSRE":
+                prm.MEANLARSRE_PATH = t[0];
+                prm.SDLARSRE_PATH = t[1];
+                break;
+            case "KENDALL":
+                prm.MEANKEND_PATH = t[0];
+                prm.SDKEND_PATH = t[1];
+                break;
+            case "KENDALLC":
+                prm.MEANKENDC_PATH = t[0];
+                prm.SDKENDC_PATH = t[1];
+                break;
+            case "KENDALLR":
+                prm.MEANKENDR_PATH = t[0];
+                prm.SDKENDR_PATH = t[1];
+                break;
+            case "COR":
+                prm.MEANCOR_PATH = t[0];
+                prm.SDCOR_PATH = t[1];
+                break;
+            case "CORC":
+                prm.MEANCORC_PATH = t[0];
+                prm.SDCORC_PATH = t[1];
+                break;
+            case "CORR":
+                prm.MEANCORR_PATH = t[0];
+                prm.SDCORR_PATH = t[1];
+                break;
+            case "EUC":
+                prm.MEANEUC_PATH = t[0];
+                prm.SDEUC_PATH = t[1];
+                break;
+            case "EUCC":
+                prm.MEANEUCC_PATH = t[0];
+                prm.SDEUCC_PATH = t[1];
+                break;
+            case "EUCR":
+                prm.MEANEUCR_PATH = t[0];
+                prm.SDEUCR_PATH = t[1];
+                break;
+            case "SPEARMAN":
+                prm.MEANSPEAR_PATH = t[0];
+                prm.SDSPEAR_PATH = t[1];
+                break;
+            case "SPEARMANC":
+                prm.MEANSPEARC_PATH = t[0];
+                prm.SDSPEARC_PATH = t[1];
+                break;
+            case "SPEARMANR":
+                prm.MEANSPEARR_PATH = t[0];
+                prm.SDSPEARR_PATH = t[1];
+                break;
+            case "BINARY":
+                prm.MEANBINARY_PATH = t[0];
+                prm.SDBINARY_PATH = t[1];
+                break;
+            case "BINARYC":
+                prm.MEANBINARYC_PATH = t[0];
+                prm.SDBINARYC_PATH = t[1];
+                break;
+            case "BINARYR":
+                prm.MEANBINARYR_PATH = t[0];
+                prm.SDBINARYR_PATH = t[1];
+                break;
+            case "MEAN":
+                prm.MEANMEAN_PATH = t[0];
+                prm.SDMEAN_PATH = t[1];
+                break;
+            case "MEDCMEAN":
+                prm.MEANCMEAN_PATH = t[0];
+                prm.SDCMEAN_PATH = t[1];
+                break;
+            case "MEDRMEAN":
+                prm.MEANRMEAN_PATH = t[0];
+                prm.SDRMEAN_PATH = t[1];
+                break;
+            default:
+                throw new IllegalArgumentException("no null table paths for " + component);
+        }
     }
 
     boolean doesFileExist(String file) {

@@ -210,12 +210,12 @@ public class ScoreBlocks extends Program {
                 System.out.println("doing " + curCRIT + "\t" + assignCrit.labels[c] +
                         "\tisMeanCrit " + assignCrit.CRITmean[c] + "\tisTFCrit " + assignCrit.CRITTF[c]);
 
-                rmb.orig_prm.crit = criterion;
+                //the tables of this criterion only: the parameter file may name others
+                ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
                 /*rmb.orig_prm.precrit = criterion;
                 rmb.orig_prm.CRIT_TYPE_INDEX = curCRIT;
                 rmb.orig_prm.PRECRIT_TYPE_INDEX = curCRIT;*/
 
-                rmb.irv.onv = new ObtainNullValues(rmb.irv.Rengine, rmb.orig_prm, debug);
                 //irv.onv = onv;
                 if (limit_blocks == -1)
                     limit_blocks = BIC.size();
@@ -1550,7 +1550,7 @@ public class ScoreBlocks extends Program {
         if (options.get("-param") != null) {
 
             String s = (String) options.get("-param");
-            rmb = new RunMinerBack(s, sysRes, 3, false);
+            rmb = RunMinerBack.forTool(s, sysRes, 3);
             //RunMinerBack rmb = new RunMinerBack(prm, sysRes, debug);
 
             //prm = new Parameters();

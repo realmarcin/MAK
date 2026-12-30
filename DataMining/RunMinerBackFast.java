@@ -217,7 +217,7 @@ public class RunMinerBackFast {
     public void updateParameters(String parameterpath) {
         System.out.println("loading parameters " + parameterpath);
         orig_prm.param_path = parameterpath;
-        orig_prm.read(parameterpath);
+        orig_prm.readOrExit(parameterpath);
         //orig_prm = new Parameters(prm);
     }
 
@@ -844,7 +844,7 @@ public class RunMinerBackFast {
             orig_prm.param_path = s7;
 
         System.out.println("loading parameters " + orig_prm.param_path);
-        orig_prm.read(orig_prm.param_path);
+        orig_prm.readOrExit(orig_prm.param_path);
         System.out.println("RunMinerBack Parameters init HashMap from " + orig_prm.param_path);
         System.out.println(orig_prm.toString());
 
@@ -903,12 +903,7 @@ public class RunMinerBackFast {
         System.out.println("loading parameters " + parameterpath);
         orig_prm.param_path = parameterpath;
         //orig_prm.debug = 0;
-        try {
-            orig_prm.read(parameterpath);
-        } catch (Exception e) {
-            System.out.println("Failed to load parameter file, exiting.");
-            e.printStackTrace();
-        }
+        orig_prm.readOrExit(parameterpath);
 
         System.out.println("RunMinerBack Parameters init from " + parameterpath);
         if (orig_prm != null)

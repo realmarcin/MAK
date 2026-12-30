@@ -871,8 +871,9 @@ public class Issue11ScoreProbe {
         } catch (Throwable t) {
             thrown = t;
         }
-        check(failed(thrown, "for the feature criterion", "call=pcauchy(", "block=1,2,3,4/1,2,3;", "R error=Error in pcauchy("),
-                "the calibrated criterion feat with no feature null table is a failed score, with R's own error ["
+        // since issue 178 the missing table is named before R is asked
+        check(failed(thrown, "no calibration for feat in the criterion feat at 4 genes: no null table of feat is loaded", "block=1,2,3,4/1,2,3;"),
+                "the calibrated criterion feat with no feature null table is a failed score, and the message names the table ["
                         + (thrown == null ? "returned " + show(got) : line(thrown)) + "]");
         check(need("identical(pcauchy, stats::pcauchy)").asBool().isTRUE(), "probe left R's pcauchy in place after the feature checks");
 

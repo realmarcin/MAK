@@ -5,8 +5,8 @@
 #          wraps Critp.final, and in some modes replaces one more function, so that a failure
 #          happens at a known point of a real run. Critp.final is wrapped in every mode: the
 #          wrapper counts the evaluations and passes them on to the real function unless the
-#          mode says otherwise. The modes draw-na, sparse and startup-error replace a second
-#          function (rbinom, FEModel.block, load). No test hook exists in production code: a
+#          mode says otherwise. The modes draw-na, sparse, pcauchy-error and startup-error
+#          replace a second function (rbinom, FEModel.block, pcauchy, load). No test hook exists in production code: a
 #          test selects this file through R_METHODS_PATH.
 # Inputs:  environment MAK_ISSUE11_MINER_R (path of the real Miner.R), MAK_ISSUE11_INJECT (the
 #          mode, see below) and MAK_ISSUE11_AT (which evaluation of Critp.final, or which
@@ -28,6 +28,8 @@
 #            sparse         nothing fails; FEModel.block reports the block it receives, and
 #                           every real evaluation of Critp.final is put between two marker
 #                           lines that say whether R raised an error, and with which message
+#            pcauchy-error  pcauchy raises an R error, so the p-value of the TF and of the feature
+#                           criterion fails although their null tables are complete
 #            startup-error  load() does nothing, so the data are missing when MAK reads them
 # Outputs: marker lines on standard output, each starting with ISSUE11, so that a test can
 #          prove the override was loaded and fired.
@@ -126,6 +128,10 @@ if (issue11$mode == "sparse") {
     cat("ISSUE11 INJECTION FIRED sparse FEModel.block block", issue11$block(Ii, Jj), "\n")
     issue11$fem(data, Ii, Jj, ...)
   }
+}
+
+if (issue11$mode == "pcauchy-error") {
+  pcauchy <- function(...) stop("issue 11 injected p-value error")
 }
 
 if (issue11$mode == "startup-error") {

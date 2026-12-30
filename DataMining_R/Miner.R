@@ -432,7 +432,7 @@ Critp.final <- function(Ic,
       #print(cat("1/ECm ",ECm, ECmRaw ))
       UCm = UCmRaw
     }
-    if (useNull[6] == TRUE &&
+    if (useNull[7] == TRUE &&
         !missing(nullSpearData) &&
         !is.null(nullSpearData)) {
       UCm = pcauchy(UCm, nullSpearData[1], nullSpearData[2])

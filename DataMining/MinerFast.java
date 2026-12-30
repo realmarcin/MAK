@@ -460,10 +460,9 @@ public class MinerFast {
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
             boolean b = rmb.irv.TFtargetmap != null ? true : false;
             //System.out.println("run batch mode full " + b);
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     b, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            //rmb.irv.onv.setCrittoPreCritNulls();
             rmb.irv.prm.PBATCH = 1.0;
             initMoveParam(move_params.move_count);
             int movecount = 0;
@@ -477,7 +476,7 @@ public class MinerFast {
             runLoop(added_initial, last);
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;
@@ -486,7 +485,7 @@ public class MinerFast {
             System.out.println("run single mode full");
             //set precrit to orig full
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.PBATCH = 0.0;
@@ -507,7 +506,7 @@ public class MinerFast {
             runLoop(added_initial, last);
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;
@@ -516,10 +515,9 @@ public class MinerFast {
             System.out.println("run mixed mode full");
             //set precrit to orig full
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            //rmb.irv.onv.setCrittoPreCritNulls();
             rmb.irv.prm.PBATCH = 0.5;
             initMoveParam(move_params.move_count);
             int movecount = 0;
@@ -533,7 +531,7 @@ public class MinerFast {
             runLoop(added_initial, last);
             //set precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
-            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, true, true, rmb.irv.prm.USE_ABS_AR,
+            rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;

@@ -1085,10 +1085,15 @@ public class Issue54OutputRuns {
         observe(commandFast);
         completed(commandFast);
         sameAsValid(commandFast, valid, "the four files of the command RunMinerFast are those of the valid run of RunMiner, the files of Miner");
-        check(commandFast.name, "the trajectory of the command RunMinerFast is not that of MinerFast, so the command says nothing about MinerFast", new Test() {
+        // The trajectory of MinerFast is no longer another one: it differed by the raw mean that MinerFast
+        // scored although USE_MEAN is false (issue 171). The trace of a failed score names the class.
+        final Run commandFails = run(new Spec("command-RunMinerFast-score-fails").main("DataMining.RunMinerFast").inject("score-error", 7));
+        observe(commandFails);
+        check(commandFails.name, "the trace of a failed score has frames of Miner and none of MinerFast, so the command says nothing about MinerFast", new Test() {
             public String run() throws Exception {
-                if (!commandFast.isFile(TOP) || !fastValid.isFile(TOP)) return "a trajectory is missing";
-                return body(new File(commandFast.out, TOP)).equals(body(new File(fastValid.out, TOP))) ? "the two trajectories are the same" : null;
+                String text = commandFails.report();
+                if (text == null) return "no report";
+                return text.contains("\tat DataMining.Miner.") && !text.contains("\tat DataMining.MinerFast.") ? null : "the trace has no frame of Miner, or one of MinerFast";
             }
         });
 

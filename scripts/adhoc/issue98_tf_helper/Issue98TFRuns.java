@@ -93,7 +93,7 @@ public class Issue98TFRuns {
             List<String> l = new ArrayList<String>();
             if (names != null) {
                 Arrays.sort(names);
-                for (String n : names) if (!n.startsWith("stdout") && !n.startsWith("stderr") && !n.equals("params.txt") && !n.startsWith("no_table_") && !n.startsWith("expr_main") && !new File(dir, sub + "/" + n).isDirectory()) l.add(n);
+                for (String n : names) if (!n.startsWith("stdout") && !n.startsWith("stderr") && !n.equals("params.txt") && !n.equals("failing_pcauchy.R") && !n.startsWith("expr_main") && !new File(dir, sub + "/" + n).isDirectory()) l.add(n);
             }
             return l;
         }
@@ -340,18 +340,18 @@ public class Issue98TFRuns {
         return miner(name, map, start, true, false, 0, false);
     }
 
-    static Run miner(String name, String map, String start, boolean table) throws Exception {
-        return miner(name, map, start, table, false, 0, false);
+    static Run miner(String name, String map, String start, boolean pvalue) throws Exception {
+        return miner(name, map, start, pvalue, false, 0, false);
     }
 
-    /* table: the TF null table of the issue 11 tests, or two empty files, with which the TF
-       p-value cannot be read and the failure line holds the R call with the TF value in it.
+    /* pvalue: the real pcauchy, or, when false, one that fails: the TF p-value cannot be read
+       then and the failure line holds the R call with the TF value in it.
        fast: MinerFast itself, through Issue98FastRun, in place of the command RunMiner.
        labels: above 0, the expression data is copied into the directory of the run with a
        file of gene labels that holds that many labels for its fourteen genes.
        directoryAtTrajectory: a directory stands at the name of the trajectory file, so that
        the run, when its search is over, cannot write that file. */
-    static Run miner(String name, String map, String start, boolean table, boolean fast, int labels, boolean directoryAtTrajectory) throws Exception {
+    static Run miner(String name, String map, String start, boolean pvalue, boolean fast, int labels, boolean directoryAtTrajectory) throws Exception {
         File d = new File(work, name);
         if (!d.mkdirs()) throw new IllegalStateException("cannot create " + d);
         String tfLine = "TFTARGETMAP_PATH =  #TF target map file", block = "INIT_BLOCKS = {1,2,3,4/1,2,3} #", data = "EXPR_DATA_PATH = __FIXDIR__/expr_main.txt";
@@ -364,15 +364,13 @@ public class Issue98TFRuns {
             write(new File(d, "expr_main_geneids.txt"), String.join("\n", Arrays.copyOf(labelLines, labels)) + "\n");
             params = params.replace(data, "EXPR_DATA_PATH = " + new File(d, "expr_main.txt").getPath());
         }
-        params = params.replace("__OUTDIR__", d.getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", minerR)
-                .replace(tfLine, "TFTARGETMAP_PATH = " + map + " #TF target map file\nMEANTF_PATH = " + (table ? new File(fixture11, "null_table_mean.txt") : new File(d, "no_table_mean.txt")).getPath()
-                        + " #\nSDTF_PATH = " + (table ? new File(fixture11, "null_table_sd.txt") : new File(d, "no_table_sd.txt")).getPath() + " #")
+        params = params.replace("__OUTDIR__", d.getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", pvalue ? minerR : new File(d, "failing_pcauchy.R").getPath())
+                .replace(tfLine, "TFTARGETMAP_PATH = " + map + " #TF target map file\nMEANTF_PATH = " + new File(fixture11, "null_table_mean.txt").getPath()
+                        + " #\nSDTF_PATH = " + new File(fixture11, "null_table_sd.txt").getPath() + " #")
                 .replace(block, "INIT_BLOCKS = {" + start + "} #");
         write(new File(d, "params.txt"), params);
-        if (!table) {
-            write(new File(d, "no_table_mean.txt"), "");
-            write(new File(d, "no_table_sd.txt"), "");
-        }
+        if (!pvalue)
+            write(new File(d, "failing_pcauchy.R"), "source('" + minerR + "')\npcauchy <- function(...) stop('issue 98 injected p-value error')\n");
         if (directoryAtTrajectory && !new File(d, TOP).mkdir()) throw new IllegalStateException("cannot create the directory");
         List<String> cmd = javaWithR();
         if (fast) {
@@ -829,10 +827,10 @@ public class Issue98TFRuns {
         });
 
         //The value in the text of the R call. At debug 0 the calls are not printed, so two runs
-        //have no TF null table: the p-value cannot be read then, and the failure line of that
+        //have a pcauchy that fails: the p-value cannot be read then, and the failure line of that
         //holds the call. With a start block in the map the call holds the TF score. With a
         //start block outside the map there must be no call: the run ends before it is built.
-        final Run callInside = miner("miner-no-null-table-and-a-start-block-in-the-map", mapPart, "1,2,3,4/1,2,3", false);
+        final Run callInside = miner("miner-p-value-fails-and-a-start-block-in-the-map", mapPart, "1,2,3,4/1,2,3", false);
         callInside.owesFailure = true;
         observeMiner(callInside);
         check(callInside.label, "the run ends with status 1 and one failure line whose call is the R call of the TF p-value with the TF score of the block, a number below 1", () -> {
@@ -841,7 +839,7 @@ public class Issue98TFRuns {
             Matcher m = Pattern.compile("^pcauchy\\((0\\.[0-9]+),nullTFData\\[1\\],nullTFData\\[2\\]\\)$").matcher(f[4]);
             return f[3].equals("R returned no result for the TF criterion") && m.matches() && f[5].equals("1,2,3,4/1,2,3") ? null : callInside.line();
         });
-        final Run callOutside = miner("miner-no-null-table-and-a-start-block-outside-the-map", mapPart, "6,7,8,9/1,2,3", false);
+        final Run callOutside = miner("miner-p-value-fails-and-a-start-block-outside-the-map", mapPart, "6,7,8,9/1,2,3", false);
         observeMiner(callOutside);
         undefinedInMiner(callOutside, "starting block", "the TF score of the block is undefined: " + String.format(NO_GENE, 4), "6,7,8,9/1,2,3");
 

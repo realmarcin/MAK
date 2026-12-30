@@ -110,6 +110,8 @@ public class Issue56ToolRuns {
         String[] stays = new String[0];
         /* the R call of the score that is made to fail, as the failure line must give it */
         String call = CALL_FEMC;
+        /* a parameter file for MSEC_KendallC_FEMC with its null tables, in place of the one of the fixture */
+        boolean pairTables = false;
 
         Tool(String name, String mainClass, String... args) {
             this.name = name;
@@ -141,6 +143,11 @@ public class Issue56ToolRuns {
 
         Tool stays(String... f) {
             stays = f;
+            return this;
+        }
+
+        Tool pairTables() {
+            pairTables = true;
             return this;
         }
 
@@ -261,6 +268,7 @@ public class Issue56ToolRuns {
                 .replace("__OUTDIR__", r.dir.getPath())
                 .replace("__FIXDIR__", fixtures.getPath())
                 .replace("__RMETHODS__", new File(fixture11, "inject_miner.R").getPath());
+        if (t.pairTables) params = pairParams(params);
         write(new File(r.dir, "params.txt"), params);
         r.params = params;
         for (int i = 0; i < t.inputs.length; i++)
@@ -322,6 +330,25 @@ public class Issue56ToolRuns {
         System.out.println("RUN " + name + ": inject " + inject + " at " + at + (heap != null ? ", heap " + heap : "") + ", " + (r.ended ? "exit " + r.exit : "stopped by the test")
                 + ", files " + r.files);
         return r;
+    }
+
+    /* The parameter file for MSEC_KendallC_FEMC (criterion 160), with a table of its own for the
+       median and the scale of each component. The tables cover the block sizes of the file, a line for
+       each number of experiments (JMIN to JMAX, 2 to 8) and a column for each number of genes (IMIN
+       to IMAX, 2 to 10), and are made up. */
+    static String pairParams(String params) throws Exception {
+        String[][] tables = {{"MEANMSEC_PATH", "0.40"}, {"SDMSEC_PATH", "0.20"}, {"MEANKENDC_PATH", "0.30"}, {"SDKENDALLC_PATH", "0.15"},
+                {"MEANFEMC_PATH", "0.50"}, {"SDFEMC_PATH", "0.25"}};
+        StringBuilder p = new StringBuilder(params.replaceFirst("(?m)^CRIT_TYPE_INDEX = [0-9]+ ", "CRIT_TYPE_INDEX = 160 "));
+        for (String[] t : tables) {
+            File f = new File(fixtures, "pairs_" + t[0] + ".txt");
+            StringBuilder s = new StringBuilder();
+            for (int j = 0; j < 7; j++)
+                for (int i = 0; i < 9; i++) s.append((Math.round(Double.parseDouble(t[1]) * 1000) + 3 * i + 2 * j) / 1000.0).append(i == 8 ? "\n" : "\t");
+            write(f, s.toString());
+            p.append("\n").append(t[0]).append(" = ").append(f.getPath()).append(" #\n");
+        }
+        return p.toString();
     }
 
     /* Everything under a directory, recursively, relative to it and sorted. */
@@ -549,16 +576,26 @@ public class Issue56ToolRuns {
         failing(bootBlocks, "BootBlocks (random block)", 5, bootValid);
 
         System.out.println("== ScoreMergedPairs: three pairs, the second score fails ==");
-        // The criterion of this tool is fixed in its source (MSEC_KendallC_FEMC) and the fixture
-        // names no null tables for it, so the null-value object prints stack traces of its own
-        // on standard error in every run, valid or not.
+        // The criterion of this tool is fixed in its source (MSEC_KendallC_FEMC). Its null tables
+        // come from the parameter file, so these runs have one that names them (issue 172).
         Tool pairs = new Tool("ScoreMergedPairs", "DataMining.util.ScoreMergedPairs", "overlap_pairs.txt", "blocks_pairs.txt", "__EXPR__", "params.txt")
                 .inputs("overlap_pairs.txt", "blocks_pairs.txt")
                 .results(new String[]{"overlap_pairs.txt_toplist_mergedeffect_min.txt", "overlap_pairs.txt_toplist_intersect_min.txt",
                         "overlap_pairs.txt_data_mergedeffect_min.txt"}, new int[]{2, 2, 3})
                 .done("^wrote data_mergedeffect overlap_pairs\\.txt_data_mergedeffect_min\\.txt$", false)
-                .call(CALL_PAIRS);
+                .call(CALL_PAIRS).pairTables();
         failing(pairs, "ScoreMergedPairs", 2, valid(pairs));
+
+        // the parameter file of the fixture is for FEMCnonull and names no table of the fixed criterion
+        pairs.pairTables = false;
+        Run other = run(pairs, "ScoreMergedPairs-other-criterion", "none", 0, null);
+        String[] otherLines = other.lines(other.stderr, "MAK FAILED");
+        check(other.ended && other.exit == 1 && otherLines.length == 1 && otherLines[0].contains("stage=loading the null tables; ")
+                        && otherLines[0].contains("MSEC for the criterion MSEC_KENDALLC_FEMC cannot be loaded: MEANMSEC_PATH = (not given)"),
+                "ScoreMergedPairs with a parameter file made for another criterion is refused with exit status 1 and one failure line that names the table ["
+                        + (other.ended ? "exit " + other.exit : "stopped by the test") + "; " + (otherLines.length == 1 ? otherLines[0] : otherLines.length + " failure lines") + "]");
+        check(other.evaluations() == 0 && other.files.equals(own(pairs)),
+                "ScoreMergedPairs with a parameter file made for another criterion scores nothing and leaves no result file " + other.seen());
 
         System.out.println("== ListMergeMembers: five blocks merge to three, five scores, the fourth fails ==");
         Tool listMerge = new Tool("ListMergeMembers", "DataMining.ListMergeMembers", "-dir", "blocks_groups.txt", "-crit", "FEMCnonull", "-param", "params.txt",
