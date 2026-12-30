@@ -166,6 +166,7 @@ public class MAKflow {
     private final static String[] CALIBRATED = {"MSE", "MSEC", "MSER", "MADR", "FEM", "FEMC", "FEMR", "LARS", "LARSCE", "LARSRE",
             "KENDALL", "KENDALLC", "KENDALLR", "COR", "CORC", "CORR", "EUC", "EUCC", "EUCR", "SPEARMAN",
             "SPEARMANC", "SPEARMANR", "BINARY", "BINARYC", "BINARYR", "MEAN", "MEDCMEAN", "MEDRMEAN"};
+    private final static List<String> MEANS = Arrays.asList("MEAN", "MEDCMEAN", "MEDRMEAN");
 
     String TF_file = null;
     String feat_file = null;
@@ -2856,7 +2857,7 @@ public class MAKflow {
      * is named after its component: SPEARMAN takes SPEARMAN_median_full.txt and
      * SPEARMAN_0.5IQR_full.txt. A nonull component gets no table. The tables of MAXTF, feat and inter
      * go with their data files, also for featnonull and internonull. The flow ends when a table is
-     * missing. All paths are emptied first.
+     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true.
      *
      * @param prm
      * @param criterion  label of the criterion; the components are divided by "_"
@@ -2870,8 +2871,11 @@ public class MAKflow {
         prm.MEANTF_PATH = prm.SDTF_PATH = prm.TFTARGETMAP_PATH = "";
         prm.MEANFEAT_PATH = prm.SDFEAT_PATH = prm.FEAT_DATA_PATH = "";
         prm.MEANINTERACT_PATH = prm.SDINTERACT_PATH = prm.INTERACT_DATA_PATH = "";
+        //the mean of a run with USE_MEAN is no word of the criterion, and the levels before make no
+        //table of it, so the template names its tables and keeps them
         for (String component : CALIBRATED)
-            setNullPaths(prm, component, t);
+            if (!prm.USE_MEAN || !MEANS.contains(component))
+                setNullPaths(prm, component, t);
 
         if (TF_file != null) {
             t = nullTables(tables, "MAXTF");

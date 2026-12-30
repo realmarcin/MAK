@@ -237,7 +237,8 @@ def components():
         else:
             check(new.status == 0 and len(new.scores) == 2 and all(numbers(s[1])[slot] == numbers(s[2])[slot] != 0 for s in new.scores),
                   n + ' nonull without a table: scored, raw; master asks for a table of it and ends', seen(new) + ' ' + str(new.scores))
-            print('OBSERVED master, %s without a table: %s' % (nonull, seen(ref)))
+            q = probe(n + '-nonull-with-tables', 'ref', nonull, lambda d, n=n: tables(d, [n]), [B43])
+            print('OBSERVED master, %s without a table: %s; with its tables: %s' % (nonull, seen(ref), 'calibrated %s, raw %s, now both %s' % (numbers(q.scores[0][1])[slot], numbers(q.scores[0][2])[slot], numbers(new.scores[0][1])[slot]) if q.scores else seen(q)))
         if n not in UNSCORED:
             r = done[n, 'nonull with tables']
             check(r.status == 0 and len(r.scores) == 2 and r.scores == new.scores, n + ' nonull with its tables given: the same raw scores', seen(r) + ' ' + str(r.scores))
@@ -401,7 +402,7 @@ def miners():
         moves = trajectory(a)[:len(trajectory(m))] if 'B' in k else trajectory(a)
         check(a.status == m.status == 0 and len(moves) > 4 and moves == trajectory(m),
               'MinerFast with USE_MEAN false needs no table of the mean and makes the moves of Miner%s, stages %s' % (' up to its second start' if 'B' in k else '', k), seen(a) + str(trajectory(a)) + str(trajectory(m)))
-        print('OBSERVED master, MinerFast with USE_MEAN false, stages %s: %s; %d blocks in the trajectory, now %d' % (k, seen(b), len(trajectory(b)) - 1, len(trajectory(a)) - 1))
+        print('OBSERVED master, MinerFast with USE_MEAN false, stages %s: %s; %d blocks in the trajectory, now %d' % (k, seen(b), len(trajectory(b)), len(trajectory(a))))
 
 
 NAMES = sorted(list(C) + list(BINARY) + ['MAXTF', 'FEAT', 'INTER'])
@@ -499,6 +500,23 @@ def makflow():
         r = flow('missing-' + l, 'new', l, full, (n,))
         text = 'ERROR: The paths to the null files for the %s criteria are incorrect.' % n
         check(all(r[k][0] == 1 and r[k][4] is None and any(text in e for e in r[k][1]) for k in (7, 15)), l + ' without the tables of %s: both levels end with status 1 and name it' % n, r)
+
+    # USE_MEAN: the levels before make no table of the mean for these criteria, so the template names its own
+    own = {k: os.path.join(WORK, t + '.txt') for k, t in (('MEANMEAN_PATH', 'median'), ('SDMEAN_PATH', '0.5IQR'), ('MEANRMEAN_PATH', 'median'), ('SDRMEAN_PATH', '0.5IQR'), ('MEANCMEAN_PATH', 'median'), ('SDCMEAN_PATH', '0.5IQR'))}
+    with_mean = full.replace('\nUSE_MEAN = false ', '\nUSE_MEAN = true ')
+    for k, v in own.items():
+        with_mean = with_mean.replace('\n%s = old_%s.txt #' % (k, k), '\n%s = %s #' % (k, v))
+    for l, mean in (('MSEC_KENDALLC_FEMC', 'CMEAN'), ('MSER', 'RMEAN')):
+        got = {}
+        for side in ('new', 'ref'):
+            w = flow('use-mean-' + l, side, l, with_mean, keep=True)
+            for k in (7, 15):
+                d = fresh('use-mean-%s-%d-%s' % (l, k, side))
+                write(d + '/params.txt', re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, read(w[k][4])))
+                r = java(d, JARS[side][0], ['DataMining.RunMiner', '-param', 'params.txt', '-debug', '0'])
+                got[side, k] = (r.status, w[k][3].get('MEAN%s_PATH' % mean), {f[f.index('RC_'):] if 'RC_' in f else f: re.sub(r'(?m)^#.*', '#', t) for f, t in outputs(d).items()})
+        check(all(got['new', k][0] == 0 and got['new', k][1] == 'median.txt' and len(got['new', k][2]) == 3 and got['new', k] == got['ref', k] for k in (7, 15)),
+              l + ' with USE_MEAN true and the tables of the mean in the template: both levels keep them, and the searches are those of master', {k: v[:2] + (sorted(v[2]),) for k, v in got.items()})
 
     print('== 7. Three small failures (issue 173) ==')
     r = flow('empty-path', 'new', 'MSEC_KENDALLC_FEMC', plain)
