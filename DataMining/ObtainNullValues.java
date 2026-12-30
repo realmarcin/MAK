@@ -442,6 +442,7 @@ public class ObtainNullValues {
      * used.
      */
     public void setCriteriaNull() {
+        requireColumns(prm.crit, true);
         //based on total expression criterion or interaction criterion or FEATURES
         String[] mean = tableOf(prm.crit, MEAN);
         if (mean != null && (prm.crit.neednull[MEAN] || mean[2] != null && mean[4] != null))
@@ -529,6 +530,7 @@ public class ObtainNullValues {
      * preliminary criterion is scored with the tables of the full criterion (issue 12).
      */
     public void setPreCriteriaNull() {
+        requireColumns(prm.precrit, false);
         for (int i = 0; i < prm.precrit.neednull.length; i++) {
             String[] t = tableOf(prm.precrit, i);
             if (t == null || !prm.precrit.neednull[i])
@@ -634,17 +636,16 @@ public class ObtainNullValues {
     }
 
     /**
-     * Loads the two tables of a component with one column. A table that cannot be loaded ends the
-     * process when the criterion or the preliminary one is calibrated with it. Otherwise it is
-     * loaded when it can be, as the tables of the other nonull components are.
+     * Loads the two tables of a component with one column, when they can be loaded. Whether one that
+     * is missing ends the process is asked with the other tables of the two criteria, in
+     * setCriteriaNull and setPreCriteriaNull.
      *
      * @param component INTER, FEAT or TF
      * @return the median and the 0.5IQR, or null
      */
     private double[][] loadColumns(int component) {
         String[] t = columnsOf(component);
-        Criterion user = calibrated(prm.crit, component) ? prm.crit : calibrated(prm.precrit, component) ? prm.precrit : null;
-        if (user == null && (t[2] == null || t[4] == null))
+        if ((t[2] == null || t[4] == null) && !calibrated(prm.crit, component) && !calibrated(prm.precrit, component))
             return new double[2][];
         String word = component == INTER ? "Interact" : component == FEAT ? "Feat" : "TF";
         System.out.println("load" + (component == INTER ? "Inter" : word) + "Nulls " + t[2] + "\t" + t[4]);
@@ -653,14 +654,28 @@ public class ObtainNullValues {
             try {
                 ret[i] = readColumn(t[2 + 2 * i]);
             } catch (Exception e) {
-                if (user != null)
-                    refuse(user, user == prm.crit, t[0], t[1 + 2 * i], t[2 + 2 * i]);
                 System.out.println("WARNING no " + (i == 0 ? "mean" : "sd") + word + "Null");
             }
         }
         if (ret[0] != null)
             ret[0] = stat.filterAboveEqual(ret[0], 1.0, 1.0, true);
         return ret;
+    }
+
+    /**
+     * Ends the process when a table with one column that the criterion is calibrated with is not loaded.
+     *
+     * @param c
+     * @param full false for the preliminary criterion
+     */
+    private void requireColumns(Criterion c, boolean full) {
+        double[][] loaded = {meanInteractNull, sdInteractNull, meanFeatNull, sdFeatNull, meanTFNull, sdTFNull};
+        for (int component = INTER; component <= TF; component++)
+            for (int i = 0; i < 2; i++)
+                if (calibrated(c, component) && loaded[2 * (component - INTER) + i] == null) {
+                    String[] t = columnsOf(component);
+                    refuse(c, full, t[0], t[1 + 2 * i], t[2 + 2 * i]);
+                }
     }
 
     /**
