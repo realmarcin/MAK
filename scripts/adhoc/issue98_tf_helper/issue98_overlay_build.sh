@@ -15,8 +15,8 @@
 #          three classes the issue 54 build added (Parameters, RunMinerBack and
 #          RunMinerBackFast under DataMining/), the two the issue 99 build added
 #          (InterPolateNulls and MAKflow under DataMining/), the two this issue adds:
-#          TFCrit and func/AnnotateSet under DataMining/, and the two issue 24 added:
-#          ObtainNullValues and Criterion under DataMining/. It needs a source tree that has
+#          TFCrit and func/AnnotateSet under DataMining/, and the three issue 24 added:
+#          ObtainNullValues, Criterion and InitRandVar under DataMining/. It needs a source tree that has
 #          util/StrictFile.java (master ebad6db9 or later). Any class file outside this set
 #          stops the build; the two miners and TFCrit, which has the class of its result,
 #          compile to two class files each, every other class to one.
@@ -66,7 +66,7 @@ NAMES="MoveParams Miner MinerFast ComputeCrit RunMiner RunMinerFast RunMinerSeri
 NAMES="$NAMES BootBlocks EvaluateAllStarts ListMergeMembers ListMergeMembersPreComputed TreeMergeMembers util/ScoreBlocks util/ScoreMergedPairs"
 NAMES="$NAMES MakeNull Parameters RunMinerBack RunMinerBackFast InterPolateNulls MAKflow TFCrit func/AnnotateSet"
 # the lookup of the null tables and the criterion labels (issue 24)
-NAMES="$NAMES ObtainNullValues Criterion"
+NAMES="$NAMES ObtainNullValues Criterion InitRandVar"
 # the one class outside DataMining/, relative to the source root
 EXTRA="util/StrictFile"
 SOURCES=()

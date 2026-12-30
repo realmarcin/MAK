@@ -246,8 +246,8 @@ public class TreeMergeMembers {
 
             criterion = new Criterion(critindex, useMean, true,
                     rmb.orig_prm.USE_ABS_AR, assignCrit.CRITTF[0] == 1 ? true : false, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
-            rmb.orig_prm.crit = criterion;
-            rmb.irv.onv = new ObtainNullValues(rmb.irv.Rengine, rmb.orig_prm, debug);
+            //the tables of this criterion only: the parameter file may name others
+            ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
 
             if (vb.genes.length > rmb.orig_prm.IMAX) {
                 System.out.println("WARNING More genes than allowed " + vb.genes.length + " criterion based on max bounds.");
@@ -594,7 +594,7 @@ public class TreeMergeMembers {
         //prm = new Parameters();
         //prm.read(args[4]);
 
-        rmb = new RunMinerBack(args[4], false);
+        rmb = RunMinerBack.forTool(args[4], null, MINER_STATIC.DEFAULT_DEBUG);
 
         //prm.USE_MEAN = true;
         header = "#" + s;

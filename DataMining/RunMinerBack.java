@@ -50,6 +50,7 @@ public class RunMinerBack {
     int walltime = 0;
 
     boolean run = true;
+    private boolean load_nulls = true;
 
 
     /**
@@ -200,6 +201,25 @@ public class RunMinerBack {
     }
 
     /**
+     * For the tools that score a criterion of their own: runs no search, and loads no null tables. The
+     * tool loads those of its criterion with ObtainNullValues.loadFor.
+     *
+     * @param parameterpath
+     * @param s
+     * @param d
+     * @return
+     */
+    public static RunMinerBack forTool(String parameterpath, SystemResource s, int d) {
+        RunMinerBack ret = new RunMinerBack();
+        ret.sysRes = s;
+        ret.debug = d;
+        ret.run = false;
+        ret.load_nulls = false;
+        ret.init(parameterpath);
+        return ret;
+    }
+
+    /**
      * @param m
      */
     public RunMinerBack(MinerViewBack m) {
@@ -216,7 +236,7 @@ public class RunMinerBack {
     public void updateParameters(String parameterpath) {
         System.out.println("loading parameters " + parameterpath);
         orig_prm.param_path = parameterpath;
-        orig_prm.read(parameterpath);
+        orig_prm.readOrExit(parameterpath);
         //orig_prm = new Parameters(prm);
     }
 
@@ -842,7 +862,7 @@ public class RunMinerBack {
             orig_prm.param_path = s7;
 
         System.out.println("loading parameters " + orig_prm.param_path);
-        orig_prm.read(orig_prm.param_path);
+        orig_prm.readOrExit(orig_prm.param_path);
         System.out.println("RunMinerBack Parameters init HashMap from " + orig_prm.param_path);
         System.out.println(orig_prm.toString());
 
@@ -900,12 +920,7 @@ public class RunMinerBack {
 
         System.out.println("loading parameters " + parameterpath);
         orig_prm.param_path = parameterpath;
-        try {
-            orig_prm.read(parameterpath);
-        } catch (Exception e) {
-            System.out.println("Failed to load parameter file, exiting.");
-            e.printStackTrace();
-        }
+        orig_prm.readOrExit(parameterpath);
 
         System.out.println("RunMinerBack Parameters init from " + parameterpath);
         if (orig_prm != null)
@@ -1044,7 +1059,7 @@ public class RunMinerBack {
      *
      */
     private void initIRV() {
-        irv = new InitRandVar(orig_prm, sysRes, debug > 0 ? true : false);
+        irv = new InitRandVar(orig_prm, sysRes, debug > 0 ? true : false, load_nulls);
         //irv = new InitRandVar(orig_prm, prm.RANDOM_SEED, prm.R_METHODS_PATH, prm.R_DATA_PATH, false);
         if (!irv.Rengine.waitForR()) {
             System.out.println("RunMinerBack initFast: Cannot load R");

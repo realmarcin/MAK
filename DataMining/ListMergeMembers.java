@@ -1482,7 +1482,7 @@ public class ListMergeMembers {
             crit_label = (String) options.get("-crit");
         }
         if (options.get("-param") != null) {
-            rmb = new RunMinerBack((String) options.get("-param"), false);
+            rmb = RunMinerBack.forTool((String) options.get("-param"), null, MINER_STATIC.DEFAULT_DEBUG);
         }
         if (options.get("-numgene") != null) {
             numgene_cutoff = Integer.parseInt((String) options.get("-numgene"));
@@ -1609,8 +1609,8 @@ public class ListMergeMembers {
 
         criterion = new Criterion(critindex, assignCrit.CRITmean[0] == 1 ? true : false, true,
                 rmb.orig_prm.USE_ABS_AR, assignCrit.CRITTF[0] == 1 ? true : false, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
-        rmb.orig_prm.crit = criterion;
-        rmb.irv.onv = new ObtainNullValues(rmb.irv.Rengine, rmb.orig_prm, debug);
+        //the tables of this criterion only: the parameter file may name others
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
 
         passcrits = Criterion.getExprCritTypes(criterion, true, assignCrit.CRITmean[0] == 1 ? true : false, debug);
     }

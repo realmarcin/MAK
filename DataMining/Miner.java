@@ -482,7 +482,6 @@ public class Miner {
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     b, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            //rmb.irv.onv.setCrittoPreCritNulls();
             rmb.irv.prm.PBATCH = 1.0;
             initMoveParam(move_params.move_count);
             int movecount = 0;
@@ -553,7 +552,6 @@ public class Miner {
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            //rmb.irv.onv.setCrittoPreCritNulls();
             rmb.irv.prm.PBATCH = 0.5;
             initMoveParam(move_params.move_count);
             int movecount = 0;

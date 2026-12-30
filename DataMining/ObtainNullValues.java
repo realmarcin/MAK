@@ -20,6 +20,8 @@ import static util.MoreArray.extractColumn;
 public class ObtainNullValues {
     /*The components in the order of Criterion.neednull.*/
     private final static int MEAN = 0, MSE = 1, REG = 2, KENDALL = 3, COR = 4, EUC = 5, SPEARMAN = 6, BINARY = 7;
+    /*The components without a flag there.*/
+    private final static int INTER = 8, FEAT = 9, TF = 10;
     private final static String WAY_OUT = "To score without calibration use a nonull criterion";
 
     private int[] genes;
@@ -77,9 +79,15 @@ public class ObtainNullValues {
         prm = p;
         debug = d;
 
-        loadInterNulls();
-        loadTFNulls();
-        loadFeatNulls();
+        double[][] t = loadColumns(INTER);
+        meanInteractNull = t[0];
+        sdInteractNull = t[1];
+        t = loadColumns(TF);
+        meanTFNull = t[0];
+        sdTFNull = t[1];
+        t = loadColumns(FEAT);
+        meanFeatNull = t[0];
+        sdFeatNull = t[1];
 
         System.out.println("setCriteriaNull " + prm.CRIT_TYPE_INDEX);
         setCriteriaNull();
@@ -87,6 +95,22 @@ public class ObtainNullValues {
         setPreCriteriaNull();
     }
 
+
+    /**
+     * For a tool that scores a criterion of its own: makes it the criterion of the parameters, in the
+     * place of both criteria and of USE_MEAN of the parameter file, and loads its tables and no others.
+     *
+     * @param irv
+     * @param p
+     * @param own
+     * @param d
+     */
+    public static void loadFor(InitRandVar irv, Parameters p, Criterion own, boolean d) {
+        p.crit = own;
+        p.precrit = own;
+        p.USE_MEAN = own.usemean;
+        irv.onv = new ObtainNullValues(irv.Rengine, p, d);
+    }
 
     /**
      * @param vb
@@ -169,19 +193,20 @@ public class ObtainNullValues {
             required(crit, SPEARMAN, nullSpearData);
         }
 
-        //These three have no flag of their own in neednull. Without a pair R gets NULL, and the call
-        //that needs it fails: no raw value takes the place of the calibrated one.
         if (crit.isInteractCrit) {
             nullInteractData = pair(meanInteractNull, sdInteractNull, genes.length);
             assign("nullInteractData", nullInteractData);
+            required(crit, INTER, nullInteractData, meanInteractNull, sdInteractNull);
         }
         if (crit.isFeatureCrit) {
             nullFeatData = pair(meanFeatNull, sdFeatNull, genes.length);
             assign("nullFeatData", nullFeatData);
+            required(crit, FEAT, nullFeatData, meanFeatNull, sdFeatNull);
         }
         if (crit.isTFCrit) {
             nullTFData = pair(meanTFNull, sdTFNull, genes.length);
             assign("nullTFData", nullTFData);
+            required(crit, TF, nullTFData, meanTFNull, sdTFNull);
         }
     }
 
@@ -194,11 +219,10 @@ public class ObtainNullValues {
     private void assign(String name, double[] pair) {
         if (debug)
             System.out.println("R: " + name + (pair == null ? " <- NULL" : "<-c(" + MoreArray.toString(pair, ",") + ")"));
-        if (pair == null)
-            re.eval(name + " <- NULL");
-        else if (!re.assign(name, pair))
+        boolean done = pair == null ? re.eval(name + " <- NULL") != null : re.assign(name, pair);
+        if (!done)
             //R still holds the pair of the block before
-            throw MinerFailure.score("could not assign " + name + " in R", null, genes, exps, null, null);
+            throw MinerFailure.score("could not " + (pair == null ? "clear " : "assign ") + name + " in R", null, genes, exps, null, null);
     }
 
     /**
@@ -221,6 +245,33 @@ public class ObtainNullValues {
                     ", the table of the median covers " + range(mean) + " and that of the 0.5IQR " + range(sd);
         throw MinerFailure.score("no calibration for " + name + " in the criterion " + label(crit) + " at " + genes.length + " genes and " +
                 exps.length + " experiments: " + why + ". " + WAY_OUT, null, genes, exps, null, null);
+    }
+
+    /**
+     * The same for the components whose tables have one column.
+     *
+     * @param crit
+     * @param component INTER, FEAT or TF
+     * @param pair
+     * @param mean
+     * @param sd
+     */
+    private void required(Criterion crit, int component, double[] pair, double[] mean, double[] sd) {
+        if (pair != null || !calibrated(crit, component))
+            return;
+        String why = mean == null || sd == null ? "no null table of " + columnsOf(component)[0] + " is loaded" :
+                "the median is " + cell(mean, genes.length) + " and the 0.5IQR is " + cell(sd, genes.length) +
+                        ", the table of the median covers " + range(mean) + " and that of the 0.5IQR " + range(sd);
+        throw MinerFailure.score("no calibration for " + columnsOf(component)[0] + " in the criterion " + label(crit) + " at " + genes.length +
+                " genes: " + why + ". " + WAY_OUT, null, genes, exps, null, null);
+    }
+
+    /**
+     * @param t
+     * @return the numbers of genes a table with one column covers
+     */
+    private String range(double[] t) {
+        return prm.IMIN + " to " + (prm.IMIN + t.length - 1) + " genes";
     }
 
     /**
@@ -438,11 +489,11 @@ public class ObtainNullValues {
             loadBinaryNulls(prm.MEANBINARYC_PATH, prm.SDBINARYC_PATH);
         }
 
-        if (prm.crit.CORIndex == 1 && !prm.crit.nonull) {
+        if (prm.crit.CORIndex == 1) {
             loadCorNulls(prm.MEANCOR_PATH, prm.SDCOR_PATH);
-        } else if (prm.crit.CORIndex == 2 && !prm.crit.nonull) {
+        } else if (prm.crit.CORIndex == 2) {
             loadCorNulls(prm.MEANCORR_PATH, prm.SDCORR_PATH);
-        } else if (prm.crit.CORIndex == 3 && !prm.crit.nonull) {
+        } else if (prm.crit.CORIndex == 3) {
             loadCorNulls(prm.MEANCORC_PATH, prm.SDCORC_PATH);
         }
 
@@ -560,113 +611,72 @@ public class ObtainNullValues {
     }
 
     /**
+     * The three components whose tables have one column, by the number of genes: the label, and the
+     * names and values of the two paths.
      *
+     * @param component INTER, FEAT or TF
+     * @return
      */
-    private void loadInterNulls() {
-        if (prm.MEANINTERACT_PATH != null && prm.SDINTERACT_PATH != null) {
-            File t1 = new File(prm.MEANINTERACT_PATH);
-            if (!t1.exists())
-                refuse(prm.crit, true, "inter", "MEANINTERACT_PATH", prm.MEANINTERACT_PATH);
-            File t2 = new File(prm.SDINTERACT_PATH);
-            if (!t2.exists())
-                refuse(prm.crit, true, "inter", "SDINTERACT_PATH", prm.SDINTERACT_PATH);
-
-            System.out.println("loadInterNulls " + prm.MEANINTERACT_PATH + "\t" + prm.SDINTERACT_PATH);
-            try {
-                String[][] m = (String[][]) TabFile.readtoArray(prm.MEANINTERACT_PATH);
-                meanInteractNull = extractColumn(m, 1);
-                finite(meanInteractNull);
-
-                meanInteractNull = stat.filterAboveEqual(meanInteractNull, 1.0, 1.0, true);
-
-                if (debug) {
-                    System.out.println("meanInteractNull " + MoreArray.toString(meanInteractNull, ","));
-                }
-            } catch (Exception e) {
-                System.out.println("WARNING no meanInteractNull");
-            }
-            try {
-                String[][] s = (String[][]) TabFile.readtoArray(prm.SDINTERACT_PATH);
-                sdInteractNull = extractColumn(s, 1);
-                finite(sdInteractNull);
-            } catch (Exception e) {
-                System.out.println("WARNING no sdInteractNull");
-            }
-        }
+    private String[] columnsOf(int component) {
+        return component == INTER ? new String[]{"inter", "MEANINTERACT_PATH", prm.MEANINTERACT_PATH, "SDINTERACT_PATH", prm.SDINTERACT_PATH} :
+                component == FEAT ? new String[]{"feat", "MEANFEAT_PATH", prm.MEANFEAT_PATH, "SDFEAT_PATH", prm.SDFEAT_PATH} :
+                        new String[]{"TF", "MEANTF_PATH", prm.MEANTF_PATH, "SDTF_PATH", prm.SDTF_PATH};
     }
 
     /**
-     *
+     * @param c
+     * @param component INTER, FEAT or TF
+     * @return true if the criterion has the component and it is not nonull
      */
-    private void loadTFNulls() {
-        if (prm.MEANTF_PATH != null && prm.SDTF_PATH != null) {
-            File t1 = new File(prm.MEANTF_PATH);
-            if (!t1.exists())
-                refuse(prm.crit, true, "TF", "MEANTF_PATH", prm.MEANTF_PATH);
-            File t2 = new File(prm.SDTF_PATH);
-            if (!t2.exists())
-                refuse(prm.crit, true, "TF", "SDTF_PATH", prm.SDTF_PATH);
-
-            System.out.println("loadTFNulls " + prm.MEANTF_PATH + "\t" + prm.SDTF_PATH);
-            try {
-                String[][] m = (String[][]) TabFile.readtoArray(prm.MEANTF_PATH);
-                meanTFNull = extractColumn(m, 1);
-                finite(meanTFNull);
-
-                meanTFNull = stat.filterAboveEqual(meanTFNull, 1.0, 1.0, true);
-
-                if (debug) {
-                    System.out.println("loadTFNulls " + MoreArray.toString(meanTFNull, ","));
-                }
-            } catch (Exception e) {
-                System.out.println("WARNING no meanTFNull");
-            }
-            try {
-                String[][] s = (String[][]) TabFile.readtoArray(prm.SDTF_PATH);
-                sdTFNull = extractColumn(s, 1);
-                finite(sdTFNull);
-            } catch (Exception e) {
-                System.out.println("WARNING no sdTFNull");
-            }
-        }
+    private static boolean calibrated(Criterion c, int component) {
+        return component == INTER ? c.isInteractCrit && !label(c).contains("internonull") :
+                component == FEAT ? c.isFeatureCrit && !label(c).contains("featnonull") : c.isTFCrit;
     }
 
     /**
+     * Loads the two tables of a component with one column. A table that cannot be loaded ends the
+     * process when the criterion or the preliminary one is calibrated with it. Otherwise it is
+     * loaded when it can be, as the tables of the other nonull components are.
      *
+     * @param component INTER, FEAT or TF
+     * @return the median and the 0.5IQR, or null
      */
-    private void loadFeatNulls() {
-        if (prm.MEANFEAT_PATH != null && prm.SDFEAT_PATH != null) {
-            File t1 = new File(prm.MEANFEAT_PATH);
-            if (!t1.exists())
-                refuse(prm.crit, true, "feat", "MEANFEAT_PATH", prm.MEANFEAT_PATH);
-            File t2 = new File(prm.SDFEAT_PATH);
-            if (!t2.exists())
-                refuse(prm.crit, true, "feat", "SDFEAT_PATH", prm.SDFEAT_PATH);
-
-            System.out.println("loadFeatNulls " + prm.MEANFEAT_PATH + "\t" + prm.SDFEAT_PATH);
+    private double[][] loadColumns(int component) {
+        String[] t = columnsOf(component);
+        Criterion user = calibrated(prm.crit, component) ? prm.crit : calibrated(prm.precrit, component) ? prm.precrit : null;
+        if (user == null && (t[2] == null || t[4] == null))
+            return new double[2][];
+        String word = component == INTER ? "Interact" : component == FEAT ? "Feat" : "TF";
+        System.out.println("load" + (component == INTER ? "Inter" : word) + "Nulls " + t[2] + "\t" + t[4]);
+        double[][] ret = new double[2][];
+        for (int i = 0; i < 2; i++) {
             try {
-                String[][] m = (String[][]) util.TabFile.readtoArray(prm.MEANFEAT_PATH);
-                //System.out.println("loadFeatNulls " + m.length + "\t" + m[0].length);
-                meanFeatNull = extractColumn(m, 1);
-                finite(meanFeatNull);
-
-                meanFeatNull = stat.filterAboveEqual(meanFeatNull, 1.0, 1.0, true);
-
-                if (debug) {
-                    System.out.println("meanFeatnull " + MoreArray.toString(meanFeatNull, ","));
-                }
+                ret[i] = readColumn(t[2 + 2 * i]);
             } catch (Exception e) {
-                System.out.println("WARNING no meanFeatNull");
-                //e.printStackTrace();
-            }
-            try {
-                String[][] s = (String[][]) TabFile.readtoArray(prm.SDFEAT_PATH);
-                sdFeatNull = extractColumn(s, 1);
-                finite(sdFeatNull);
-            } catch (Exception e) {
-                System.out.println("WARNING no sdFeatNull");
+                if (user != null)
+                    refuse(user, user == prm.crit, t[0], t[1 + 2 * i], t[2 + 2 * i]);
+                System.out.println("WARNING no " + (i == 0 ? "mean" : "sd") + word + "Null");
             }
         }
+        if (ret[0] != null)
+            ret[0] = stat.filterAboveEqual(ret[0], 1.0, 1.0, true);
+        return ret;
+    }
+
+    /**
+     * Reads a null table with one column, by the rules of readTable.
+     *
+     * @param path
+     * @return
+     * @throws IllegalArgumentException if the table has no finite number at all
+     */
+    private static double[] readColumn(String path) {
+        if (path == null || path.length() == 0 || !new File(path).isFile())
+            throw new IllegalArgumentException("no file: " + path);
+        double[] t = extractColumn((String[][]) TabFile.readtoArray(path), 1);
+        if (finite(t) == 0)
+            throw new IllegalArgumentException("no number in " + path);
+        return t;
     }
 
     /**
@@ -871,31 +881,4 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
     }
-
-    /**
-     *
-     */
-    public void setCrittoPreCritNulls() {
-        meanMeanNull = precrit_meanMeanNull;
-        sdMeanNull = precrit_sdMeanNull;
-
-        meanMSENull = precrit_meanMSENull;
-        sdMSENull = precrit_sdMSENull;
-
-        meanKendNull = precrit_meanKendNull;
-        sdKendNull = precrit_sdKendNull;
-
-        meanBinaryNull = precrit_meanBinaryNull;
-        sdBinaryNull = precrit_sdBinaryNull;
-
-        meanRegNull = precrit_meanRegNull;
-        sdRegNull = precrit_sdRegNull;
-
-        meanCorNull = precrit_meanCorNull;
-        sdCorNull = precrit_sdCorNull;
-
-        meanEucNull = precrit_meanEUCNull;
-        sdEucNull = precrit_sdEUCNull;
-    }
-
 }
