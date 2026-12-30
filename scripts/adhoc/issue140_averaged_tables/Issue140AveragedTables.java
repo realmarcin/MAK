@@ -537,11 +537,28 @@ public class Issue140AveragedTables {
         return w;
     }
 
+    /* The directory of a stand-in for R, for runs that are not about the smoothing: since issue 24 level 5 stops
+       when the smoothing fails or leaves out a table. It reads the script of level 5, goes to the directory of its
+       setwd line and copies each averaged table there to the name of its smoothed table. */
+    static String standInForR() {
+        File r = new File(work, "stand-in-for-R/R");
+        try {
+            if (!r.isFile()) {
+                r.getParentFile().mkdirs();
+                write(r, "#!/bin/bash\ncd \"$(sed -n 's/^setwd(\"\\(.*\\)\")$/\\1/p')\" && for f in *raw.txt; do cp \"$f\" \"${f%raw.txt}full.txt\" || exit 1; done\n");
+                if (!r.setExecutable(true)) throw new IllegalStateException("not executable: " + r);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return r.getParent();
+    }
+
     static int flowRuns = 0;
 
     /* One run of MAKflow in a workspace, which is its working directory. The java of level 4 is
        found on PATH and takes its classes from CLASSPATH, as on a cluster. Without smoothing
-       there is no R on PATH: level 5, where it starts, writes its script and smooths nothing. */
+       a stand-in for R is on PATH: level 5, where it starts, writes its script and fits nothing. */
     static Run mak(String workspace, int start, int stop, String crit, boolean stdoutToFile, boolean smoothing) throws Exception {
         return mak(jar, workspace, start, stop, crit, stdoutToFile, smoothing);
     }
@@ -558,7 +575,7 @@ public class Issue140AveragedTables {
         if (!stdoutToFile) cmd.addAll(Arrays.asList("-stdout", "n"));
         Map<String, String> env = new TreeMap<String, String>();
         env.put("CLASSPATH", theJar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
-        env.put("PATH", new File(javaBin).getParent() + ":" + (smoothing ? rHome + "/bin:" : "") + "/usr/bin:/bin");
+        env.put("PATH", new File(javaBin).getParent() + ":" + (smoothing ? rHome + "/bin" : standInForR()) + ":/usr/bin:/bin");
         return child(new File(work, workspace), cmd, env, log);
     }
 

@@ -882,11 +882,28 @@ public class Issue149NullSettings {
         return child("makflow " + ws, new File(flow, ws), Arrays.asList(javaBin, "DataMining.MAKflow", "-parameters", p.getPath()), flowEnv(), new File(flow, ws + "-" + start + ".out"), new File(flow, ws + "-" + start + ".err"));
     }
 
+    /* The directory of a stand-in for R, for runs that are not about the smoothing: since issue 24 level 5 stops
+       when the smoothing fails or leaves out a table. It reads the script of level 5, goes to the directory of its
+       setwd line and copies each averaged table there to the name of its smoothed table. */
+    static String standInForR() {
+        File r = new File(work, "stand-in-for-R/R");
+        try {
+            if (!r.isFile()) {
+                r.getParentFile().mkdirs();
+                write(r, "#!/bin/bash\ncd \"$(sed -n 's/^setwd(\"\\(.*\\)\")$/\\1/p')\" && for f in *raw.txt; do cp \"$f\" \"${f%raw.txt}full.txt\" || exit 1; done\n");
+                if (!r.setExecutable(true)) throw new IllegalStateException("not executable: " + r);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return r.getParent();
+    }
+
     static Map<String, String> flowEnv() {
         Map<String, String> env = new TreeMap<String, String>();
         env.put("CLASSPATH", jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
-        //no R on the path: level 5, where it starts, smooths nothing
-        env.put("PATH", new File(javaBin).getParent() + ":/usr/bin:/bin");
+        //a stand-in for R: level 5, where it starts, runs no smoothing
+        env.put("PATH", new File(javaBin).getParent() + ":" + standInForR() + ":/usr/bin:/bin");
         env.put("JAVA_TOOL_OPTIONS", "-Djava.library.path=" + jriDir + (nativeFlag ? " --enable-native-access=ALL-UNNAMED" : ""));
         return env;
     }
