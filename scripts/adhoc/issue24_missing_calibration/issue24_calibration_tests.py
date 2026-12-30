@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+# Date: 2026-12-30
+# Issue: realmarcin/MAK #24 (a calibration that is required and missing stops the score), #169 (one
+#        method sets the null table paths of levels 7 and 15 of MAKflow), #171 (the mean setting of
+#        MinerFast), #172 (the tables of ScoreMergedPairs), #173 (three small failures).
+# Purpose: The tests that issue24_calibration_run_tests.sh starts. Every case is a run of a MAK
+#          class in a JVM of its own, with real R and the Miner.R under test. The runs that must
+#          not change are made with the reference jar and its Miner.R as well.
+# Inputs:  environment variables ISSUE24_*, set by the runner.
+# Outputs: standard output: PASS, FAIL and OBSERVED lines and a total; ISSUE24_WORK/ with a
+#          directory per case.
+# Usage:   through issue24_calibration_run_tests.sh
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+E = {k[8:]: v for k, v in os.environ.items() if k.startswith('ISSUE24_')}
+WORK, JRI, FIX, F11, F56 = E['WORK'], E['JRI'], E['FIXTURES'], E['FIXTURE11'], E['FIXTURE56']
+JAVA = E['JAVA']
+JARS = {'new': (E['JAR'], E['MINER']), 'ref': (E['REF_JAR'], E['REF_MINER'])}
+WAY_OUT = 'To score without calibration use a nonull criterion'
+passed = failed = 0
+POOL = ThreadPoolExecutor(max_workers=8)
+
+# component: its criterion, a nonull criterion, the names of its two paths, its place in the scores
+C = {}
+def component(name, median, scale, slot, nonull=None):
+    C[name] = (name if not name.startswith('BINARY') else 'Binary' + name[6:], nonull or name + 'nonull', median, scale, slot)
+for n in ('MSE', 'MSER', 'MSEC', 'MADR'):
+    component(n, 'MEAN%s_PATH' % n, 'SD%s_PATH' % n, 1)
+for n in ('FEM', 'FEMR', 'FEMC', 'LARS', 'LARSRE', 'LARSCE'):
+    component(n, 'MEAN%s_PATH' % n, 'SD%s_PATH' % n, 2)
+for n in ('', 'R', 'C'):
+    component('KENDALL' + n, 'MEANKEND%s_PATH' % n, 'SDKENDALL%s_PATH' % n, 3)
+    component('COR' + n, 'MEANCOR%s_PATH' % n, 'SDCOR%s_PATH' % n, 4)
+    component('EUC' + n, 'MEANEUC%s_PATH' % n, 'SDEUC%s_PATH' % n, 5)
+    component('SPEARMAN' + n, 'MEANSPEAR%s_PATH' % n, 'SDSPEAR%s_PATH' % n, 6, 'SPEARMAN%s_nonull' % n)
+component('MEAN', 'MEANMEAN_PATH', 'SDMEAN_PATH', 0)
+component('MEDRMEAN', 'MEANRMEAN_PATH', 'SDRMEAN_PATH', 0)
+component('MEDCMEAN', 'MEANCMEAN_PATH', 'SDCMEAN_PATH', 0)
+BINARY = {'BINARY' + n: ('MEANBINARY%s_PATH' % n, 'SDBINARY%s_PATH' % n) for n in ('', 'R', 'C')}
+# R 4.3 and later cannot score these at all, with or without tables, on either jar
+UNSCORED = ('LARS', 'LARSRE', 'LARSCE')
+
+LABELS = open(os.path.join(WORK, 'labels.txt')).read().split() if os.path.isfile(os.path.join(WORK, 'labels.txt')) else []
+
+
+def check(ok, what, seen: object = ''):
+    global passed, failed
+    if ok:
+        passed += 1
+    else:
+        failed += 1
+    print(('PASS ' if ok else 'FAIL ') + what + ('' if ok else ' [' + portable(str(seen))[:700] + ']'), flush=True)
+
+
+def portable(s):
+    for path, name in ((WORK, 'WORK'), (FIX, 'FIXTURES'), (F11, 'FIXTURE11')):
+        s = s.replace(path, name)
+    return s
+
+
+def read(path):
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return f.read()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(text)
+    return path
+
+
+class Run:
+    """What one JVM did: its directory, exit status, output, failure lines and scores."""
+    dir, out, err, failure = '', '', '', ''
+    status: object = None
+    failures: list = []
+    scores: list = []
+
+
+def java(directory, jar, args, properties=(), timeout=150):
+    """One JVM, with its standard output and standard error in files of the directory."""
+    cp = os.pathsep.join((E['CLASSES'], jar, os.path.join(JRI, 'JRI.jar')))
+    cmd = [JAVA, '--enable-native-access=ALL-UNNAMED', '-Djava.library.path=' + JRI] + list(properties) + ['-cp', cp] + args
+    env = dict(os.environ, CLASSPATH=cp)
+    r = Run()
+    r.dir = directory
+    with open(os.path.join(directory, 'stdout.log'), 'wb') as o, open(os.path.join(directory, 'stderr.log'), 'wb') as e:
+        p = subprocess.Popen(cmd, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=o, stderr=e)
+        try:
+            r.status = p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            r.status = 'stopped by the test'
+    r.out, r.err = read(os.path.join(directory, 'stdout.log')), read(os.path.join(directory, 'stderr.log'))
+    r.failures = [l for l in r.err.split('\n') if l.startswith('MAK FAILED')]
+    r.failure = r.failures[0] if len(r.failures) == 1 else '%d failure lines' % len(r.failures)
+    r.scores = [l.split(' ')[1:] for l in r.out.split('\n') if l.startswith('SCORE ')]
+    return r
+
+
+def seen(r):
+    return 'status %s; %s; %d scores' % (r.status, r.failure, len(r.scores))
+
+
+def number(label):
+    return LABELS.index(label) + 1
+
+
+def table(path, start, step, cells=None, genes=9, experiments=7, first=(2, 2)):
+    """A made-up table: a line for each number of experiments, a column for each number of genes.
+    cells replaces single cells, by (genes, experiments)."""
+    lines = []
+    for j in range(experiments):
+        lines.append('\t'.join((cells or {}).get((first[0] + i, first[1] + j), '%.4f' % value(start, step, first[0] + i, first[1] + j, first)) for i in range(genes)))
+    return write(path, '\n'.join(lines) + '\n')
+
+
+def value(start, step, genes, experiments, first=(2, 2)):
+    return start + step * (genes - first[0]) + 3 * step * (experiments - first[1])
+
+
+def parameters(directory, side, criterion, paths, pre=None, edits=()):
+    """The parameter file of the issue 11 fixture for one criterion, with the paths given."""
+    p = read(os.path.join(F11, 'params_main.template.txt'))
+    p = p.replace('__OUTDIR__', directory).replace('__FIXDIR__', FIX).replace('__RMETHODS__', JARS[side][1])
+    for old, new in (('CRIT_TYPE_INDEX = 198 ', 'CRIT_TYPE_INDEX = %d ' % number(criterion)),
+                     ('PRECRIT_TYPE_INDEX = 38 ', 'PRECRIT_TYPE_INDEX = %d ' % number(pre or criterion))) + tuple(edits):
+        if ('\n' + old) not in p:
+            raise ValueError('not in the parameter file: ' + old)
+        p = p.replace('\n' + old, '\n' + new, 1)
+    p += ''.join('\n%s = %s #' % kv for kv in paths.items()) + '\n'
+    return write(os.path.join(directory, 'params.txt'), p)
+
+
+def fresh(name):
+    d = os.path.join(WORK, 'runs', name)
+    os.makedirs(d)
+    return d
+
+
+def tables(directory, names, cells=None):
+    """Good tables for the components, each with numbers of its own; cells: {(name, 0 or 1): {...}}"""
+    paths = {}
+    for n in names:
+        k = sorted(C).index(n)
+        for which, (key, start, step) in enumerate(((C[n][2], 0.30 + 0.01 * k, 0.003), (C[n][3], 0.10 + 0.005 * k, 0.002))):
+            paths[key] = table(os.path.join(directory, key + '.txt'), start, step, (cells or {}).get((n, which)))
+    return paths
+
+
+def pair(name, genes, experiments):
+    k = sorted(C).index(name)
+    return (float('%.4f' % value(0.30 + 0.01 * k, 0.003, genes, experiments)), float('%.4f' % value(0.10 + 0.005 * k, 0.002, genes, experiments)))
+
+
+def probe(name, side, criterion, paths_of, blocks, pre=None, which='full', edits=()):
+    d = fresh(name + '-' + side)
+    paths = paths_of(d)
+    p = parameters(d, side, criterion, paths, pre, edits)
+    return java(d, JARS[side][0], ['Issue24Probe', p] + blocks, ['-Dissue24.criterion=' + which])
+
+
+B43, B53, B34 = '1,2,3,4/1,2,3', '1,2,3,4,9/1,2,3', '1,2,3/1,2,3,5'
+BIG = '1,2,3,4,5,6,7,8,9,10,11,12/1,2,3,4,5,6,7,8,9,10'
+
+
+def numbers(text):
+    return [float.fromhex(x) for x in text.split(',')]
+
+
+def without(paths, *keys):
+    return {k: v for k, v in paths.items() if k not in keys}
+
+
+def loading(r, name, criterion, key, path):
+    return (r.status == 1 and len(r.failures) == 1 and not r.scores and 'READY' not in r.out and 'stage=loading the null tables; ' in r.failure
+            and 'the null table of %s for the criterion %s cannot be loaded: %s = %s' % (name, criterion, key, path) in r.failure and WAY_OUT in r.failure)
+
+
+def stopped(r, name, genes, experiments, done=0):
+    return (r.status == 1 and len(r.failures) == 1 and len(r.scores) == done
+            and re.search(r'no calibration for %s in the criterion \S+ at %d genes and %d experiments: ' % (name, genes, experiments), r.failure) is not None
+            and 'covers 2 to 10 genes and 2 to 8 experiments' in r.failure and WAY_OUT in r.failure)
+
+
+def components():
+    print('== 1. Every component, alone: complete tables, tables that are missing or cannot be read, and cells ==')
+    jobs = {}
+    for n in C:
+        crit, nonull, median, scale, slot = C[n]
+        full = lambda d, n=n: tables(d, [n])
+        blocks = [B43, B34] if n not in UNSCORED else [B43]
+        for side in ('new', 'ref'):
+            jobs[n, 'complete', side] = POOL.submit(probe, n + '-complete', side, crit, full, blocks)
+            jobs[n, 'nonull', side] = POOL.submit(probe, n + '-nonull', side, nonull, lambda d: {}, blocks)
+        jobs[n, 'nonull with tables'] = POOL.submit(probe, n + '-nonull-with-tables', 'new', nonull, full, blocks)
+        def gone(d, n=n, key=median):
+            return dict(tables(d, [n]), **{key: os.path.join(d, 'no-such-file.txt')})
+        def garbage(d, n=n, key=median):
+            return dict(tables(d, [n]), **{key: write(os.path.join(d, 'garbage.txt'), 'no\tnumber\nin\there\n')})
+        jobs[n, 'not given'] = POOL.submit(probe, n + '-not-given', 'new', crit, lambda d: {}, [B43])
+        jobs[n, 'scale not given'] = POOL.submit(probe, n + '-scale-not-given', 'new', crit, lambda d, n=n, s=scale: without(tables(d, [n]), s), [B43])
+        jobs[n, 'gone'] = POOL.submit(probe, n + '-gone', 'new', crit, gone, [B43])
+        jobs[n, 'garbage'] = POOL.submit(probe, n + '-garbage', 'new', crit, garbage, [B43])
+        for what, which, cell in (('NA median', 0, 'NA'), ('NaN median', 0, 'NaN'), ('NaN scale', 1, 'NaN'), ('infinite scale', 1, 'Inf'), ('zero scale', 1, '0'), ('negative scale', 1, '-0.1')):
+            jobs[n, what] = POOL.submit(probe, n + '-' + what.replace(' ', '-'), 'new', crit, lambda d, n=n, w=which, c=cell: tables(d, [n], {(n, w): {(4, 3): c}}), [B43])
+    done = {k: j.result() for k, j in jobs.items()}
+    for n in C:
+        crit, nonull, median, scale, slot = C[n]
+        new, ref = done[n, 'complete', 'new'], done[n, 'complete', 'ref']
+        if n in UNSCORED:
+            check(new.status == ref.status == 1 and 'R returned no result' in new.failure and 'R returned no result' in ref.failure,
+                  n + ' complete tables: R cannot score it, on master too, and the tables are not the reason', seen(new) + ' / ' + seen(ref))
+        else:
+            check(new.status == 0 and len(new.scores) == 2 and new.scores == ref.scores, n + ' complete tables: the scores of two blocks are those of master to the last bit', seen(new) + ' ' + str(new.scores) + ' / ' + str(ref.scores))
+            bad = []
+            for (block, calibrated, raw), (g, e) in zip(new.scores, ((4, 3), (3, 4))):
+                m, s = pair(n, g, e)
+                want = 0.5 + math.atan((numbers(raw)[slot] - m) / s) / math.pi
+                if abs(numbers(calibrated)[slot] - want) > 1e-12:
+                    bad.append('%s: %r, not %r' % (block, numbers(calibrated)[slot], want))
+            check(len(new.scores) == 2 and not bad, n + ' complete tables: the calibrated value is that of the cell of its own table for the size of the block', bad or seen(new))
+        new, ref = done[n, 'nonull', 'new'], done[n, 'nonull', 'ref']
+        if n in UNSCORED:
+            check(new.status == 1 and 'R returned no result' in new.failure, n + ' nonull without a table: the tables are loaded or not asked for, and R cannot score it', seen(new))
+        elif ref.status == 0 and len(ref.scores) == 2:
+            check(new.status == 0 and new.scores == ref.scores and all(numbers(s[1])[slot] in (numbers(s[2])[slot], 0.0) for s in new.scores),
+                  n + ' nonull without a table: scored, raw, as on master to the last bit', seen(new) + ' ' + str(new.scores) + ' / ' + str(ref.scores))
+        else:
+            check(new.status == 0 and len(new.scores) == 2 and all(numbers(s[1])[slot] == numbers(s[2])[slot] != 0 for s in new.scores),
+                  n + ' nonull without a table: scored, raw; master asks for a table of it and ends', seen(new) + ' ' + str(new.scores))
+            print('OBSERVED master, %s without a table: %s' % (nonull, seen(ref)))
+        if n not in UNSCORED:
+            r = done[n, 'nonull with tables']
+            check(r.status == 0 and len(r.scores) == 2 and r.scores == new.scores, n + ' nonull with its tables given: the same raw scores', seen(r) + ' ' + str(r.scores))
+        check(loading(done[n, 'not given'], n, crit, median, '(not given)'), n + ' no table given: the run stops when the tables are loaded, status 1, criterion, component and path named', seen(done[n, 'not given']))
+        check(loading(done[n, 'scale not given'], n, crit, scale, '(not given)'), n + ' only the scale not given: the same, and the scale is named', seen(done[n, 'scale not given']))
+        r = done[n, 'gone']
+        check(loading(r, n, crit, median, os.path.join(r.dir, 'no-such-file.txt')), n + ' a table that is not there: the same, with the path', seen(r))
+        r = done[n, 'garbage']
+        check(loading(r, n, crit, median, os.path.join(r.dir, 'garbage.txt')), n + ' a table without a number: the same, with the path', seen(r))
+        for what in ('NA median', 'NaN median', 'NaN scale', 'infinite scale', 'zero scale', 'negative scale'):
+            check(stopped(done[n, what], n, 4, 3), n + ' ' + what + ': the block is not scored; component, sizes and range of the table named', seen(done[n, what]))
+
+
+def joined():
+    print('== 2. Joined criteria, two blocks in turn, sizes outside the table, the preliminary criterion ==')
+    r = probe('joined-missing', 'new', 'MSECnonull_KENDALLC_FEMC', lambda d: tables(d, ['FEMC']), [B43])
+    check(loading(r, 'KENDALLC', 'MSECNONULL_KENDALLC_FEMC', 'MEANKENDC_PATH', '(not given)') or loading(r, 'KENDALLC', 'MSECnonull_KENDALLC_FEMC', 'MEANKENDC_PATH', '(not given)'),
+          'one nonull component and one missing table: the run stops for the other component', seen(r))
+    r = probe('joined-cell', 'new', 'MSECnonull_KENDALLC_FEMC', lambda d: tables(d, ['KENDALLC', 'FEMC'], {('FEMC', 0): {(4, 3): 'NA'}}), [B43])
+    check(stopped(r, 'FEMC', 4, 3), 'one nonull component and one missing cell: the block stops for the other component', seen(r))
+    for crit, names in (('MSECnonull_KENDALLC_FEMC', ['KENDALLC', 'FEMC']), ('MSEC_KENDALLC_FEMC', ['MSEC', 'KENDALLC', 'FEMC']), ('MSEC_KENDALLCnonull_FEMC', ['MSEC', 'FEMC']),
+                        ('MSE_KENDALL_SPEARMAN_FEM', ['MSE', 'KENDALL', 'SPEARMAN', 'FEM'])):
+        a, b = (probe('joined-complete-' + crit, s, crit, lambda d: tables(d, names), [B43, B34, B53, BIG]) for s in ('new', 'ref'))
+        check(a.status == 0 and len(a.scores) == 4 and a.scores == b.scores, crit + ' with complete tables: four blocks, one larger than the table, as on master to the last bit', seen(a) + ' / ' + seen(b))
+    a = probe('large', 'new', 'MSEC', lambda d: tables(d, ['MSEC']), [BIG])
+    m, s = pair('MSEC', 10, 8)
+    check(a.status == 0 and len(a.scores) == 1 and abs(numbers(a.scores[0][1])[1] - (0.5 + math.atan((numbers(a.scores[0][2])[1] - m) / s) / math.pi)) < 1e-12,
+          'a block above the table takes its last line and column, as before', seen(a))
+    hole = lambda d: tables(d, ['MSEC'], {('MSEC', 0): {(5, 3): 'NA'}})
+    r = probe('two-blocks', 'new', 'MSEC', hole, [B43, B53])
+    check(stopped(r, 'MSEC', 5, 3, 1) and r.scores[0][0] == B43, 'two blocks in turn, the second without a cell: the first is scored, the second stops and does not take the pair of the first', seen(r))
+    q = probe('two-blocks', 'ref', 'MSEC', hole, [B43, B53])
+    print('OBSERVED master, the same two blocks: %s; the second block: calibrated %s, raw %s' % ((seen(q),) + tuple(numbers(q.scores[1][k])[1] for k in (1, 2)) if len(q.scores) == 2 else (seen(q), None, None)))
+    small = (('IMIN = 2 ', 'IMIN = 4 '),)
+    low = lambda d: {k: table(os.path.join(d, k + '.txt'), a, 0.002, first=(4, 2), genes=7) for k, a in (('MEANMSEC_PATH', 0.4), ('SDMSEC_PATH', 0.1))}
+    r = probe('small', 'new', 'MSEC', low, ['1,2,3/1,2,3,5'], edits=small)
+    check(r.status == 1 and not r.scores and 'no calibration for MSEC in the criterion MSEC at 3 genes and 4 experiments: ' in r.failure and 'covers 4 to 10 genes' in r.failure,
+          'a block below the smallest size has no cell and is not scored', seen(r))
+    q = probe('small', 'ref', 'MSEC', low, ['1,2,3/1,2,3,5'], edits=small)
+    print('OBSERVED master, a block below the smallest size: %s%s' % (seen(q), '; calibrated %s, raw %s' % tuple(numbers(q.scores[0][k])[1] for k in (1, 2)) if q.scores else ''))
+    r = probe('pre-missing', 'new', 'FEMC', lambda d: tables(d, ['FEMC']), [B43], pre='MSEC')
+    check(r.status == 1 and 'the null table of MSEC for the preliminary criterion MSEC cannot be loaded: MEANMSEC_PATH = (not given)' in r.failure and not r.scores,
+          'a preliminary criterion without its table: the run stops when the tables are loaded', seen(r))
+    r = probe('pre-nonull', 'new', 'FEMC', lambda d: tables(d, ['FEMC']), [B43], pre='MSECnonull', which='pre')
+    check(r.status == 0 and len(r.scores) == 1, 'a nonull preliminary criterion needs no table, whatever the full one is', seen(r))
+    r = probe('pre-other', 'new', 'FEMC', lambda d: tables(d, ['FEMC', 'MSEC']), [B43], pre='MSEC', which='pre')
+    check(r.status == 1 and not r.scores and 'no null table of MSEC is loaded, because a preliminary criterion is scored with the tables of the full criterion, here FEMC' in r.failure,
+          'a preliminary criterion with a component that the full one has not: it has no table to be scored with (issue 12), and stops', seen(r))
+    q = probe('pre-other', 'ref', 'FEMC', lambda d: tables(d, ['FEMC', 'MSEC']), [B43], pre='MSEC', which='pre')
+    print('OBSERVED master, the same preliminary criterion: %s%s' % (seen(q), '; calibrated %s, raw %s' % tuple(numbers(q.scores[0][k])[1] for k in (1, 2)) if q.scores else ''))
+    for crit, key, comp in (('Binary', 'MEANBINARY_PATH', 'Binary'), ('BinaryR', 'MEANBINARY_PATH', 'Binary'), ('BinaryC', 'MEANBINARY_PATH', 'Binary')):
+        r = probe('binary-' + crit, 'new', crit, lambda d: {}, [B43])
+        check(loading(r, comp, crit, key, '(not given)'), crit + ' without a table is refused with status 1' + ('' if crit == 'Binary' else ' and asks for the table of Binary (issue 174)'), seen(r))
+    # TF, features and interactions
+    for crit, comp, key, data in (('MSECnonull_KENDALLCnonull_FEMCnonull', 'MAXTF', 'MEANTF_PATH', {'TFTARGETMAP_PATH': 'tf_map.txt'}), ('featnonull', 'feat', 'MEANFEAT_PATH', {'FEAT_DATA_PATH': 'feat_main.txt'}),
+                                  ('internonull', 'inter', 'MEANINTERACT_PATH', {'INTERACT_DATA_PATH': 'feat_main.txt'})):  # the reader takes the two paths only together
+        name = 'other-' + comp
+        ed = tuple((k + ' =  #', k + ' = %s #' % os.path.join(F11, v)) for k, v in data.items())
+        r = probe(name, 'new', crit, lambda d: {k: os.path.join(d, 'no-such-file.txt') for k in (key, key.replace('MEAN', 'SD'))}, [B43], edits=ed)
+        check(r.status == 1 and len(r.failures) == 1 and 'cannot be loaded: %s = %s' % (key, os.path.join(r.dir, 'no-such-file.txt')) in r.failure and 'READY' not in r.out,
+              comp + ': a table that is not there stops the run with status 1 and the path', seen(r))
+
+
+def labels():
+    print('== 3. The labels: which components need a null ==')
+    out = {}
+    for side in ('new', 'ref'):
+        r = java(fresh('labels-' + side), JARS[side][0], ['Issue24Labels'])
+        # by the number too: MSEC_inter is in the list twice
+        out[side] = {(l.split(' ')[2], l.split(' ')[3], l.split(' ')[1]): l for l in r.out.split('\n') if l.startswith('LABEL ')}
+    differ = sorted({k[0] for k in out['new'] if re.sub(r'(neednull|requires_null)=\S+', '', out['new'][k]) != re.sub(r'(neednull|requires_null)=\S+', '', out['ref'][k])})
+    check(len(out['new']) == 2 * len(LABELS) == 464 and not differ, 'all 232 labels, with and without USE_MEAN: nothing but the flags of the nulls differs from master', differ)
+    change = sorted({k[0] for k in out['new'] if out['new'][k] != out['ref'][k]})
+    check(change == sorted(['MADRnonull_noninvert', 'MADRnonull', 'LARSnonull', 'LARSREnonull', 'LARSCEnonull', 'SPEARMANC_nonull', 'SPEARMANR_nonull', 'SPEARMAN_nonull']),
+          'the flags change for the eight nonull labels that were not recognised, and for no other', change)
+    wrong = []
+    for i, l in enumerate(LABELS):
+        flags = re.search(r'neednull=\[([^]]*)\]', out['new'][l, 'USE_MEAN=false', str(i + 1)]).group(1).split(',')
+        parts = l.upper().replace('_NONULL', 'NONULL').split('_')
+        want = ['true'] * 8
+        for p in parts:
+            q = p[:-6] if p.endswith('NONULL') else None
+            if q in C:
+                want[C[q][4]] = 'false'
+            elif q in BINARY:
+                want[7] = 'false'
+        if flags != want:
+            wrong.append((l, flags))
+    check(not wrong, 'the flag of a component is off exactly when its own name in the label is nonull', wrong)
+
+
+def files(d):
+    """What a run left in its directory, besides what the test put there."""
+    given = ('params.txt', 'stdout.log', 'stderr.log', 'blocks_trajectory.txt', 'blocks_pairs.txt', 'overlap_pairs.txt')
+    return sorted(f for f in os.listdir(d) if f not in given and not f.endswith('_PATH.txt'))
+
+
+def body(path):
+    return re.sub(r'(?m)^#.*?Runtime: [0-9.E-]+', '#', read(path))
+
+
+def outputs(d):
+    return {f: body(os.path.join(d, f)) for f in files(d) if 'parameters' not in f}
+
+
+def tool(name, side, criterion, paths_of, main, args, inputs=(), pre=None, edits=(), timeout=150):
+    d = fresh(name + '-' + side)
+    paths = paths_of(d)
+    parameters(d, side, criterion, paths, pre, edits)
+    for f in inputs:
+        shutil.copy(os.path.join(F56, f), d)
+    return java(d, JARS[side][0], [main] + args, timeout=timeout)
+
+
+def miners():
+    print('== 4. The miners and the list tools ==')
+    MINER, ARGS = 'DataMining.RunMiner', ['-param', 'params.txt', '-debug', '0']
+    three = ['MSEC', 'KENDALLC', 'FEMC']
+    whole = lambda d: tables(d, three)
+    hole = lambda d: tables(d, three, {('KENDALLC', 1): {(5, 3): '0'}})
+    a, b = (tool('miner-complete', s, 'MSEC_KENDALLC_FEMC', whole, MINER, ARGS) for s in ('new', 'ref'))
+    check(a.status == b.status == 0 and len(outputs(a.dir)) == 3 and outputs(a.dir) == outputs(b.dir), 'a search with complete tables: trajectory and rankings as on master', seen(a) + str(files(a.dir)))
+    r = tool('miner-cell', 'new', 'MSEC_KENDALLC_FEMC', hole, MINER, ARGS)
+    left = [f for f in files(r.dir) if 'failed' not in f]
+    check(r.status == 1 and len(r.failures) == 1 and 'no calibration for KENDALLC in the criterion MSEC_KENDALLC_FEMC at 5 genes and 3 experiments' in r.failure and 'block=none' not in r.failure and not left,
+          'a search that meets a missing cell: status 1, one message with component, sizes and block, and no trajectory or ranking', seen(r) + str(left))
+    q = tool('miner-cell', 'ref', 'MSEC_KENDALLC_FEMC', hole, MINER, ARGS)
+    print('OBSERVED master, the same search: %s; files %s' % (seen(q), files(q.dir)))
+    SB, SA = 'DataMining.util.ScoreBlocks', ['-bic', 'blocks_trajectory.txt', '-param', 'params.txt', '-crits', 'MSEC_KENDALLC_FEMC']
+    listed = ['blocks_trajectory.txt']
+    a = tool('scoreblocks-complete', 'new', 'MSEC_KENDALLC_FEMC', whole, SB, SA, listed)
+    b = tool('scoreblocks-complete', 'ref', 'MSEC_KENDALLC_FEMC', whole, SB, SA, listed)
+    check(a.status == b.status == 0 and outputs(a.dir) and outputs(a.dir) == outputs(b.dir), 'ScoreBlocks with complete tables: the results of master', seen(a) + str(files(a.dir)) + seen(b) + str(files(b.dir)))
+    r = tool('scoreblocks-cell', 'new', 'MSEC_KENDALLC_FEMC', hole, SB, SA, listed)
+    check(r.status == 1 and len(r.failures) == 1 and 'no calibration for KENDALLC' in r.failure and 'at 5 genes and 3 experiments' in r.failure and not files(r.dir),
+          'ScoreBlocks that meets a missing cell at its second block: status 1, one message, no result file', seen(r) + str(files(r.dir)))
+    PAIRS, PA = 'DataMining.util.ScoreMergedPairs', ['overlap_pairs.txt', 'blocks_pairs.txt', os.path.join(F11, 'expr_main.txt'), 'params.txt']
+    # the tool does not end by itself after its work, so only its refusals are run here, with a short limit; the issue 56 tests have the rest
+    listed = ['overlap_pairs.txt', 'blocks_pairs.txt']
+    for missing in three:
+        r = tool('pairs-without-' + missing, 'new', 'FEMCnonull', lambda d: tables(d, [n for n in three if n != missing]), PAIRS, PA, listed, 'MSECnonull', timeout=20)
+        check(loading(r, missing, 'MSEC_KENDALLC_FEMC', C[missing][2], '(not given)') and not files(r.dir), 'ScoreMergedPairs without the table of %s: status 1, the table named, no result file' % missing, seen(r) + str(files(r.dir)))
+    r = tool('pairs-cell', 'new', 'MSEC_KENDALLC_FEMC', hole, PAIRS, PA, listed, 'MSECnonull', timeout=20)
+    check(r.status == 1 and 'no calibration for KENDALLC' in r.failure and 'at 5 genes and 3 experiments' in r.failure and not files(r.dir), 'ScoreMergedPairs that meets a missing cell: status 1, one message, no result file', seen(r) + str(files(r.dir)))
+
+    print('== 5. MinerFast and the mean (issue 171) ==')
+    FAST = 'Issue54FastRun'
+    seq = (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = sSBNM '),)
+    mean = seq + (('USE_MEAN = false ', 'USE_MEAN = true '),)
+    a, b = (tool('fast-mean', s, 'FEMCnonull', lambda d: tables(d, ['MEDCMEAN']), FAST, ARGS, (), 'MSECnonull', mean) for s in ('new', 'ref'))
+    check(a.status == b.status == 0 and 'ISSUE54 MINER DataMining.MinerFast' in a.out and len(outputs(a.dir)) == 3 and outputs(a.dir) == outputs(b.dir),
+          'MinerFast with USE_MEAN true, over all four kinds of stages: trajectory and rankings as on master', seen(a) + str(files(a.dir)) + seen(b))
+    a, b = (tool('fast-mean-tables', s, 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three + ['MEDCMEAN']), FAST, ARGS, (), 'MSECnonull', mean) for s in ('new', 'ref'))
+    check(a.status == b.status == 0 and len(outputs(a.dir)) == 3 and outputs(a.dir) == outputs(b.dir), 'the same with a criterion of three calibrated components', seen(a) + seen(b))
+    trajectory = lambda r: [l.split('\t')[2:4] for f, t in outputs(r.dir).items() if f.endswith('_toplist.txt') for l in t.split('\n')[1:] if l]
+    for k, s in (('sS', ()), ('sSBNM', seq)):
+        a = tool('fast-no-mean-' + k, 'new', 'FEMCnonull', lambda d: {}, FAST, ARGS, (), 'MSECnonull', s)
+        m = tool('miner-no-mean-' + k, 'new', 'FEMCnonull', lambda d: {}, MINER, ARGS, (), 'MSECnonull', s)
+        b = tool('fast-no-mean-' + k, 'ref', 'FEMCnonull', lambda d: {}, FAST, ARGS, (), 'MSECnonull', s)
+        # over all the stages MinerFast starts a second time from the first block, on master too, and Miner does not
+        moves = trajectory(a)[:len(trajectory(m))] if 'B' in k else trajectory(a)
+        check(a.status == m.status == 0 and len(moves) > 4 and moves == trajectory(m),
+              'MinerFast with USE_MEAN false needs no table of the mean and makes the moves of Miner%s, stages %s' % (' up to its second start' if 'B' in k else '', k), seen(a) + str(trajectory(a)) + str(trajectory(m)))
+        print('OBSERVED master, MinerFast with USE_MEAN false, stages %s: %s; %d blocks in the trajectory, now %d' % (k, seen(b), len(trajectory(b)) - 1, len(trajectory(a)) - 1))
+
+
+NAMES = sorted(list(C) + list(BINARY) + ['MAXTF', 'FEAT', 'INTER'])
+PREFIX = 'expr_main_nulls_abs000_g3_6_e3_6_n4_'
+
+
+def workspace(i, side, label, template, drop=()):
+    d = os.path.join(WORK, 'flow', '%s-%s' % (side, i))
+    for s in ('level1.1', 'level5.1', 'level6.0', 'level6.1', 'level14.1'):
+        os.makedirs(os.path.join(d, s))
+    for t in (d, d + '/level1.1'):
+        shutil.copy(os.path.join(F11, 'expr_main.txt'), t)
+    for f in ('expr_main.Rdata', 'expr_main_geneids.txt', 'expr_main_expids.txt'):
+        os.link(os.path.join(FIX, f), os.path.join(d, 'level1.1', f))
+    for n in NAMES:
+        if n not in drop:
+            for t in ('median', '0.5IQR'):
+                os.link(os.path.join(WORK, t + '.txt'), os.path.join(d, 'level5.1', PREFIX + n + '_' + t + '_full.txt'))
+    for f in ('level6.1/expr_main_STARTS_abs0_I10_100_J10_50_RC.txt', 'level14.1/refinement_input.txt'):
+        shutil.copy(os.path.join(F56, 'blocks_two.txt'), os.path.join(d, f))
+    write(os.path.join(d, 'template.txt'), template)
+    return d
+
+
+def flow(i, side, label, template, drop=(), keep=False):
+    """Levels 7 and 15 of MAKflow for one label: {level: (status, ERROR lines, number of the criterion, {path: table})}"""
+    d = workspace(i, side, label, template, drop)
+    result = {}
+    for level, where in ((7, 'level7_iter1.1'), (15, 'level15.1')):
+        low = label.lower()
+        p = 'R = %s\nstart = %d\nstop = %d\ndata = expr_main.txt\ncrit = %s\nrefine = y\nrunminer_param = %s\n' % (JARS[side][1], level, level, label, os.path.join(d, 'template.txt'))
+        for word, key, f in (('feat', 'feat', 'feat_main.txt'), ('maxtf', 'TF', 'tf_map.txt'), ('inter', 'inter', 'feat_main.txt')):
+            if word in low:
+                p += '%s = %s\n' % (key, os.path.join(F11, f))
+        p += 'localpath = %s/\nworkspace = %s\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n' % (os.path.dirname(d), os.path.basename(d))
+        write(os.path.join(d, 'flow%d.txt' % level), p)
+        r = java(d, JARS[side][0], ['DataMining.MAKflow', '-parameters', 'flow%d.txt' % level, '-stdout', 'n'])
+        os.rename(d + '/stdout.log', d + '/stdout%d.log' % level)
+        os.rename(d + '/stderr.log', d + '/stderr%d.log' % level)
+        written, crit, name = {}, None, None
+        for base, _, fs in os.walk(os.path.join(d, where)):
+            for f in sorted(fs):
+                if f.endswith('parameters.txt') and name is None:
+                    name = os.path.join(base, f)
+                    for l in read(name).split('\n'):
+                        m = re.match(r'((?:MEAN|SD)[A-Z]*_PATH) = ([^#]*?) *#', l)
+                        if m and m.group(2):
+                            written[m.group(1)] = os.path.basename(m.group(2)).replace(PREFIX, '').replace('_full.txt', '')
+                        m = re.match(r'CRIT_TYPE_INDEX = (\d+)', l)
+                        if m:
+                            crit = int(m.group(1))
+        errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or partition' not in l]
+        exception = re.search(r'Exception in thread.*', r.err)
+        result[level] = (r.status, errors + ([exception.group(0)] if exception else []), crit, written, name)
+    if not keep:
+        shutil.rmtree(d + '/level5.1')
+        shutil.rmtree(d + '/level1.1')
+    return result
+
+
+def expected(label):
+    """The tables of a label, from its words alone."""
+    want, words = {}, label.upper().split('_')
+    for k, w in enumerate(words):
+        if w == 'NONULL' or words[k + 1:k + 2] == ['NONULL']:
+            continue
+        base = {'INTERNONULL': 'INTER', 'FEATNONULL': 'FEAT'}.get(w, w)  # their tables go with the data file, as before
+        keys = C[base][2:4] if base in C else BINARY.get(base) or {'MAXTF': ('MEANTF_PATH', 'SDTF_PATH'), 'FEAT': ('MEANFEAT_PATH', 'SDFEAT_PATH'), 'INTER': ('MEANINTERACT_PATH', 'SDINTERACT_PATH')}.get(base)
+        if keys:
+            want[keys[0]], want[keys[1]] = base + '_median', base + '_0.5IQR'
+    return want
+
+
+def makflow():
+    print('== 6. MAKflow: levels 7 and 15 name the same tables, for every label (issue 169) ==')
+    plain = read(os.path.join(F11, 'params_main.template.txt')).replace('__OUTDIR__', WORK).replace('__FIXDIR__', F11).replace('__RMETHODS__', JARS['new'][1])
+    keys = [k for v in C.values() for k in v[2:4]] + [k for v in BINARY.values() for k in v]
+    # every path of a template that levels 7 and 15 write with an old value
+    full = plain.replace('ANNOTATION_PATH =  #', 'ANNOTATION_PATH = old_annotation.txt #') + ''.join('\n%s = old_%s.txt #' % (k, k) for k in keys) + '\n'
+    jobs = [POOL.submit(flow, i + 1, 'new', l, full) for i, l in enumerate(LABELS)]
+    done = [j.result() for j in jobs]
+    ends = [(l, r[k][:2]) for l, r in zip(LABELS, done) for k in (7, 15) if r[k][0] != 0 or r[k][2] != number(l)]
+    check(not ends, 'all 232 labels: levels 7 and 15 end with status 0 and write a parameter file for the label', ends[:5])
+    differ = [(l, r[7][3], r[15][3]) for l, r in zip(LABELS, done) if r[7][3] != r[15][3]]
+    check(not differ, 'all 232 labels: the two levels name the same tables', differ[:3])
+    wrong = [(l, k, r[k][3], expected(l)) for l, r in zip(LABELS, done) for k in (7, 15) if r[k][3] != expected(l)]
+    check(not wrong, 'all 232 labels: every calibrated component has the table of its own name, and no path of the template is left', '%d, first %s' % (len(wrong), wrong[:2]))
+
+    r = flow('spearman-alone', 'new', 'SPEARMAN', full, ('SPEARMANC',))
+    want = {'MEANSPEAR_PATH': 'SPEARMAN_median', 'SDSPEAR_PATH': 'SPEARMAN_0.5IQR'}
+    check(r[7][0] == r[15][0] == 0 and r[7][3] == r[15][3] == want, 'SPEARMAN without tables of SPEARMANC: both levels take the tables of SPEARMAN', r)
+    r = done[number('SPEARMAN') - 1]
+    check(r[7][3] == r[15][3] == want, 'SPEARMAN with tables of SPEARMANC beside it: the same', r)
+    for l, n in (('SPEARMAN', 'SPEARMAN'), ('MADR', 'MADR'), ('LARSRE', 'LARSRE'), ('MEDRMEAN', 'MEDRMEAN'), ('BinaryC', 'BINARYC'), ('MSEC_KENDALLC_FEMC', 'KENDALLC')):
+        r = flow('missing-' + l, 'new', l, full, (n,))
+        text = 'ERROR: The paths to the null files for the %s criteria are incorrect.' % n
+        check(all(r[k][0] == 1 and r[k][4] is None and any(text in e for e in r[k][1]) for k in (7, 15)), l + ' without the tables of %s: both levels end with status 1 and name it' % n, r)
+
+    print('== 7. Three small failures (issue 173) ==')
+    r = flow('empty-path', 'new', 'MSEC_KENDALLC_FEMC', plain)
+    check(r[15][0] == 0 and r[15][3] == expected('MSEC_KENDALLC_FEMC'), 'level 15 with a template that leaves paths empty ends with status 0 and writes its parameter file', r[15])
+    r = done[number('BinaryC') - 1]
+    check(r[7][3].get('SDBINARYC_PATH') == r[15][3].get('SDBINARYC_PATH') == 'BINARYC_0.5IQR', 'the scale path of BINARYC is written under the name that is read', r)
+
+    print('== 8. From MAKflow to the miner ==')
+    for l in ('MSEC_KENDALLC_FEMC', 'SPEARMAN', 'SPEARMAN_nonull', 'SPEARMANC_nonull', 'SPEARMANR_nonull', 'MADR', 'MEDRMEAN', 'MEDCMEAN', 'Binary'):
+        w = flow('to-miner-' + l, 'new', l, plain, keep=True)
+        for k in (7, 15):
+            d = fresh('from-flow-%s-%d' % (l, k))
+            if w[k][4] is None:
+                check(False, '%s: level %d wrote no parameter file' % (l, k), w[k])
+                continue
+            p = re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, read(w[k][4]))
+            write(d + '/params.txt', p)
+            r = java(d, JARS['new'][0], ['DataMining.RunMiner', '-param', 'params.txt', '-debug', '0'])
+            check(r.status == 0 and not r.failures and any(f.endswith('_toplist.txt') for f in files(d)), '%s: the miner ends its search with the parameter file of level %d' % (l, k), seen(r) + str(files(d)))
+
+
+def main():
+    global LABELS
+    r = java(fresh('names'), JARS['new'][0], ['Issue24Labels'])
+    LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
+    for t, a in (('median', 0.4), ('0.5IQR', 0.1)):
+        table(os.path.join(WORK, t + '.txt'), a, 0.01, genes=4, experiments=4)
+    components()
+    joined()
+    labels()
+    miners()
+    makflow()
+    print('ISSUE24 CALIBRATION TOTAL pass=%d fail=%d' % (passed, failed), flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -333,8 +333,9 @@ public class Issue56ToolRuns {
     }
 
     /* The parameter file for MSEC_KendallC_FEMC (criterion 160), with a table of its own for the
-       median and the scale of each component. The tables cover the block sizes of the file, IMIN
-       to IMAX (2 to 10) genes by JMIN to JMAX (2 to 8) experiments, and are made up. */
+       median and the scale of each component. The tables cover the block sizes of the file, a line for
+       each number of experiments (JMIN to JMAX, 2 to 8) and a column for each number of genes (IMIN
+       to IMAX, 2 to 10), and are made up. */
     static String pairParams(String params) throws Exception {
         String[][] tables = {{"MEANMSEC_PATH", "0.40"}, {"SDMSEC_PATH", "0.20"}, {"MEANKENDC_PATH", "0.30"}, {"SDKENDALLC_PATH", "0.15"},
                 {"MEANFEMC_PATH", "0.50"}, {"SDFEMC_PATH", "0.25"}};
@@ -342,8 +343,8 @@ public class Issue56ToolRuns {
         for (String[] t : tables) {
             File f = new File(fixtures, "pairs_" + t[0] + ".txt");
             StringBuilder s = new StringBuilder();
-            for (int i = 0; i < 9; i++)
-                for (int j = 0; j < 7; j++) s.append((Math.round(Double.parseDouble(t[1]) * 1000) + 3 * i + 2 * j) / 1000.0).append(j == 6 ? "\n" : "\t");
+            for (int j = 0; j < 7; j++)
+                for (int i = 0; i < 9; i++) s.append((Math.round(Double.parseDouble(t[1]) * 1000) + 3 * i + 2 * j) / 1000.0).append(i == 8 ? "\n" : "\t");
             write(f, s.toString());
             p.append("\n").append(t[0]).append(" = ").append(f.getPath()).append(" #\n");
         }
