@@ -352,7 +352,7 @@ public class RunMinerBackFast {
                 System.out.println("setLabels gene " + gene_labels.length + "\t" + gene_labels[0]);
             } catch (Exception e1) {
                 e1.printStackTrace();
-                if (orig_prm.TFTARGETMAP_PATH != null) {
+                if (orig_prm.TFTARGETMAP_PATH != null && orig_prm.scoresTF()) {
                     System.out.println("setLabels no gene id labels but TF targets defined");
                     System.out.println("tried path " + gread);
                     System.exit(0);

@@ -79,6 +79,9 @@ public class ObtainNullValues {
         prm = p;
         debug = d;
 
+        if (mapGiven() && !prm.scoresTF())
+            System.out.println("the TF map is not used, because no criterion of the run has MAXTF in its label: TFTARGETMAP_PATH = " + prm.TFTARGETMAP_PATH);
+
         double[][] t = loadColumns(INTER);
         meanInteractNull = t[0];
         sdInteractNull = t[1];
@@ -433,7 +436,15 @@ public class ObtainNullValues {
     private void refuse(Criterion c, boolean full, String component, String name, String path) {
         MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables",
                 "the null table of " + component + " for the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " cannot be loaded: " +
-                        name + " = " + (path == null || path.length() == 0 ? "(not given)" : path) + ". " + WAY_OUT, null, null, null, null));
+                        name + " = " + (path == null || path.length() == 0 ? "(not given)" : path) + ". " + WAY_OUT +
+                        (component.equals("TF") ? ", and one without MAXTF to score without TF" : ""), null, null, null, null));
+    }
+
+    /**
+     * @return true if the parameter file names a TF map
+     */
+    private boolean mapGiven() {
+        return prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0;
     }
 
     /**
@@ -663,12 +674,18 @@ public class ObtainNullValues {
     }
 
     /**
-     * Ends the process when a table with one column that the criterion is calibrated with is not loaded.
+     * Ends the process when a table with one column that the criterion is calibrated with is not loaded,
+     * or when the criterion includes the TF score and there is no TF map: a TF score of zero must not
+     * stand in for it.
      *
      * @param c
      * @param full false for the preliminary criterion
      */
     private void requireColumns(Criterion c, boolean full) {
+        if (c.isTFCrit && !mapGiven())
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables",
+                    "the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " is asked for with MAXTF, and there is no TF map: TFTARGETMAP_PATH = (not given). " +
+                            "Give a TF map and its null tables, or use a criterion without MAXTF", null, null, null, null));
         double[][] loaded = {meanInteractNull, sdInteractNull, meanFeatNull, sdFeatNull, meanTFNull, sdTFNull};
         for (int component = INTER; component <= TF; component++)
             for (int i = 0; i < 2; i++)

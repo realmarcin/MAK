@@ -469,7 +469,7 @@ public class Miner {
                 System.out.println("run batch mode full " + cur);
             //set precrit to orig full
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.irv.prm.CRIT_TYPE_INDEX;
-            boolean b = rmb.irv.TFtargetmap != null ? true : false;
+            boolean b = Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX);
             //System.out.println("run batch mode full " + b);
             boolean require_null = true;
 
@@ -497,7 +497,7 @@ public class Miner {
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
 
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
-                    rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
+                    Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;
 
@@ -514,7 +514,7 @@ public class Miner {
                 require_null = false;
 
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
-                    rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
+                    Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.PBATCH = 0.0;
 
@@ -534,7 +534,7 @@ public class Miner {
             //reset precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
-                    rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
+                    Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;
             if (debug)
@@ -550,7 +550,7 @@ public class Miner {
                 require_null = false;
 
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
-                    rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
+                    Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.PBATCH = 0.5;
             initMoveParam(move_params.move_count);
@@ -566,7 +566,7 @@ public class Miner {
             //reset precrit to orig, batch to orig
             rmb.irv.prm.PRECRIT_TYPE_INDEX = rmb.orig_prm.PRECRIT_TYPE_INDEX;
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
-                    rmb.irv.TFtargetmap != null ? true : false, rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
+                    Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, require_null, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
             rmb.irv.prm.batch = rmb.orig_prm.batch;
             if (debug)
@@ -1051,7 +1051,9 @@ public class Miner {
         VBPCandidate.setDataAndMean(rmb.expr_matrix.data);
 
         run_stage = role;
-        double[][] cur_precrit = getCriteriaForBlock(VBPCandidate, rmb.irv.prm.crit);
+        //scored with the full criterion, unless only one of the two includes TF
+        double[][] cur_precrit = getCriteriaForBlock(VBPCandidate,
+                rmb.irv.prm.precrit.isTFCrit != rmb.irv.prm.crit.isTFCrit ? rmb.irv.prm.precrit : rmb.irv.prm.crit);
 
         boolean use_mean_now = rmb.irv.prm.precrit.isMeanCrit ? true : rmb.irv.prm.USE_MEAN;
         if (debug) {
@@ -3054,6 +3056,7 @@ e.printStackTrace();
         if (!MinerFailure.finite(fullcrit))
             throw MinerFailure.undefined("pre-criterion of the current block", fullcrit, ComputeCrit.callsFor(VBPCandidate.genes, VBPCandidate.exps), VBPCandidate.genes, VBPCandidate.exps);
         run_stage = "candidate pre-criterion";
+        boolean[] candidate_crits = rmb.irv.prm.crit.exprCritsWithTFOf(rmb.irv.prm.precrit);
         if (debug)
             System.out.println("getTopList VBPCandidate fullcrit " + fullcrit);
 
@@ -3130,7 +3133,7 @@ e.printStackTrace();
                     throw MinerFailure.score("the pre-criteria of a candidate were null", null, curIc, curJc, null, null);
                 }
 
-                double curval = ValueBlockPre.computeFullCrit(cur_pCritDouble, true, rmb.irv.prm.crit.which_expr_crits,
+                double curval = ValueBlockPre.computeFullCrit(cur_pCritDouble, true, candidate_crits,
                         debug_createPreCritTopList);
                 if (debug_createPreCritTopList) {
                     System.out.println("getTopList cur_pCritDouble crit " + curval + "\tcur_max " + cur_max);
@@ -3171,7 +3174,7 @@ e.printStackTrace();
                             ppi_val_list = MINER_STATIC.shift(ppi_val_list, cur_pCritDouble[7], posPre);
                         if (rmb.irv.prm.precrit.isFeatureCrit)
                             feature_val_list = MINER_STATIC.shift(feature_val_list, cur_pCritDouble[8], posPre);
-                        if (rmb.irv.TFtargetmap != null)
+                        if (rmb.irv.prm.precrit.isTFCrit)
                             curmaxTF_list = MINER_STATIC.shift(curmaxTF_list, cur_pCritDouble[9], posPre);
                         curstring_list = MINER_STATIC.shift(curstring_list, curId, posPre);
 
@@ -3195,7 +3198,7 @@ e.printStackTrace();
                             ppi_val_list = MINER_STATIC.shift(ppi_val_list, cur_pCritDouble[7], posPre);
                         if (rmb.irv.prm.precrit.isFeatureCrit)
                             feature_val_list = MINER_STATIC.shift(feature_val_list, cur_pCritDouble[8], posPre);
-                        if (rmb.irv.TFtargetmap != null)
+                        if (rmb.irv.prm.precrit.isTFCrit)
                             curmaxTF_list = MINER_STATIC.shift(curmaxTF_list, cur_pCritDouble[9], posPre);
 
                         curstring_list = MINER_STATIC.shift(curstring_list, curId, posPre);
@@ -3231,7 +3234,7 @@ e.printStackTrace();
                             ppi_val_list = MINER_STATIC.shift(ppi_val_list, cur_pCritDouble[7], posPre);
                         if (rmb.irv.prm.precrit.isFeatureCrit)
                             feature_val_list = MINER_STATIC.shift(feature_val_list, cur_pCritDouble[8], posPre);
-                        if (rmb.irv.TFtargetmap != null)
+                        if (rmb.irv.prm.precrit.isTFCrit)
                             curmaxTF_list = MINER_STATIC.shift(curmaxTF_list, cur_pCritDouble[9], posPre);
                         curstring_list = MINER_STATIC.shift(curstring_list, curId, posPre);
                         added++;
@@ -3280,7 +3283,6 @@ e.printStackTrace();
                     vbnow.all_precriteria[ValueBlock_STATIC.interact_IND] = ppi_val_list[i];
                 if (rmb.irv.prm.precrit.isFeatureCrit)
                     vbnow.all_precriteria[ValueBlock_STATIC.feat_IND] = feature_val_list[i];
-                //if (rmb.irv.TFtargetmap != null)
                 if (rmb.irv.prm.precrit.isTFCrit)
                     vbnow.all_precriteria[ValueBlock_STATIC.TF_IND] = curmaxTF_list[i];
 
@@ -3680,7 +3682,7 @@ e.printStackTrace();
                         System.out.println("moveProper Candidate move is suboptimal and forced by " + text + "\t" + curCriterion);
                     }
                 }
-                if (rmb.irv.TFtargetmap != null)
+                if (rmb.irv.prm.crit.isTFCrit)
                     VBPCandidate.all_criteria[ValueBlock_STATIC.TF_IND] = consideredBlock.all_criteria[ValueBlock_STATIC.TF_IND];
                 VBPCandidate.updateOverlap(VBPInitialSTART, VBPCandidate);
                 VBPCandidate.NRCoords((int[][]) ret.get(0));

@@ -37,7 +37,7 @@ class BootBlocks extends Program {
         rmb = new RunMinerBack(args[1], sysRes, 0, false);
 
         criterion = new Criterion(rmb.orig_prm.crit.crit, rmb.orig_prm.USE_MEAN, true,
-                rmb.orig_prm.USE_ABS_AR, rmb.orig_prm.MEANTF_PATH != null ? true : false, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
+                rmb.orig_prm.USE_ABS_AR, rmb.orig_prm.crit.isTFCrit, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
 
         Random rand = new Random(152666);
         try {

@@ -188,14 +188,6 @@ public class InitRandVar {
             if (load_nulls)
                 onv = new ObtainNullValues(Rengine, prm, debug);
 
-            System.out.println("read prm.TFTARGETMAP_PATH " + prm.TFTARGETMAP_PATH);
-            if (prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0) {
-                TFtargetmap = loadTFranks(prm.TFTARGETMAP_PATH);
-                System.out.println("read TFtargetmap " + TFtargetmap.data.length + "\t" + TFtargetmap.data[0].length);
-                System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
-                //System.out.println("TFtargetmap.ylabels " + MoreArray.toString(TFtargetmap.ylabels, ","));
-            }
-
             if (prm.ANNOTATION_PATH != null && prm.ANNOTATION_PATH.length() > 0) {
                 annotations = new HashMap();
                 loadAnnotations();
@@ -203,7 +195,8 @@ public class InitRandVar {
         }
 
         System.out.println("read prm.TFTARGETMAP_PATH " + prm.TFTARGETMAP_PATH);
-        if (prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0) {
+        //a tool that loads the null tables of a criterion of its own has not set that criterion yet
+        if (prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0 && (!load_nulls || prm.scoresTF())) {
             TFtargetmap = InitRandVar.loadTFranks(prm.TFTARGETMAP_PATH);
             System.out.println("read TFtargetmap " + TFtargetmap.data.length + "\t" + TFtargetmap.data[0].length);
             System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
