@@ -1106,7 +1106,7 @@ public class Issue99NullTaskRuns {
         //each case is a copy of the workspace as the tasks left it
         final String[] owed = {nullprefix + "FEAT_0.5IQR_raw.txt", nullprefix + "FEAT_median_raw.txt", nullprefix + "FEMR_0.5IQR_raw.txt", nullprefix + "FEMR_median_raw.txt",
                 nullprefix + "MSER_0.5IQR_raw.txt", nullprefix + "MSER_median_raw.txt"};
-        final String script = "java DataMining.InterPolateNulls level2.1/files_of_interest/ level4.1/" + nullprefix + " -prefix " + nullprefix + " -tasks 3";
+        final String script = "java DataMining.InterPolateNulls level2.1/files_of_interest/ level4.1/" + nullprefix + " -prefix " + nullprefix + " -tasks 3 -crits MSER_FEMR_FEAT";
         for (final boolean toFile : new boolean[]{true, false}) {
             final String name = "ws-complete" + (toFile ? "" : "-stdout-off");
             copyTree(ws, new File(flow, name));
@@ -1115,7 +1115,7 @@ public class Issue99NullTaskRuns {
             observedFlow(r, w);
             check("makflow-" + name, "level 4 on the complete directory ends by itself, says LEVEL 4 COMPLETED and goes on to level 5, and the run ends with exit 0", () ->
                     !r.timedOut && r.exit == 0 && r.stdout.contains("\nLEVEL 4 COMPLETED: ") && r.stdout.contains("\nLEVEL 5\n") && !r.stdout.contains("ERROR: InterPolateNulls") ? null : r.ending() + ", " + flowLines(r));
-            check("makflow-" + name, "the script of level 4 gives InterPolateNulls the prefix of the null tasks and their number: " + script + (toFile ? " and the redirection of its output" : ""), () -> {
+            check("makflow-" + name, "the script of level 4 gives InterPolateNulls the prefix of the null tasks, their number and the criteria of the run: " + script + (toFile ? " and the redirection of its output" : ""), () -> {
                 File f = new File(w, "level4.0/runInterpolate.sh");
                 String want = script + (toFile ? " &> level4.1/InterPolateNulls.out" : "");
                 return f.isFile() && read(f).equals(want) ? null : f.isFile() ? read(f) : "no script";

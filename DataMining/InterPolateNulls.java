@@ -3,6 +3,7 @@ package DataMining;
 import mathy.Matrix;
 import mathy.stat;
 import util.MoreArray;
+import util.StrictFile;
 import util.StringUtil;
 import util.TabFile;
 
@@ -23,8 +24,8 @@ import java.util.regex.Pattern;
  * tasks (MakeNull runs with different seeds) left in one directory, and writes the two
  * averages. It does so only when the directory holds a complete set of tasks that were made
  * alike: the checks are in doDir. Otherwise it writes nothing, prints one failure line on
- * standard error and ends
- * with status 2. It does not start R.
+ * standard error and ends with status 2. When an average cannot be written, it ends the same
+ * way with status 3 (writeAll). It does not start R.
  * <p/>
  * User: marcin
  * Date: Mar 1, 2010
@@ -40,13 +41,16 @@ public class InterPolateNulls {
     String task_prefix = null;
     /*The number of null tasks, from -tasks, or -1: a task that left nothing can then not be seen.*/
     int task_count = -1;
+    /*The criteria whose tables are averaged, from -crits: the label of the table, then the label
+    the criterion was given by (tableLabels). Null without the option: every criterion is taken.*/
+    LinkedHashMap<String, String> asked = null;
     /*The tables that were read and checked, by file name. The sums are made from these.*/
     HashMap<String, double[][]> tables = new HashMap<String, double[][]>();
 
     final static String SYNTAX = "syntax: java DataMining.InterPolateNulls\n" +
-            "<dir> <outfile prefix> <OPTIONAL debug y/n> <OPTIONAL -prefix 'prefix of the null tasks'> <OPTIONAL -tasks 'number of null tasks'>";
+            "<dir> <outfile prefix> <OPTIONAL debug y/n> <OPTIONAL -prefix 'prefix of the null tasks'> <OPTIONAL -tasks 'number of null tasks'> <OPTIONAL -crits 'criteria to average, as MakeNull takes them'>";
     /*the stages of the failure line*/
-    final static String ARGUMENTS = "arguments", CHECK = "null tables";
+    final static String ARGUMENTS = "arguments", CHECK = "null tables", OUTPUT = "averaged tables";
     /*how the first line of the redraw report of a MakeNull run reads when the run had no failure*/
     final static String OUTCOME_OK = "outcome\tok";
     /*The settings of the redraw report that tasks averaged together must have and share, beside
@@ -73,7 +77,7 @@ public class InterPolateNulls {
 
     int[] special_crit = {0, 1, 32, 33, 34, 35};
 
-    String[] labels = {
+    final static String[] labels = {
             "EXPR_INTER_MEDIAN",   //1
             "EXPR_INTER_0.5IQR",
             "EXPR_MSER_MEDIAN",       //3
@@ -255,7 +259,7 @@ public class InterPolateNulls {
             "EXPR_MEDCMEAN_MAXTF_0.5IQR",*/
     };
 
-    String[] critlabels = {
+    final static String[] critlabels = {
             "INTER", //Rauf's change made into captials
             "INTER",//1
             "MSER",
@@ -446,7 +450,8 @@ public class InterPolateNulls {
     /**
      * The two forms of before, <dir> <outfile prefix> and the same with a debug flag, and
      * after them, in any order and each at most once, -prefix with the prefix of the null
-     * tasks and -tasks with their number. Arguments that cannot be read end the process with
+     * tasks, -tasks with their number and -crits with the criteria to average, written as for
+     * MakeNull. Arguments that cannot be read end the process with
      * the syntax on standard output, one failure line on standard error and status 2.
      *
      * @param args
@@ -473,7 +478,7 @@ public class InterPolateNulls {
         for (int i = 0; i < args.length; i++) {
             if (args[i] == null)
                 return "an argument is missing";
-            if (i >= 2 && positional == args.length && (args[i].equals("-prefix") || args[i].equals("-tasks")))
+            if (i >= 2 && positional == args.length && (args[i].equals("-prefix") || args[i].equals("-tasks") || args[i].equals("-crits")))
                 positional = i;
         }
         if (positional != 2 && positional != 3)
@@ -484,7 +489,7 @@ public class InterPolateNulls {
         boolean prefix_given = false, tasks_given = false;
         for (int i = positional; i < args.length; i += 2) {
             String option = args[i];
-            if (!option.equals("-prefix") && !option.equals("-tasks"))
+            if (!option.equals("-prefix") && !option.equals("-tasks") && !option.equals("-crits"))
                 return "the option " + option + " is not known";
             if (i + 1 >= args.length)
                 return "the option " + option + " has no value";
@@ -496,6 +501,16 @@ public class InterPolateNulls {
                     return "the option -prefix has an empty value";
                 prefix_given = true;
                 task_prefix = value;
+            } else if (option.equals("-crits")) {
+                if (asked != null)
+                    return "the option -crits is given twice";
+                try {
+                    asked = tableLabels(value);
+                } catch (IllegalArgumentException e) {
+                    return "the option -crits " + value + ": " + e.getMessage();
+                }
+                if (asked.size() == 0)
+                    return "the option -crits names no criterion that has a null table: " + value;
             } else {
                 if (tasks_given)
                     return "the option -tasks is given twice";
@@ -513,20 +528,83 @@ public class InterPolateNulls {
     }
 
     /**
-     * Ends the process for an input this tool does not take: one failure line on standard
-     * error, in the format of every MAK failure line, and status 2. The line is printed and
-     * the process is ended here and not through MinerFailure.exitProcess, which ends R and
-     * loads JRI for that: this tool does not start R.
+     * The criteria of a run that get a null table. The labels are taken apart as MakeNull does
+     * it, and the label of the table is the one AssignCrit gives, which names the tables of
+     * MakeNull: MSER for MSERMAXTF. A label with nonull gets no table. Where two labels give one
+     * table the later counts, because MakeNull writes its table over the other.
+     *
+     * @param crits the criteria as MakeNull and MAKflow take them, joined by underscores or commas
+     * @return the label of each table, in upper case as in critlabels, and the label the
+     *         criterion was given by, in upper case
+     * @throws IllegalArgumentException for a label that is not known; the message names it
+     */
+    final static LinkedHashMap<String, String> tableLabels(String crits) {
+        String[] given = crits.split(crits.indexOf("_") != -1 ? "_" : ",");
+        //AssignCrit writes the labels of the tables into the array it is given
+        AssignCrit assign = new AssignCrit((String[]) given.clone());
+        LinkedHashMap<String, String> tables_of = new LinkedHashMap<String, String>();
+        for (int i = 0; i < given.length; i++) {
+            String label = assign.labels[i].toUpperCase();
+            //the index 0 is how AssignCrit says that it does not know a label
+            if (assign.CRITindex[i] == 0)
+                throw new IllegalArgumentException(given[i].length() == 0 ? "an empty criterion label" : "the criterion label " + given[i] + " is not known");
+            if (given[i].toLowerCase().indexOf("nonull") != -1)
+                continue;
+            if (MoreArray.getArrayInd(critlabels, label) == -1)
+                throw new IllegalArgumentException("the criterion " + given[i] + " has no averaged table");
+            tables_of.put(label, given[i].toUpperCase());
+        }
+        return tables_of;
+    }
+
+    /**
+     * The averaged tables a run writes. Level 5 of MAKflow asks for these before it smooths.
+     *
+     * @param prefix the prefix of the output files
+     * @param crits  the criteria of the run, as for tableLabels
+     * @return for each criterion that gets a table the paths of its two averages
+     */
+    final static ArrayList<String> averagedTables(String prefix, String crits) {
+        LinkedHashMap<String, String> tables_of = tableLabels(crits);
+        ArrayList<String> paths = new ArrayList<String>();
+        for (int j = 0; j < labels.length; j++)
+            if (tables_of.containsKey(critlabels[j]))
+                paths.add(averagedTable(prefix, j));
+        return paths;
+    }
+
+    /**
+     * @param prefix the prefix of the output files
+     * @param j      index of a label
+     * @return the path of the averaged table of this label
+     */
+    private static String averagedTable(String prefix, int j) {
+        return prefix + critlabels[j] + (j % 2 == 0 ? "_median_raw.txt" : "_0.5IQR_raw.txt");
+    }
+
+    /**
+     * Ends the process for an input this tool does not take, with status 2.
      *
      * @param stage
      * @param reason
      */
     private static void refuse(String stage, String reason) {
-        MinerFailure failure = new MinerFailure(MinerFailure.EXIT_BAD_INPUT, stage, reason, null, null, null, null);
+        end(new MinerFailure(MinerFailure.EXIT_BAD_INPUT, stage, reason, null, null, null, null));
+    }
+
+    /**
+     * Ends the process: one failure line on standard error, in the format of every MAK failure
+     * line, and the status of the failure. The line is printed and the process is ended here
+     * and not through MinerFailure.exitProcess, which ends R and loads JRI for that: this tool
+     * does not start R.
+     *
+     * @param failure
+     */
+    private static void end(MinerFailure failure) {
         System.out.flush();
         System.err.println(failure.line());
         System.err.flush();
-        System.exit(MinerFailure.EXIT_BAD_INPUT);
+        System.exit(failure.exit_code);
     }
 
     /**
@@ -577,7 +655,9 @@ public class InterPolateNulls {
      * <p/>
      * Names. A file is taken as a table when its name ends in .txt, starts with the prefix of
      * the null tasks and an underscore when that prefix is given, and holds the label of a
-     * table as before. Every other name is passed by and listed on standard output.
+     * table as before. Every other name is passed by and listed on standard output. With -crits
+     * the tables of every other criterion are passed by too: they are not read and not compared.
+     * A criterion that -crits names must have tables.
      * <p/>
      * The set. Before anything is written:
      * - the seed of every table is read from the end of its name (label, underscore, seed,
@@ -596,8 +676,9 @@ public class InterPolateNulls {
      * report has a table;
      * - the tasks whose tables are averaged together, which are those of one criterion, were
      * made alike, by the settings in their redraw reports (compareSettings);
-     * - every table can be read, holds finite numbers, and has the sizes of the other tables
-     * of its criterion.
+     * - every table can be read, has the rows and the numbers of cells that MakeNull writes
+     * (checkLines), holds finite numbers, and has the sizes of the other tables of its
+     * criterion.
      * <p/>
      * Everything that fails is collected. Standard output says what was taken and what was
      * passed by. If anything failed, nothing is written, standard output lists it, standard
@@ -628,6 +709,8 @@ public class InterPolateNulls {
         }
         ArrayList<String> passed = new ArrayList<String>();
         int count_taken = 0;
+        //the seeds of the tables that -crits does not ask for
+        TreeSet<Long> seeds_passed = new TreeSet<Long>();
         for (int i = 0; i < list.length; i++) {
             String name = list[i];
             if (!name.endsWith(".txt")) {
@@ -638,20 +721,28 @@ public class InterPolateNulls {
                 passed.add(name + " (the name does not start with " + task_prefix + "_)");
                 continue;
             }
-            int label = -1, more = 0;
+            int label = -1, other = -1, held = 0;
             for (int j = 0; j < labels.length; j++) {
                 if (takes(name, j)) {
-                    if (label == -1)
+                    held++;
+                    if (asked != null && !asked.containsKey(critlabels[j]))
+                        other = j;
+                    else if (label == -1)
                         label = j;
-                    else
-                        more++;
                 }
             }
-            if (label == -1) {
+            if (held == 0) {
                 passed.add(name + " (the name holds no table label)");
                 continue;
             }
-            if (more > 0) {
+            if (label == -1) {
+                passed.add(name + " (a table of " + critlabels[other] + ", which -crits does not ask for)");
+                Long seed = seedAfter(name.toUpperCase(), labels[other], ".TXT");
+                if (seed != null)
+                    seeds_passed.add(seed);
+                continue;
+            }
+            if (held > 1) {
                 wrong.add("the name of " + name + " holds more than one table label");
                 continue;
             }
@@ -664,6 +755,9 @@ public class InterPolateNulls {
             seeds[label].add(seed);
             count_taken++;
         }
+        for (int j = 0; asked != null && j + 1 < labels.length; j += 2)
+            if (asked.containsKey(critlabels[j]) && taken[j].size() == 0 && taken[j + 1].size() == 0)
+                wrong.add("there is no table of " + critlabels[j] + ", which -crits asks for");
         if (count_taken == 0 && wrong.size() == 0)
             wrong.add("the directory holds no null table" + (task_prefix != null ? " whose name starts with " + task_prefix + "_" : ""));
 
@@ -799,6 +893,7 @@ public class InterPolateNulls {
             //and the other way round: a task that ended and whose tables are not here
             TreeSet<Long> bare = new TreeSet<Long>(reports.keySet());
             bare.removeAll(seeds_with_tables);
+            bare.removeAll(seeds_passed);
             if (bare.size() > 0)
                 wrong.add("there is no table for " + plural(bare.size(), "seed") + " " + ranges(bare) + ", which " +
                         (bare.size() == 1 ? "has" : "have") + " a redraw report in " + report_dir.getPath());
@@ -930,12 +1025,12 @@ public class InterPolateNulls {
                     }
                     rawmean = stat.norm(rawmean, ((double) countfiles[0]));
                     String[][] strings = MoreArray.toString(rawmean, "", "");
-                    String f = outf + critlabels[j] + "_median_raw.txt";
+                    String f = averagedTable(outf, j);
                     owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsd = stat.norm(rawsd, ((double) countfiles[1]));
                     String[][] strings = MoreArray.toString(rawsd, "", "");
-                    String f = outf + critlabels[j] + "_0.5IQR_raw.txt";
+                    String f = averagedTable(outf, j);
                     owed.add(new Object[]{f, strings});
                 }
             } else if (rawmeanspecial != null || rawsdspecial != null) {
@@ -946,7 +1041,7 @@ public class InterPolateNulls {
                     //out[0] = strings;
                     gene_sample_indices = stat.createNaturalNumbers(1, rawmeanspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
-                    String f = outf + critlabels[j] + "_median_raw.txt";
+                    String f = averagedTable(outf, j);
                     owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsdspecial = stat.norm(rawsdspecial, ((double) countfiles[1]));
@@ -955,21 +1050,94 @@ public class InterPolateNulls {
                     //out[0] = strings;
                     gene_sample_indices = stat.createNaturalNumbers(1, rawsdspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
-                    String f = outf + critlabels[j] + "_0.5IQR_raw.txt";
+                    String f = averagedTable(outf, j);
                     owed.add(new Object[]{f, strings});
                 }
             }
         }
 
-        for (int i = 0; i < owed.size(); i++) {
-            String f = (String) owed.get(i)[0];
-            System.out.println("writing " + f);
-            TabFile.write((String[][]) owed.get(i)[1], f);
-        }
+        writeAll(owed);
 
         for (int j = 0; j < labels.length; j++) {
             System.out.println("summary " + labels[j] + "\t" + filecount[j][0] + "\t" + filecount[j][1]);
         }
+    }
+
+    /**
+     * Writes the averaged tables: all of them to temporary files, then every target is
+     * checked, and only then are the files renamed (StrictFile). A failure before the first
+     * rename leaves the files of an earlier run as they were. Standard output says "writing"
+     * for a table that has its name, and for no other. A table that cannot be written ends the
+     * process with one failure line and status 3; the line names the file and, when a rename
+     * failed after others were done, the tables that are already in place.
+     *
+     * @param owed for each table its path and its rows
+     */
+    private static void writeAll(ArrayList<Object[]> owed) {
+        File[] parts = new File[owed.size()];
+        String path = null, done = "";
+        int named = 0;
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                parts[i] = StrictFile.writePart(tableText((String[][]) owed.get(i)[1]), path, tempPath(path));
+            }
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                StrictFile.checkTarget(path);
+            }
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                StrictFile.rename(parts[i], path);
+                named++;
+                done += (done.length() == 0 ? "" : ", ") + path;
+                System.out.println("writing " + path);
+            }
+        } catch (Exception e) {
+            String reason = "could not write the averaged table " + path + ": " + MinerFailure.describe(e);
+            for (int i = named; i < parts.length; i++) {
+                try {
+                    if (parts[i] != null)
+                        StrictFile.delete(parts[i]);
+                } catch (IOException e2) {
+                    reason += "; " + e2.getMessage();
+                }
+            }
+            reason += named == 0 ? ". No averaged table of this run is in place" : ". Already in place: " + done;
+            end(MinerFailure.output(OUTPUT, reason, e));
+        }
+    }
+
+    /**
+     * The text of an averaged table as DelimFile.write(String[][], file, "\t") writes it, byte
+     * for byte.
+     *
+     * @param rows
+     * @return
+     */
+    private static String tableText(String[][] rows) {
+        String line_end = System.getProperty("line.separator");
+        StringBuffer out = new StringBuffer();
+        for (int i = 0; i < rows.length; i++) {
+            for (int j = 0; j < rows[i].length; j++)
+                out.append(j == 0 ? "" : "\t").append(rows[i][j]);
+            out.append(line_end);
+        }
+        return out.toString();
+    }
+
+    /**
+     * The temporary file of an averaged table: in the same directory, named by 32 hexadecimal
+     * digits of the SHA-256 digest of the final name, and .part. The smoothing takes every file
+     * of the directory whose name holds "raw", one character and "txt", and the prefix of the
+     * output files may hold anything, so a temporary name must not keep the final one.
+     *
+     * @param path the final path
+     * @return
+     */
+    private static String tempPath(String path) {
+        File f = new File(path);
+        return new File(f.getParent(), StrictFile.digest(f.getName(), 16) + StrictFile.PART).getPath();
     }
 
     /**
@@ -987,8 +1155,8 @@ public class InterPolateNulls {
      * none of them has is wrong too. All of these must be the same. The digest of another file,
      * one that the criterion does not use, may be missing from some of them: a task needs the
      * file for a criterion it has besides. Where it is there, it must be the same. The
-     * criterion must have been given by one label: the table of MSERMAXTF is named MSER. The
-     * seed, the criteria a task has besides, and the path are not compared.
+     * criterion must have been given by one label: the table of MSERMAXTF is named MSER. With
+     * -crits it must be the label given there. The seed, the criteria a task has besides, and the path are not compared.
      * <p/>
      * Each difference, and each setting without a value, is one thing that is wrong, for all
      * the criteria that share it. A seed whose reports have settings and do not name a
@@ -1068,6 +1236,13 @@ public class InterPolateNulls {
                         (unnamed.size() == 1 ? "that seed" : "those seeds") + " names the criterion", critlabels[j]);
             if (no_criteria.size() > 0)
                 put(differ, noValue(MakeNull.CRITERIA_LINE, no_criteria), critlabels[j]);
+            //the table of MSERMAXTF is named MSER, and is not the one that -crits MSER asks for
+            LinkedHashMap<String, TreeSet<Long>> other_label = new LinkedHashMap<String, TreeSet<Long>>();
+            for (int a = 0; asked != null && a < tasks.size(); a++)
+                if (!givenAs(tasks.get(a), critlabels[j]).equals(asked.get(critlabels[j])))
+                    addSeed(other_label, givenAs(tasks.get(a), critlabels[j]), task_seeds.get(a));
+            if (other_label.size() > 0)
+                put(differ, "were given the criterion as " + valuesAndSeeds(other_label) + ", and -crits asks for " + asked.get(critlabels[j]), critlabels[j]);
             ArrayList<String> names = new ArrayList<String>();
             for (int a = 0; a < COMPARED.length; a++)
                 names.add(COMPARED[a]);
@@ -1329,14 +1504,15 @@ public class InterPolateNulls {
      * a number, the cell that is no number as NaN. A vector: the first row without its first
      * cell, the sizes, and the second row without its last cell, the values. A vector has
      * exactly two rows; a file under the label of a vector criterion with another number of
-     * rows is not read as one.
+     * rows is not read as one. Before a file is read its lines are looked at (checkLines),
+     * because the reader makes every row as wide as the first without a word.
      *
      * @param file
      * @param special true for a vector
      * @param why     takes, in its first place, what is wrong with a file that is no table
      * @return the table, or null when the file is no table
      */
-    private static double[][] readTable(File file, boolean special, String[] why) {
+    private static double[][] readTable(File file, boolean special, String[] why) throws IOException {
         if (!file.isFile()) {
             why[0] = "is not a regular file";
             return null;
@@ -1349,9 +1525,27 @@ public class InterPolateNulls {
             why[0] = "is an empty file";
             return null;
         }
+        ArrayList<String> lines = new ArrayList<String>();
+        BufferedReader in = new BufferedReader(new FileReader(file));
+        try {
+            for (String s = in.readLine(); s != null; s = in.readLine())
+                lines.add(s);
+        } finally {
+            in.close();
+        }
+        why[0] = checkLines(lines, special);
+        if (why[0] == null && !endsWithLineEnd(file))
+            why[0] = "does not end with the end of a line, as every table of MakeNull does: its last number may be cut";
+        if (why[0] != null)
+            return null;
         String[][] g = TabFile.readtoArray(file.getPath());
         if (g == null || g.length == 0) {
             why[0] = "holds no row";
+            return null;
+        }
+        //the reader prints an error of the disk and returns what it has
+        if (g.length != lines.size()) {
+            why[0] = "could not be read whole: " + g.length + " of its " + lines.size() + " rows were read";
             return null;
         }
         if (!special)
@@ -1368,6 +1562,68 @@ public class InterPolateNulls {
         data = MoreArray.removeEntry(data, data.length);
         String[][] newdata = {ind, data};
         return MoreArray.convfromString(newdata);
+    }
+
+    /**
+     * Looks at the lines of a table before it is read. DelimFile.read takes the number of cells
+     * from the first line. Of a longer line it drops the rest and a shorter one it fills up,
+     * both without a word, and it passes by the lines at the start of a file that begin with
+     * its comment character. MakeNull writes, on both of its paths:
+     * - a table over both sizes: the row of the experiment sizes after an empty cell, then for
+     * each gene size a row with that size first. Every row has the same number of cells;
+     * - a vector: the row of the gene sizes after an empty cell, then the values, with no size
+     * before them. The row of values is one cell shorter.
+     * The first cell must be empty: a row of sizes that lost it, in a file whose numbers of
+     * cells fit all the same, would put every size over the wrong value.
+     *
+     * @param lines
+     * @param special true for a vector. One with another number of rows than two is left to
+     *                readTable, which says so
+     * @return null, or what is wrong
+     */
+    private static String checkLines(ArrayList<String> lines, boolean special) {
+        for (int i = 0; i < lines.size(); i++)
+            if (lines.get(i).length() == 0)
+                return "has an empty line, row " + (i + 1) + " of " + lines.size();
+        if (lines.size() == 0 || (special && lines.size() != 2))
+            return null;
+        int first = countCells(lines.get(0));
+        for (int i = 1; i < lines.size(); i++) {
+            int cells = countCells(lines.get(i));
+            if (cells != (special ? first - 1 : first))
+                return "has " + cells + (cells == 1 ? " cell" : " cells") + " in row " + (i + 1) + " and " + first + " in row 1, where " +
+                        (special ? "the row of values of a vector has one cell less than its row of sizes" : "every row of a table over both sizes has the same number");
+        }
+        if (!lines.get(0).startsWith("\t"))
+            return "does not begin with an empty cell, as the row of sizes does in every table of MakeNull";
+        return null;
+    }
+
+    /**
+     * @param line
+     * @return its number of cells, empty ones at its end included
+     */
+    private static int countCells(String line) {
+        int cells = 1;
+        for (int i = 0; i < line.length(); i++)
+            if (line.charAt(i) == '\t')
+                cells++;
+        return cells;
+    }
+
+    /**
+     * @param file a file that is not empty
+     * @return true if its last character ends a line
+     */
+    private static boolean endsWithLineEnd(File file) throws IOException {
+        RandomAccessFile in = new RandomAccessFile(file, "r");
+        try {
+            in.seek(in.length() - 1);
+            int last = in.read();
+            return last == '\n' || last == '\r';
+        } finally {
+            in.close();
+        }
     }
 
     /**
@@ -1512,7 +1768,7 @@ public class InterPolateNulls {
     /**
      * Runs the tool. Arguments that cannot be read, an incomplete set of tables and a table
      * that cannot be used end the process in the constructor with one failure line and
-     * status 2. Anything else that escapes is not expected: one failure line and status 1.
+     * status 2, and an average that cannot be written with status 3. Anything else that escapes is not expected: one failure line and status 1.
      *
      * @param args
      */
