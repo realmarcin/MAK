@@ -2169,6 +2169,9 @@ public class Parameters {
      * @return
      */
     public String replace(String p) {
+        //a path the parameter file leaves empty
+        if (p == null)
+            return null;
 
         int index = p.indexOf("//");
         while (index != -1) {
@@ -2425,7 +2428,7 @@ public class Parameters {
                 s5caz += SDBINARYR_PATH;
             pw.println(s5caz + " #BinaryR sd null distribution");
 
-            String s5ccz = "SDBINARC_PATH = ";
+            String s5ccz = "SDBINARYC_PATH = ";
             if (SDBINARYC_PATH != null)
                 s5ccz += SDBINARYC_PATH;
             pw.println(s5ccz + " #BinaryC sd null column distribution");
