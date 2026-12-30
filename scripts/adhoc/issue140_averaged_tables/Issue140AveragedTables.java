@@ -27,7 +27,7 @@ public class Issue140AveragedTables {
 
     static final int TIMEOUT_SECONDS = 120, KILL_SECONDS = 20;
     /* the prefix of the null tasks, built the way MAKflow builds it: it ends in an underscore */
-    static final String PREFIX = "fx_nulls_abs000_g3_6_e3_6_n4_";
+    static final String PREFIX = "expr_main_nulls_abs000_g3_6_e3_6_n4_";
     static final String TABLES = "files_of_interest", REPORTS = "files_of_interest_out";
     static final String[] KINDS = {"median", "0.5IQR"};
     static final String[] FULL = {"-prefix", PREFIX, "-tasks", "3"};
@@ -78,6 +78,7 @@ public class Issue140AveragedTables {
             if (!work.mkdirs()) throw new IllegalStateException("cannot create " + work);
             makeTasks();
             everyCell();
+            unwritten();
             System.out.println("ISSUE140 AVERAGED TABLES SUMMARY pass=" + pass + " fail=" + fail);
             System.exit(fail == 0 ? 0 : 1);
         } catch (Throwable e) {
@@ -265,11 +266,14 @@ public class Issue140AveragedTables {
 
     /* made by the reference jar, unchunked and chunked */
     static File made, madeChunked;
+    /* the criteria of a run that MAKflow accepts, which has no label for MSER, feat and MAXTF together */
+    static File madeFlow;
 
     static void makeTasks() throws Exception {
         System.out.println("== 0. The null tasks ==");
         made = tasks(referenceJar, "tasks", "MSER_feat_MAXTF");
         madeChunked = tasks(referenceJar, "tasks-chunked", "MSER_feat_MAXTF", "-chunked", "y");
+        madeFlow = tasks(referenceJar, "tasks-flow", "MSER_FEMR_FEAT");
     }
 
     // ------------------------------------------------------------------ 1. every cell is seen (#136)
@@ -357,5 +361,184 @@ public class Issue140AveragedTables {
             check(name + " (" + form + ")", "status 0, nothing on standard error, and the " + want.size() + " averages of the reference jar, byte for byte", () ->
                     r.exit != 0 || r.errLines().length > 0 ? r.ending() + ", " + Arrays.asList(r.errLines()) : same(tree(out), want));
         }
+    }
+
+    // ------------------------------------------------------------------ 2. a table is written, or the run says it was not (#140)
+
+    static String raw(String crit, String kind) {
+        return PREFIX + crit + "_" + kind + "_raw.txt";
+    }
+
+    static final String[] ORDER = {raw("MSER", "median"), raw("MSER", "0.5IQR"), raw("MAXTF", "median"), raw("MAXTF", "0.5IQR"), raw("FEAT", "median"), raw("FEAT", "0.5IQR")};
+
+    /* The temporary name of an averaged table: 32 hexadecimal digits of the digest of its name, and .part. */
+    static String tempName(String name) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8));
+        String s = "";
+        for (int i = 0; i < 16; i++) s += String.format("%02x", digest[i] & 0xff);
+        return s + ".part";
+    }
+
+    /* An output directory with the six tables of an earlier run, which have other bytes than those of this one. */
+    static File earlier(File d, String out) throws Exception {
+        File o = dir(new File(d, out));
+        for (String n : ORDER) write(new File(o, n), "\t3\nan earlier run\t" + n + "\n");
+        return o;
+    }
+
+    /* The run ends with status 3 and one line that names the file; the output directory is as it was. */
+    static void leftAlone(String name, File d, String out, String table, String part) throws Exception {
+        File o = new File(d, out);
+        Map<String, String> before = tree(o);
+        Run r = ipn(jar, d, out + "/" + PREFIX, FULL);
+        observed("write " + name, r, o);
+        check("write " + name, "status 3 and one failure line, which names " + table + " and says: " + part, () ->
+                failure(r, 3, "stage=averaged tables; ", "reason=could not write the averaged table " + out + "/" + table + ": ", part, "No averaged table of this run is in place"));
+        check("write " + name, "the output directory is as it was: no new file, no temporary file, the tables of an earlier run unchanged", () ->
+                before.equals(tree(o)) ? null : before.keySet() + " became " + tree(o).keySet());
+        check("write " + name, "no line of standard output says writing", () -> count(r.stdout, "writing ") == 0 ? null : count(r.stdout, "writing ") + " lines");
+    }
+
+    static void unwritten() throws Exception {
+        System.out.println("== 2. An averaged table is written, or the run says it was not (issue 140) ==");
+        File d = caseOf("write", made);
+        final Map<String, String> want = reference(d);
+        leftAlone("missing-directory", d, "not-there", ORDER[0], "NoSuchFileException");
+        write(new File(d, "a-file"), "text\n");
+        leftAlone("a-file-in-place-of-the-directory", d, "a-file", ORDER[0], "a-file/");
+        final File closed = earlier(d, "closed");
+        if (!closed.setWritable(false, false) || Files.isWritable(closed.toPath())) throw new IllegalStateException("a directory that cannot be written cannot be made; the tests must not run as root");
+        try {
+            leftAlone("directory-that-cannot-be-written", d, "closed", ORDER[0], "AccessDeniedException");
+        } finally {
+            closed.setWritable(true, true);
+        }
+        for (int i : new int[]{0, 5}) {
+            File o = earlier(d, "blocked-" + i);
+            Files.delete(new File(o, ORDER[i]).toPath());
+            write(new File(dir(new File(o, ORDER[i])), "kept.txt"), "kept\n");
+            leftAlone("directory-at-the-name-of-table-" + (i + 1), d, "blocked-" + i, ORDER[i], "it is a directory");
+        }
+        //the temporary file of the third table cannot be written: those of the first two are removed
+        final String temp = tempName(ORDER[2]);
+        File o = earlier(d, "blocked-temporary");
+        write(new File(dir(new File(o, temp)), "kept.txt"), "kept\n");
+        leftAlone("directory-at-a-temporary-name", d, "blocked-temporary", ORDER[2], temp + ": a directory is in the way of the temporary file");
+        check("write temporary-name", "the smoothing would not take a temporary file, whatever the prefix holds", () -> temp.matches("[0-9a-f]{32}\\.part") ? null : temp);
+
+        //a rename that fails after others: the third target is a file that the system does not let go
+        final File locked = earlier(d, "locked");
+        final File third = new File(locked, ORDER[2]);
+        final Map<String, String> before = tree(locked);
+        if (child(d, Arrays.asList("/usr/bin/chflags", "uchg", third.getPath()), null, new File(d, "chflags-on")).exit != 0) throw new IllegalStateException("chflags uchg failed; this case needs macOS or a BSD");
+        final Run r;
+        try {
+            r = ipn(jar, d, "locked/" + PREFIX, FULL);
+        } finally {
+            child(d, Arrays.asList("/usr/bin/chflags", "nouchg", third.getPath()), null, new File(d, "chflags-off"));
+        }
+        observed("write a-rename-fails", r, locked);
+        check("write a-rename-fails", "status 3 and one failure line, which names the third table and the two that are already in place", () ->
+                failure(r, 3, "stage=averaged tables; ", "reason=could not write the averaged table locked/" + ORDER[2] + ": ", "rename ", ". Already in place: locked/" + ORDER[0] + ", locked/" + ORDER[1] + "; "));
+        check("write a-rename-fails", "the first two tables are those of this run, the other four those of the earlier one, and no temporary file is left", () -> {
+            Map<String, String> mixed = new TreeMap<String, String>(before);
+            for (int i = 0; i < 2; i++) mixed.put(ORDER[i], want.get(ORDER[i]));
+            return same(tree(locked), mixed);
+        });
+        check("write a-rename-fails", "standard output says writing for the two tables that have their names and for no other", () ->
+                writing(r).equals(Arrays.asList("locked/" + ORDER[0], "locked/" + ORDER[1])) ? null : "" + writing(r));
+
+        //a complete run over the tables of an earlier one
+        final File over = earlier(d, "over");
+        final Run ok = ipn(jar, d, "over/" + PREFIX, FULL);
+        observed("write over-an-earlier-run", ok, over);
+        check("write over-an-earlier-run", "status 0, and the directory holds the averages of the reference jar, byte for byte, and nothing else", () -> ok.exit != 0 ? ok.ending() : same(tree(over), want));
+        check("write over-an-earlier-run", "standard output says writing for the six tables, in the order of before", () -> {
+            List<String> l = new ArrayList<String>();
+            for (String n : ORDER) l.add("over/" + n);
+            return writing(ok).equals(l) ? null : "" + writing(ok);
+        });
+
+        //MAKflow says for status 3 that the tables could not be written
+        for (final boolean toFile : new boolean[]{true, false}) {
+            String name = "flow-cannot-write" + (toFile ? "" : "-stdout-off");
+            final File w = workspace(name, madeFlow);
+            final File four = dir(new File(w, "level4.1"));
+            write(new File(four, "InterPolateNulls.out"), "");
+            four.setWritable(false, false);
+            final Run m;
+            try {
+                m = mak(name, 4, 5, "MSER_FEMR_feat", toFile, false);
+            } finally {
+                four.setWritable(true, true);
+            }
+            observedFlow(name, m, w);
+            check(name, "MAKflow ends with status 1 at level 4, and its ERROR line says that the averaged tables could not be written, where, and in which file the reason is; it does not ask to check the null tasks", () -> {
+                String l = errorLine(m);
+                String log = w.getPath() + "/" + (toFile ? "level4.1/InterPolateNulls.out" : "level4.0/runInterpolate.sh.out");
+                if (m.exit != 1 || m.stdout.contains("LEVEL 4 COMPLETED") || m.stdout.contains("\nLEVEL 5\n")) return flowLines(m);
+                if (!l.startsWith("ERROR: InterPolateNulls ended with status 3 and the averaged tables could not be written to " + w.getPath() + "/level4.1/. Its output, with the line that says why, is in " + log)) return l;
+                if (l.contains("MakeNull")) return l;
+                return count(read(new File(log)), "MAK FAILED exit=3; ") == 1 ? null : "no such failure line in " + log;
+            });
+        }
+    }
+
+    /* the files that standard output says were written */
+    static List<String> writing(Run r) {
+        List<String> l = new ArrayList<String>();
+        for (String s : r.stdout.split("\n")) if (s.startsWith("writing ")) l.add(s.substring(8));
+        return l;
+    }
+
+    // ------------------------------------------------------------------ MAKflow
+
+    /* A workspace as levels 1 to 3 leave it: the data, the tables and the reports of the null tasks. */
+    static File workspace(String name, File from) throws Exception {
+        File w = dir(new File(work, name));
+        File one = dir(new File(w, "level1.1"));
+        for (String n : new String[]{"expr_main.Rdata", "expr_main_geneids.txt", "expr_main_expids.txt"}) Files.copy(new File(fixtures, n).toPath(), new File(one, n).toPath());
+        Files.copy(new File(fixtures, "expr_main.txt").toPath(), new File(w, "expr_main.txt").toPath());
+        for (String sub : new String[]{TABLES, REPORTS}) copyTree(new File(from, sub), new File(w, "level2.1/" + sub));
+        return w;
+    }
+
+    static int flowRuns = 0;
+
+    /* One run of MAKflow in a workspace, which is its working directory. The java of level 4 is
+       found on PATH and takes its classes from CLASSPATH, as on a cluster. Without smoothing
+       there is no R on PATH: level 5, where it starts, writes its script and smooths nothing. */
+    static Run mak(String workspace, int start, int stop, String crit, boolean stdoutToFile, boolean smoothing) throws Exception {
+        String params = "R = " + minerR + "\nstart = " + start + "\nstop = " + stop + "\ndata = expr_main.txt\ncrit = " + crit + "\n"
+                + (crit.toLowerCase().contains("feat") ? "feat = " + new File(fixture11, "feat_main.txt").getPath() + "\n" : "")
+                + (crit.contains("MAXTF") ? "TF = " + new File(fixture11, "tf_map.txt").getPath() + "\n" : "")
+                + "localpath = " + work.getPath() + "/\nworkspace = " + workspace + "\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n";
+        flowRuns++;
+        File log = new File(work, "makflow-" + flowRuns + "-" + workspace + "-" + start + "-" + stop);
+        write(new File(log.getPath() + ".parameters"), params);
+        List<String> cmd = new ArrayList<String>(Arrays.asList(javaBin, "DataMining.MAKflow", "-parameters", log.getPath() + ".parameters"));
+        if (!stdoutToFile) cmd.addAll(Arrays.asList("-stdout", "n"));
+        Map<String, String> env = new TreeMap<String, String>();
+        env.put("CLASSPATH", jar + File.pathSeparator + new File(jriDir, "JRI.jar").getPath());
+        env.put("PATH", new File(javaBin).getParent() + ":" + (smoothing ? rHome + "/bin:" : "") + "/usr/bin:/bin");
+        return child(new File(work, workspace), cmd, env, log);
+    }
+
+    /* the lines of MAKflow that say where it is */
+    static String flowLines(Run r) {
+        String s = r.ending();
+        for (String l : r.stdout.split("\n")) if (l.startsWith("LEVEL ")) s += ", " + l.replaceAll(": [0-9.E-]+ s", "");
+        return s + (errorLine(r).length() == 0 ? "" : ", " + errorLine(r));
+    }
+
+    /* the ERROR line, apart from the one about the account of the cluster, which every run here has */
+    static String errorLine(Run r) {
+        String s = "";
+        for (String l : r.stdout.split("\n")) if (l.startsWith("ERROR: ") && !l.contains("account and/or partition")) s += (s.length() == 0 ? "" : " AND ") + l;
+        return s;
+    }
+
+    static void observedFlow(String label, Run r, File w) throws Exception {
+        System.out.println(portable("OBSERVED " + label + ": " + flowLines(r) + "; files in level4.1 " + tree(new File(w, "level4.1")).size() + (r.errLines().length == 0 ? "" : "; standard error: " + r.errLines()[0])).replace(PREFIX, "PREFIX"));
     }
 }

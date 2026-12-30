@@ -484,11 +484,16 @@ public class MAKflow {
 
                 int interpolate_status = runCmdStatus(interpolate, scriptbox, interpolate_shell);
                 if (interpolate_status != 0) {
-                    System.out.println("ERROR: InterPolateNulls ended with status " + interpolate_status + " and the null tables in " + localpath + input +
-                            " were not interpolated. Its output, with the line that says why, is in " +
+                    //status 3: the null tables are good and their averages could not be written
+                    boolean unwritten = interpolate_status == MinerFailure.EXIT_OUTPUT_FAILED;
+                    System.out.println("ERROR: InterPolateNulls ended with status " + interpolate_status + (unwritten ?
+                            " and the averaged tables could not be written to " + localpath + output + "." :
+                            " and the null tables in " + localpath + input + " were not interpolated.") +
+                            " Its output, with the line that says why, is in " +
                             localpath + (stdout ? output + "InterPolateNulls.out" : scriptbox + interpolate_shell + ".out") +
                             (stdout ? "; what the shell itself printed is in " + localpath + scriptbox + interpolate_shell + ".out" : "") +
-                            ". Please check whether every task of the MakeNull task file was successfully run.\nExiting now...");
+                            (unwritten ? ". Please check that this directory can be written and that the disk is not full." :
+                                    ". Please check whether every task of the MakeNull task file was successfully run.") + "\nExiting now...");
                     System.exit(1);
                 }
             }

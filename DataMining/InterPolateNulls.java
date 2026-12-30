@@ -3,6 +3,7 @@ package DataMining;
 import mathy.Matrix;
 import mathy.stat;
 import util.MoreArray;
+import util.StrictFile;
 import util.StringUtil;
 import util.TabFile;
 
@@ -23,8 +24,8 @@ import java.util.regex.Pattern;
  * tasks (MakeNull runs with different seeds) left in one directory, and writes the two
  * averages. It does so only when the directory holds a complete set of tasks that were made
  * alike: the checks are in doDir. Otherwise it writes nothing, prints one failure line on
- * standard error and ends
- * with status 2. It does not start R.
+ * standard error and ends with status 2. When an average cannot be written, it ends the same
+ * way with status 3 (writeAll). It does not start R.
  * <p/>
  * User: marcin
  * Date: Mar 1, 2010
@@ -46,7 +47,7 @@ public class InterPolateNulls {
     final static String SYNTAX = "syntax: java DataMining.InterPolateNulls\n" +
             "<dir> <outfile prefix> <OPTIONAL debug y/n> <OPTIONAL -prefix 'prefix of the null tasks'> <OPTIONAL -tasks 'number of null tasks'>";
     /*the stages of the failure line*/
-    final static String ARGUMENTS = "arguments", CHECK = "null tables";
+    final static String ARGUMENTS = "arguments", CHECK = "null tables", OUTPUT = "averaged tables";
     /*how the first line of the redraw report of a MakeNull run reads when the run had no failure*/
     final static String OUTCOME_OK = "outcome\tok";
     /*The settings of the redraw report that tasks averaged together must have and share, beside
@@ -513,20 +514,28 @@ public class InterPolateNulls {
     }
 
     /**
-     * Ends the process for an input this tool does not take: one failure line on standard
-     * error, in the format of every MAK failure line, and status 2. The line is printed and
-     * the process is ended here and not through MinerFailure.exitProcess, which ends R and
-     * loads JRI for that: this tool does not start R.
+     * Ends the process for an input this tool does not take, with status 2.
      *
      * @param stage
      * @param reason
      */
     private static void refuse(String stage, String reason) {
-        MinerFailure failure = new MinerFailure(MinerFailure.EXIT_BAD_INPUT, stage, reason, null, null, null, null);
+        end(new MinerFailure(MinerFailure.EXIT_BAD_INPUT, stage, reason, null, null, null, null));
+    }
+
+    /**
+     * Ends the process: one failure line on standard error, in the format of every MAK failure
+     * line, and the status of the failure. The line is printed and the process is ended here
+     * and not through MinerFailure.exitProcess, which ends R and loads JRI for that: this tool
+     * does not start R.
+     *
+     * @param failure
+     */
+    private static void end(MinerFailure failure) {
         System.out.flush();
         System.err.println(failure.line());
         System.err.flush();
-        System.exit(MinerFailure.EXIT_BAD_INPUT);
+        System.exit(failure.exit_code);
     }
 
     /**
@@ -962,15 +971,88 @@ public class InterPolateNulls {
             }
         }
 
-        for (int i = 0; i < owed.size(); i++) {
-            String f = (String) owed.get(i)[0];
-            System.out.println("writing " + f);
-            TabFile.write((String[][]) owed.get(i)[1], f);
-        }
+        writeAll(owed);
 
         for (int j = 0; j < labels.length; j++) {
             System.out.println("summary " + labels[j] + "\t" + filecount[j][0] + "\t" + filecount[j][1]);
         }
+    }
+
+    /**
+     * Writes the averaged tables: all of them to temporary files, then every target is
+     * checked, and only then are the files renamed (StrictFile). A failure before the first
+     * rename leaves the files of an earlier run as they were. Standard output says "writing"
+     * for a table that has its name, and for no other. A table that cannot be written ends the
+     * process with one failure line and status 3; the line names the file and, when a rename
+     * failed after others were done, the tables that are already in place.
+     *
+     * @param owed for each table its path and its rows
+     */
+    private static void writeAll(ArrayList<Object[]> owed) {
+        File[] parts = new File[owed.size()];
+        String path = null, done = "";
+        int named = 0;
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                parts[i] = StrictFile.writePart(tableText((String[][]) owed.get(i)[1]), path, tempPath(path));
+            }
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                StrictFile.checkTarget(path);
+            }
+            for (int i = 0; i < parts.length; i++) {
+                path = (String) owed.get(i)[0];
+                StrictFile.rename(parts[i], path);
+                named++;
+                done += (done.length() == 0 ? "" : ", ") + path;
+                System.out.println("writing " + path);
+            }
+        } catch (Exception e) {
+            String reason = "could not write the averaged table " + path + ": " + MinerFailure.describe(e);
+            for (int i = named; i < parts.length; i++) {
+                try {
+                    if (parts[i] != null)
+                        StrictFile.delete(parts[i]);
+                } catch (IOException e2) {
+                    reason += "; " + e2.getMessage();
+                }
+            }
+            reason += named == 0 ? ". No averaged table of this run is in place" : ". Already in place: " + done;
+            end(MinerFailure.output(OUTPUT, reason, e));
+        }
+    }
+
+    /**
+     * The text of an averaged table as DelimFile.write(String[][], file, "\t") writes it, byte
+     * for byte.
+     *
+     * @param rows
+     * @return
+     */
+    private static String tableText(String[][] rows) {
+        String line_end = System.getProperty("line.separator");
+        StringBuffer out = new StringBuffer();
+        for (int i = 0; i < rows.length; i++) {
+            for (int j = 0; j < rows[i].length; j++)
+                out.append(j == 0 ? "" : "\t").append(rows[i][j]);
+            out.append(line_end);
+        }
+        return out.toString();
+    }
+
+    /**
+     * The temporary file of an averaged table: in the same directory, named by 32 hexadecimal
+     * digits of the SHA-256 digest of the final name, and .part. The smoothing takes every file
+     * of the directory whose name holds "raw", one character and "txt", and the prefix of the
+     * output files may hold anything, so a temporary name must not keep the final one.
+     *
+     * @param path the final path
+     * @return
+     */
+    private static String tempPath(String path) {
+        File f = new File(path);
+        return new File(f.getParent(), StrictFile.digest(f.getName(), 16) + StrictFile.PART).getPath();
     }
 
     /**
@@ -1594,7 +1676,7 @@ public class InterPolateNulls {
     /**
      * Runs the tool. Arguments that cannot be read, an incomplete set of tables and a table
      * that cannot be used end the process in the constructor with one failure line and
-     * status 2. Anything else that escapes is not expected: one failure line and status 1.
+     * status 2, and an average that cannot be written with status 3. Anything else that escapes is not expected: one failure line and status 1.
      *
      * @param args
      */
