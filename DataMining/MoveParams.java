@@ -188,6 +188,9 @@ public class MoveParams {
      * Why the stage has ended, for the block it has ended on.
      */
     String endReason(boolean sample_used_up) {
+        //with N_BLOCK 0 the stage never looks at a block
+        if (possible_move_types == null)
+            return "no block";
         if (gene_shaving || exp_shaving)
             return "shaving blocked";
         boolean legal = false;

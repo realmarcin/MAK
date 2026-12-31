@@ -344,6 +344,18 @@ def time_and_moves():
 
 
 @case
+def no_starting_block():
+    s = additive(range(1, 8), range(1, 7))
+    runs = [(q, pair('n-block-0-' + q, s, B3, q, N_BLOCK=0)) for q in ('S', 'M')]
+    yield
+    for q, two in runs:
+        for m, f in two:
+            r = f.result()
+            check(r.status == 1 and 'the trajectory is empty' in r.out and 'NullPointerException' not in r.out and not r.starts, 'all', '%s, N_BLOCK 0, %s: the run ends with status 1 and says that the trajectory is empty' % (m, q), (r.seen(), r.out[-400:]))
+            check(len(r.stages) == 1 and r.stages[0].endswith(' 0 proposals; ended by: no block'), 'line', '%s, N_BLOCK 0, %s: the stage says that there was no block' % (m, q), r.seen())
+
+
+@case
 def margin():
     s = only({'1,2,3/1,2,3': 0.5, '1,2,3,4/1,2,3': 0.6})
     p = dict(IMAX=6)
