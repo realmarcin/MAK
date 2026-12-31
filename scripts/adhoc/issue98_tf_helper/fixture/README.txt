@@ -10,7 +10,7 @@ The data
     The tests use the synthetic matrix of the issue 11 tests,
     ../../issue11_score_validation/fixture/expr_main.txt: 14 genes, g01 to g14, by 12
     experiments. The TF map that holds every gene, and the TF null table of the miner runs,
-    are tf_map.txt, null_table_mean.txt and null_table_sd.txt of that directory.
+    are tf_map.txt, null_table_mean.txt and null_table_halfIQR.txt of that directory.
 
 The maps
     A TF map is a table of ranks: one row for a gene, one column for a TF. Most here have

@@ -341,7 +341,7 @@ public class Issue56ToolRuns {
                 {"MEANFEMC_PATH", "0.50"}, {"SDFEMC_PATH", "0.25"}};
         StringBuilder p = new StringBuilder(params.replaceFirst("(?m)^CRIT_TYPE_INDEX = [0-9]+ ", "CRIT_TYPE_INDEX = 160 "));
         for (String[] t : tables) {
-            File f = new File(fixtures, "pairs_" + t[0] + ".txt");
+            File f = new File(fixtures, "pairs_" + t[0] + (t[0].startsWith("SD") ? "_halfIQR" : "") + ".txt");
             StringBuilder s = new StringBuilder();
             for (int j = 0; j < 7; j++)
                 for (int i = 0; i < 9; i++) s.append((Math.round(Double.parseDouble(t[1]) * 1000) + 3 * i + 2 * j) / 1000.0).append(i == 8 ? "\n" : "\t");

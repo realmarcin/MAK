@@ -58,7 +58,7 @@ public class Issue99NullTaskRuns {
     /* the part of a table name that names the criterion, and the criterion in the name of an output file */
     static final String[] KEY = {"abs000_expr_MSER", "expr_feat", "expr_MAXTF"}, OUT = {"MSER", "FEAT", "MAXTF"};
     static final boolean[] VECTOR = {false, true, true};
-    static final String[] KINDS = {"median", "0.5IQR"};
+    static final String[] KINDS = {"median", "halfIQR"};
     static final String TABLES = "files_of_interest", REPORTS = "files_of_interest_out";
     static final String NONE = "; call=none; block=none; R error=none; start=none; report=none";
 
@@ -514,7 +514,7 @@ public class Issue99NullTaskRuns {
         if (!new File(made, TABLES).mkdirs()) throw new IllegalStateException("cannot create " + made);
         final Run[] tasks = new Run[3];
         for (int seed = 1; seed <= 3; seed++) tasks[seed - 1] = makeNull(made, PREFIX, seed, CRITS);
-        check("null-tasks", "three MakeNull tasks with the criteria MSER, feat and MAXTF end with exit 0 and leave, for every seed, a median table and a 0.5IQR table of each criterion", () -> {
+        check("null-tasks", "three MakeNull tasks with the criteria MSER, feat and MAXTF end with exit 0 and leave, for every seed, a median table and a halfIQR table of each criterion", () -> {
             for (Run t : tasks) if (t.timedOut || t.exit != 0) return t.label + ": " + t.ending();
             for (int seed = 1; seed <= 3; seed++)
                 for (int c = 0; c < KEY.length; c++)
@@ -553,7 +553,7 @@ public class Issue99NullTaskRuns {
         check(c2.label, "standard output says how many files were taken for each label and for which seeds, lists the 27 names it passed by, and says that the number and the prefix of the tasks were not given", () -> {
             int taken = 0, passed = 0;
             for (String s : c2.stdout.split("\n")) {
-                if (s.matches("taken for EXPR_(MSER|FEAT|MAXTF)_(MEDIAN|0\\.5IQR): 3 files, seeds 1-3")) taken++;
+                if (s.matches("taken for EXPR_(MSER|FEAT|MAXTF)_(MEDIAN|HALFIQR): 3 files, seeds 1-3")) taken++;
                 if (s.startsWith("passed by: ") && s.endsWith(" (the name holds no table label)")) passed++;
             }
             if (taken != 6 || passed != 27) return taken + " lines of files taken, " + passed + " names passed by";
@@ -679,21 +679,21 @@ public class Issue99NullTaskRuns {
         final File failedTask = caseOf("task-2-failed-at-a-table", made, (t, r) -> {
             for (File f : t.listFiles()) if (f.getName().startsWith(PREFIX + "_2_")) f.delete();
             if (r.isDirectory()) for (File f : r.listFiles()) if (f.getName().startsWith(PREFIX + "_2_")) f.delete();
-            if (!new File(t, table(PREFIX, 2, 1, "0.5IQR")).mkdir()) throw new IllegalStateException("cannot create the directory");
+            if (!new File(t, table(PREFIX, 2, 1, "halfIQR")).mkdir()) throw new IllegalStateException("cannot create the directory");
         });
         final Run failedRun = makeNull(failedTask, PREFIX, 2, CRITS);
-        new File(failedTask, TABLES + "/" + table(PREFIX, 2, 1, "0.5IQR")).delete();
+        new File(failedTask, TABLES + "/" + table(PREFIX, 2, 1, "halfIQR")).delete();
         final String[] left = new File(failedTask, TABLES).list();
         int leftOfTwo = 0;
         for (String n : left) if (n.startsWith(PREFIX + "_2_")) leftOfTwo++;
-        System.out.println("OBSERVED a MakeNull task with a directory at the name of its 0.5IQR table of feat: " + failedRun.ending() + "; files of the task among the tables " + leftOfTwo
+        System.out.println("OBSERVED a MakeNull task with a directory at the name of its halfIQR table of feat: " + failedRun.ending() + "; files of the task among the tables " + leftOfTwo
                 + "; first line of its report: " + (new File(failedTask, REPORTS + "/" + report(PREFIX, 2, CRITS)).isFile() ? read(new File(failedTask, REPORTS + "/" + report(PREFIX, 2, CRITS))).split("\n")[0].replace('\t', ' ') : "no report"));
         check("task-2-failed-at-a-table", "the MakeNull task ends with status 3 and leaves a report with the first line outcome failed", () -> {
             File f = new File(failedTask, REPORTS + "/" + report(PREFIX, 2, CRITS));
             return !failedRun.timedOut && failedRun.exit == 3 && f.isFile() && read(f).startsWith("outcome\tfailed\n") ? null : failedRun.ending() + ", report " + (f.isFile() ? read(f).split("\n")[0] : "absent");
         });
         for (final Run r : new Run[]{full(failedTask), two(failedTask)}) {
-            refused(r, "null tables", "the redraw report of seed 2 does not say outcome ok", "there is no 0.5IQR table of FEAT for seed 2, which has a median table");
+            refused(r, "null tables", "the redraw report of seed 2 does not say outcome ok", "there is no halfIQR table of FEAT for seed 2, which has a median table");
         }
 
         //A prefix so long that MakeNull shortens the names of its reports and cuts the prefix in
@@ -723,15 +723,15 @@ public class Issue99NullTaskRuns {
         incomplete(longFailedRun, 1, "[1] the redraw report of seed 2 does not say outcome ok: the first line of ");
 
         System.out.println("== 4. A table without its partner ==");
-        final File medianOnly = caseOf("median-without-0.5IQR", made, (t, r) -> new File(t, table(PREFIX, 2, 0, "0.5IQR")).delete());
+        final File medianOnly = caseOf("median-without-halfIQR", made, (t, r) -> new File(t, table(PREFIX, 2, 0, "halfIQR")).delete());
         for (final Run r : new Run[]{full(medianOnly), two(medianOnly)})
-            incomplete(r, 1, "[1] there is no 0.5IQR table of MSER for seed 2, which has a median table");
-        final File iqrOnly = caseOf("0.5IQR-without-median", made, (t, r) -> new File(t, table(PREFIX, 2, 1, "median")).delete());
+            incomplete(r, 1, "[1] there is no halfIQR table of MSER for seed 2, which has a median table");
+        final File iqrOnly = caseOf("halfIQR-without-median", made, (t, r) -> new File(t, table(PREFIX, 2, 1, "median")).delete());
         for (final Run r : new Run[]{full(iqrOnly), two(iqrOnly)})
-            incomplete(r, 1, "[1] there is no median table of FEAT for seed 2, which has a 0.5IQR table");
+            incomplete(r, 1, "[1] there is no median table of FEAT for seed 2, which has a halfIQR table");
         final File bothGone = caseOf("both-tables-of-one-criterion-missing", made, (t, r) -> {
             new File(t, table(PREFIX, 3, 2, "median")).delete();
-            new File(t, table(PREFIX, 3, 2, "0.5IQR")).delete();
+            new File(t, table(PREFIX, 3, 2, "halfIQR")).delete();
         });
         incomplete(full(bothGone), 1, "[1] there is no table of MAXTF for task 3 of 3");
 
@@ -769,7 +769,7 @@ public class Issue99NullTaskRuns {
         averaged(oldFull, old, "the three seeds of the null tasks", PREFIX);
         sameFiles(oldFull, c2, "the files are those of the complete directory: the tables of the older run are not in the averages");
         passedBy(oldFull, table(OLD, 7, 0, "median"), "the name does not start with " + PREFIX + "_");
-        passedBy(oldFull, table(OLD, 7, 0, "0.5IQR"), "the name does not start with " + PREFIX + "_");
+        passedBy(oldFull, table(OLD, 7, 0, "halfIQR"), "the name does not start with " + PREFIX + "_");
         check(oldFull.label, "standard output lists the report of the older run as passed by among the reports", () ->
                 oldFull.stdout.contains("\npassed by among the reports: " + report(OLD, 7, "MSER") + " (the name does not start with " + PREFIX + "_)\n") ? null : "no such line");
         final Run oldTwo = two(old);
@@ -852,7 +852,7 @@ public class Issue99NullTaskRuns {
         final File vectorOneRow = caseOf("a-vector-with-one-row", made, (t, r) -> write(new File(t, aVector), read(new File(t, aVector)).split("\n")[0] + "\n"));
         incomplete(full(vectorOneRow), 1, "[1] the table " + aVector + " has 1 row where a table under the label of a vector criterion has two, a row of sizes and a row of values");
         //two tasks, and the two tables of MSER of the second have a row less: two tables of each size, so no sizes are those of most
-        final String anIqr = table(PREFIX, 2, 0, "0.5IQR");
+        final String anIqr = table(PREFIX, 2, 0, "halfIQR");
         final File tie = caseOf("as-many-tables-of-one-size-as-of-another", made, (t, r) -> {
             for (File f : t.listFiles()) if (f.getName().startsWith(PREFIX + "_3_")) f.delete();
             if (r.isDirectory()) for (File f : r.listFiles()) if (f.getName().startsWith(PREFIX + "_3_")) f.delete();
@@ -892,17 +892,17 @@ public class Issue99NullTaskRuns {
         final File several = caseOf("several-things-at-once", made, (t, r) -> {
             r.mkdirs();
             write(new File(r, report(PREFIX, 1, CRITS)), "outcome\tfailed\n");
-            new File(t, table(PREFIX, 2, 0, "0.5IQR")).delete();
+            new File(t, table(PREFIX, 2, 0, "halfIQR")).delete();
             write(new File(t, table(PREFIX, 3, 2, "median")), "no table; and a semicolon\n");
             Files.copy(new File(t, aVector).toPath(), new File(t, aVector + ".bak").toPath());
         });
         final Run severalRun = full(several);
         check(severalRun.label, "standard output of the refused run says what was taken for each label and lists the copy that ends in .bak as passed by", () -> {
             int taken = 0;
-            for (String s : severalRun.stdout.split("\n")) if (s.matches("taken for EXPR_(MSER|FEAT|MAXTF)_(MEDIAN|0\\.5IQR): [23] files, seeds .*")) taken++;
+            for (String s : severalRun.stdout.split("\n")) if (s.matches("taken for EXPR_(MSER|FEAT|MAXTF)_(MEDIAN|HALFIQR): [23] files, seeds .*")) taken++;
             return taken == 6 && severalRun.stdout.contains("\npassed by: " + aVector + ".bak (the name does not end in .txt)\n") ? null : taken + " lines of files taken, or no line for the copy";
         });
-        incomplete(severalRun, 3, "[1] the redraw report of seed 1 does not say outcome ok: ", "[2] there is no 0.5IQR table of MSER for seed 2, which has a median table",
+        incomplete(severalRun, 3, "[1] the redraw report of seed 1 does not say outcome ok: ", "[2] there is no halfIQR table of MSER for seed 2, which has a median table",
                 "[3] the table " + table(PREFIX, 3, 2, "median") + " ");
 
         System.out.println("== 7b. Tables of the chunked path of MakeNull ==");
@@ -954,14 +954,14 @@ public class Issue99NullTaskRuns {
         //older name of the table of MAXTF, and the vector of now is taken away.
         final File olderChunked = caseOf("older-chunked-tables", chunkedMade, (t, r) -> {
             for (int seed = 1; seed <= 3; seed++)
-                for (String kind : new String[]{"median", "0.5IQR", "mean", "sd"}) {
+                for (String kind : new String[]{"median", "halfIQR", "mean", "sd"}) {
                     new File(t, table(PREFIX, seed, 2, kind)).delete();
                     Files.copy(new File(t, table(PREFIX, seed, 0, kind)).toPath(), new File(t, PREFIX + "_" + seed + "_abs000_expr_MAXTF_" + kind + "_" + seed + ".txt").toPath(), StandardCopyOption.REPLACE_EXISTING);
                 }
         });
         for (final Run r : new Run[]{two(olderChunked), full(olderChunked)})
             incomplete(r, 6, "[1] the table ", "_abs000_expr_MAXTF_median_", " has 5 rows where a table under the label of a vector criterion has two, a row of sizes and a row of values",
-                    "_abs000_expr_MAXTF_0.5IQR_");
+                    "_abs000_expr_MAXTF_halfIQR_");
         //Chunked tasks with ordinary criteria only, and no vector criterion anywhere in -crits:
         //tables over both sizes under the labels of such tables. The files are those the
         //reference jar writes from the same directory. What the chunked tables hold is judged
@@ -1104,8 +1104,8 @@ public class Issue99NullTaskRuns {
                 + (reports.isDirectory() ? reports.list().length + " in the reports directory" : "no reports directory"));
 
         //each case is a copy of the workspace as the tasks left it
-        final String[] owed = {nullprefix + "FEAT_0.5IQR_raw.txt", nullprefix + "FEAT_median_raw.txt", nullprefix + "FEMR_0.5IQR_raw.txt", nullprefix + "FEMR_median_raw.txt",
-                nullprefix + "MSER_0.5IQR_raw.txt", nullprefix + "MSER_median_raw.txt"};
+        final String[] owed = {nullprefix + "FEAT_halfIQR_raw.txt", nullprefix + "FEAT_median_raw.txt", nullprefix + "FEMR_halfIQR_raw.txt", nullprefix + "FEMR_median_raw.txt",
+                nullprefix + "MSER_halfIQR_raw.txt", nullprefix + "MSER_median_raw.txt"};
         final String script = "java DataMining.InterPolateNulls level2.1/files_of_interest/ level4.1/" + nullprefix + " -prefix " + nullprefix + " -tasks 3 -crits MSER_FEMR_FEAT";
         for (final boolean toFile : new boolean[]{true, false}) {
             final String name = "ws-complete" + (toFile ? "" : "-stdout-off");
@@ -1160,10 +1160,10 @@ public class Issue99NullTaskRuns {
             final String name = "ws-a-table-missing";
             copyTree(ws, new File(flow, name));
             final File w = new File(flow, name);
-            new File(w, "level2.1/files_of_interest/" + nullprefix + "_3_abs000_expr_FEMR_0.5IQR_3.txt").delete();
+            new File(w, "level2.1/files_of_interest/" + nullprefix + "_3_abs000_expr_FEMR_halfIQR_3.txt").delete();
             final Run r = mak(name, flow, name, 4, 5, 3, true);
             observedFlow(r, w);
-            stopped(r, w, name, true, "there is no 0.5IQR table of FEMR for seed 3, which has a median table");
+            stopped(r, w, name, true, "there is no halfIQR table of FEMR for seed 3, which has a median table");
         }
         //the tasks of three seeds, and a parameter file that now asks for two
         {

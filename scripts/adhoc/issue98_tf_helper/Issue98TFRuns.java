@@ -342,7 +342,7 @@ public class Issue98TFRuns {
         String full = "\nCRIT_TYPE_INDEX = 198 ", pre = "\nPRECRIT_TYPE_INDEX = 38 ";
         if (!params.contains(full) || !params.contains(pre)) throw new IllegalStateException("the parameter template is not as expected");
         if (!fast) return params.replace(full, "\nCRIT_TYPE_INDEX = 213 ").replace(pre, "\nPRECRIT_TYPE_INDEX = 213 ");
-        String mean = " = " + new File(fixture11, "null_table_mean.txt").getPath() + " #\n", sd = " = " + new File(fixture11, "null_table_sd.txt").getPath() + " #\n";
+        String mean = " = " + new File(fixture11, "null_table_mean.txt").getPath() + " #\n", sd = " = " + new File(fixture11, "null_table_halfIQR.txt").getPath() + " #\n";
         return params.replace(full, "\nMEANKEND_PATH" + mean + "SDKENDALL_PATH" + sd + "MEANFEM_PATH" + mean + "SDFEM_PATH" + sd + "CRIT_TYPE_INDEX = 214 ");
     }
 
@@ -378,7 +378,7 @@ public class Issue98TFRuns {
         }
         params = params.replace("__OUTDIR__", d.getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", pvalue ? minerR : new File(d, "failing_pcauchy.R").getPath())
                 .replace(tfLine, "TFTARGETMAP_PATH = " + map + " #TF target map file\nMEANTF_PATH = " + new File(fixture11, "null_table_mean.txt").getPath()
-                        + " #\nSDTF_PATH = " + new File(fixture11, "null_table_sd.txt").getPath() + " #")
+                        + " #\nSDTF_PATH = " + new File(fixture11, "null_table_halfIQR.txt").getPath() + " #")
                 .replace(block, "INIT_BLOCKS = {" + start + "} #");
         write(new File(d, "params.txt"), params);
         if (!pvalue)
@@ -741,7 +741,7 @@ public class Issue98TFRuns {
         //deviation are 0. One value of 1.0 in a cell moves its mean and its standard deviation.
         final Run nullSameChunked = makeNull("makenull-five-equal-genes-in-the-map-chunked", new File(testDir, "fixture/tf_map_five_same.txt").getPath(), "-chunked", "T", "-nsamp", "12");
         observeNull(nullSameChunked);
-        System.out.println("OBSERVED " + nullSameChunked.label + ", the cells of its tables, sorted: median " + cells(nullSameChunked, "_MAXTF_median_") + "; 0.5IQR " + cells(nullSameChunked, "_MAXTF_0.5IQR_")
+        System.out.println("OBSERVED " + nullSameChunked.label + ", the cells of its tables, sorted: median " + cells(nullSameChunked, "_MAXTF_median_") + "; halfIQR " + cells(nullSameChunked, "_MAXTF_halfIQR_")
                 + "; mean " + cells(nullSameChunked, "_MAXTF_mean_") + "; sd " + cells(nullSameChunked, "_MAXTF_sd_"));
         check(nullSameChunked.label, "the chunked run ends with exit 0, nothing on standard error and a report with outcome ok, and its draws without a gene in the map were drawn again", () -> {
             if (nullSameChunked.timedOut || nullSameChunked.exit != 0 || nullSameChunked.errLines().length != 0) return nullSameChunked.ending() + ", " + nullSameChunked.errLines().length + " lines on standard error";
@@ -754,10 +754,10 @@ public class Issue98TFRuns {
             for (int k = 0; k < 4; k++) if (median.get(k) != 0.375 || mean.get(k) != 0.375) return "a cell of median is " + median.get(k) + ", one of mean is " + mean.get(k);
             return null;
         });
-        check(nullSameChunked.label, "each of the four cells of the tables named 0.5IQR and sd is 0.0: the values of a cell are all the same", () -> {
-            List<Double> iqr = cells(nullSameChunked, "_MAXTF_0.5IQR_"), sd = cells(nullSameChunked, "_MAXTF_sd_");
+        check(nullSameChunked.label, "each of the four cells of the tables named halfIQR and sd is 0.0: the values of a cell are all the same", () -> {
+            List<Double> iqr = cells(nullSameChunked, "_MAXTF_halfIQR_"), sd = cells(nullSameChunked, "_MAXTF_sd_");
             if (iqr.size() != 4 || sd.size() != 4) return iqr.size() + " and " + sd.size() + " cells";
-            for (int k = 0; k < 4; k++) if (iqr.get(k) != 0.0 || sd.get(k) != 0.0) return "a cell of 0.5IQR is " + iqr.get(k) + ", one of sd is " + sd.get(k);
+            for (int k = 0; k < 4; k++) if (iqr.get(k) != 0.0 || sd.get(k) != 0.0) return "a cell of halfIQR is " + iqr.get(k) + ", one of sd is " + sd.get(k);
             return null;
         });
 
@@ -868,7 +868,7 @@ public class Issue98TFRuns {
         String shortParams = withMAXTF(read(new File(fixture11, "params_main.template.txt")), false).replace("__OUTDIR__", shortDir.getPath())
                 .replace("EXPR_DATA_PATH = __FIXDIR__/expr_main.txt", "EXPR_DATA_PATH = " + new File(shortDir, "expr_main.txt").getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", minerR)
                 .replace("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = " + mapAll + " #TF target map file\nMEANTF_PATH = " + new File(fixture11, "null_table_mean.txt").getPath() + " #\nSDTF_PATH = "
-                        + new File(fixture11, "null_table_sd.txt").getPath() + " #");
+                        + new File(fixture11, "null_table_halfIQR.txt").getPath() + " #");
         write(new File(shortDir, "params.txt"), shortParams);
         List<String> shortCmd = javaWithR();
         shortCmd.addAll(Arrays.asList("DataMining.RunMiner", "-param", new File(shortDir, "params.txt").getPath(), "-debug", "0"));

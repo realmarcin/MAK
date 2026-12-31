@@ -259,12 +259,23 @@ public class Issue140AveragedTables {
         return want.isEmpty() ? "there is nothing to compare" : null;
     }
 
-    /* The averages that the reference jar makes of a case. */
+    /* The averages that the reference jar makes of a case. It knows a scale table only by its name of
+       before issue 40, 0.5IQR. So it gets tables named halfIQR, which only the jar under test writes, as a
+       copy under that name, and its averages get the name halfIQR again. No value is changed. */
     static Map<String, String> reference(File d) throws Exception {
-        File out = dir(new File(d, "reference"));
-        Run r = ipn(referenceJar, d, "reference/" + PREFIX);
+        boolean now = false;
+        for (String n : new File(d, TABLES).list()) now |= n.contains("_halfIQR_");
+        File from = now ? new File(d, "as-before") : d;
+        if (now) for (String sub : new String[]{TABLES, REPORTS})
+            if (new File(d, sub).isDirectory()) for (File f : new File(d, sub).listFiles())
+                Files.copy(f.toPath(), new File(dir(new File(from, sub)), f.getName().replace("_halfIQR_", "_0.5IQR_")).toPath());
+        File out = dir(new File(from, "reference"));
+        Run r = ipn(referenceJar, from, "reference/" + PREFIX);
         if (r.timedOut || r.exit != 0) throw new IllegalStateException("the reference jar on " + d.getName() + ": " + r.ending() + ", " + Arrays.asList(r.errLines()));
-        return tree(out);
+        if (!now) return tree(out);
+        Map<String, String> averages = new TreeMap<String, String>();
+        for (Map.Entry<String, String> e : tree(out).entrySet()) averages.put(e.getKey().replace("_0.5IQR_", "_halfIQR_"), e.getValue());
+        return averages;
     }
 
     // ------------------------------------------------------------------ the null tasks
@@ -718,7 +729,7 @@ public class Issue140AveragedTables {
         }
         for (File f : new File(d, REPORTS).listFiles()) Files.delete(f.toPath());
         final Map<String, String> files = reference(d);
-        final Run probe = child(d, Arrays.asList(javaBin, "-cp", need("classes") + File.pathSeparator + jar, "Issue140LabelProbe", PREFIX), null, new File(d, "probe"));
+        final Run probe = child(d, Arrays.asList(javaBin, "-cp", need("classes") + File.pathSeparator + jar, "Issue140LabelProbe", PREFIX, "0.5IQR"), null, new File(d, "probe"));
         final Map<String, String> said = new TreeMap<String, String>();
         final TreeSet<String> every = new TreeSet<String>();
         for (String l : probe.stdout.split("\n")) {
@@ -868,7 +879,8 @@ public class Issue140AveragedTables {
         });
         check("flow-refused", "standard output says once what was moved, from where and where to", () ->
                 count(no.stdout, "SET ASIDE: ") == 1 && no.stdout.contains(refused.getPath() + "/level4.1/ from before this level 4, so it was moved to " + refused.getPath() + "/level4.1/set_aside_1/: " + list(THREE) + "\n") ? null : count(no.stdout, "SET ASIDE: ") + " lines");
-        fiveStops("flow-refused", refused, CRIT, not + refused.getPath() + "/level4.1/ does not hold " + list(NEEDED) + ". Nothing was smoothed. Please run level 4");
+        //with no averaged table there the names are those that null tasks of this version give (issue 40)
+        fiveStops("flow-refused", refused, CRIT, not + refused.getPath() + "/level4.1/ does not hold " + list(NEEDED).replace("0.5IQR", "halfIQR") + ". Nothing was smoothed. Please run level 4");
 
         //what another run and other hands left: every name that the smoothing takes, and some that it does not
         final File other = workspace("flow-other-prefix", madeFlow);
@@ -918,7 +930,7 @@ public class Issue140AveragedTables {
         //the log alone, nothing, and no directory
         final File log = workspace("flow-log-alone", madeFlow);
         write(new File(dir(new File(log, "level4.1")), "InterPolateNulls.out"), "a log\n");
-        fiveStops("flow-log-alone", log, CRIT, "/level4.1/ does not hold " + list(NEEDED) + ". Nothing");
+        fiveStops("flow-log-alone", log, CRIT, "/level4.1/ does not hold " + list(NEEDED).replace("0.5IQR", "halfIQR") + ". Nothing");
         final File none = workspace("flow-no-directory", madeFlow);
         fiveStops("flow-no-directory", none, CRIT, "ERROR: The directory where the raw null files should be located: " + none.getPath() + "/level4.1/ is empty. ");
         dir(new File(none, "level4.1"));

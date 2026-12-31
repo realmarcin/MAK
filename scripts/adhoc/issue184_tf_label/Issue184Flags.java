@@ -30,7 +30,7 @@ public class Issue184Flags {
         }
         if (map != null) {
             r.add("MEANTF_PATH = m.txt #");
-            r.add("SDTF_PATH = s.txt #");
+            r.add("SDTF_PATH = s_halfIQR.txt #");
         }
         return r;
     }

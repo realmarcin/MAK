@@ -479,7 +479,7 @@ def small():
 def main():
     r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
     t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
-    for n, a in (('median', 0.4), ('0.5IQR', 0.1)):
+    for n, a in (('median', 0.4), ('halfIQR', 0.1)):
         t.table(os.path.join(t.WORK, n + '.txt'), a, 0.01, genes=4, experiments=4)
     flags()
     table()

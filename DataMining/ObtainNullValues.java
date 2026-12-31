@@ -62,8 +62,9 @@ public class ObtainNullValues {
     public double[] meanTFNull, sdTFNull;
 
 
-    /*The scale tables that standard output has said are halved, by parameter and path.*/
-    private final HashSet<String> saidHalved = new HashSet<String>();
+    /*The scale tables that standard output has said are halved, by parameter and path. Some tools
+    load their tables again for every level, so it is kept for the whole process.*/
+    private final static HashSet<String> saidHalved = new HashSet<String>();
 
     private Rengine re;
     private Parameters prm;

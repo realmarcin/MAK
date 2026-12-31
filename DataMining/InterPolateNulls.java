@@ -1132,6 +1132,7 @@ public class InterPolateNulls {
                         names.add(name);
             if (names.size() == 0)
                 continue;
+            java.util.Collections.sort(names);
             kinds++;
             one = word;
             said += (kinds == 1 ? "" : " and ") + "those named " + word + ", which hold " + (word.equals(NullScale.FULL) ? "the full interquartile range" : "half of it") + ": " + names;

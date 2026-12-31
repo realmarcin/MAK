@@ -476,13 +476,14 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
 
         OUT.println("== A. a prefix that makes a file name too long (issue 77) ==");
         //The names of the files a run owes are known at start-up, so a prefix that makes one
-        //of them longer than 255 bytes is refused there. 222 bytes is the longest prefix the
-        //tables of MSER take; before, a run with 223 went on without the tables it could not write.
-        final String p222 = repeat("q", 222), p223 = repeat("r", 223);
-        final Run longest = run(new Spec("prefix-of-222-bytes-is-taken", "MSER").prefix(p222));
+        //of them longer than 255 bytes is refused there. 221 bytes is the longest prefix the
+        //tables of MSER take, 222 before issue 40 made the name of the scale table one byte longer;
+        //before issue 77, a run with one byte more went on without the tables it could not write.
+        final String p221 = repeat("q", 221), p222 = repeat("r", 222);
+        final Run longest = run(new Spec("prefix-of-221-bytes-is-taken", "MSER").prefix(p221));
         observe(longest);
         clean(longest, "none");
-        sameFilesAs(longest, cleanU, "/null_", "/" + p222 + "_", "with the longest prefix the tables take, the six result files are those of the clean run under their longer names");
+        sameFilesAs(longest, cleanU, "/null_", "/" + p221 + "_", "with the longest prefix the tables take, the six result files are those of the clean run under their longer names");
         check(longest, "its longest file name has 255 bytes, and no temporary file stays", new Test() {
             public String run() {
                 int most = 0;
@@ -490,17 +491,17 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
                 return most == 255 && longest.parts().isEmpty() ? null : "the longest name has " + most + " bytes; temporary files " + longest.parts();
             }
         });
-        for (String[] c : new String[][]{{"prefix-of-223-bytes", "MSER", "F"}, {"prefix-of-223-bytes-two-criteria", "MSER_FEMR", "F"}, {"prefix-of-223-bytes-chunked", "MSER", "T"}}) {
-            Spec s = new Spec(c[0], c[1]).prefix(p223);
+        for (String[] c : new String[][]{{"prefix-of-222-bytes", "MSER", "F"}, {"prefix-of-222-bytes-two-criteria", "MSER_FEMR", "F"}, {"prefix-of-222-bytes-chunked", "MSER", "T"}}) {
+            Spec s = new Spec(c[0], c[1]).prefix(p222);
             if (c[2].equals("T")) s.chunked();
-            String out = dirOf(c[0]) + "/tables/" + p223;
-            refusedRun(s, "-out " + out + ": the file name " + p223 + "_abs000_expr_MSER_median_" + SEED + ".txt, which the criterion MSER needs, has 256 bytes, and a file name can have 255", "absent");
+            String out = dirOf(c[0]) + "/tables/" + p222;
+            refusedRun(s, "-out " + out + ": the file name " + p222 + "_abs000_expr_MSER_halfIQR_" + SEED + ".txt, which the criterion MSER needs, has 256 bytes, and a file name can have 255", "absent");
         }
 
         // ------------------------------------------------------------ B. files that cannot be written
         OUT.println("== B. a directory at the name of a file the run owes (issue 77) ==");
         final String vals = "tables/null_MSER_vals.txt", top = "tables_top/" + cleanU.top("MSER").getName();
-        final String median = "tables/" + cleanU.table("MSER", "median").getName(), iqr = "tables/" + cleanU.table("MSER", "0.5IQR").getName();
+        final String median = "tables/" + cleanU.table("MSER", "median").getName(), iqr = "tables/" + cleanU.table("MSER", "halfIQR").getName();
         final String mean = "tables/" + cleanU.table("MSER", "mean").getName(), sd = "tables/" + cleanU.table("MSER", "sd").getName();
         final String isDir = ": it exists and is not a regular file: it is a directory";
         String stageMSER = "MakeNull, criterion MSER" + NO_CELL;
@@ -559,11 +560,11 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         failed(3, noReport, SAMPLES, "MakeNull, criterion none" + NO_CELL, "could not write the redraw report: java.io.IOException: open " + noReport.dir + "/" + reportPart + ": a directory is in the way of the temporary file",
                 null, null, null, "MakeNull could not write its redraw report: ");
         sameFilesAs(noReport, cleanU, "/null_", "/null_", "the result files, which were complete before the report was due, are those of the clean run, and there is no report");
-        check(cleanU, "the temporary names hold nothing InterPolateNulls looks for: 32 hexadecimal digits and .part, with no table label, no median and no 0.5IQR in any case of the letters", new Test() {
+        check(cleanU, "the temporary names hold nothing InterPolateNulls looks for: 32 hexadecimal digits and .part, with no table label, no median, no halfIQR and no 0.5IQR in any case of the letters", new Test() {
             public String run() throws Exception {
                 for (String f : new String[]{vals, median, iqr, mean, sd, top, "tables_out/" + cleanU.report().getName()}) {
                     String name = new File(tempOf(f)).getName(), upper = name.toUpperCase();
-                    if (!name.matches("[0-9a-f]{32}\\.part") || upper.contains("EXPR") || upper.contains("MEDIAN") || upper.contains("0.5IQR") || upper.contains("MSER")) return name;
+                    if (!name.matches("[0-9a-f]{32}\\.part") || upper.contains("EXPR") || upper.contains("MEDIAN") || upper.contains("0.5IQR") || upper.contains("HALFIQR") || upper.contains("MSER")) return name;
                 }
                 return null;
             }
@@ -683,7 +684,7 @@ public class Issue77MakeNullInputs extends Issue4165MakeNullRuns {
         OUT.println("OBSERVED InterPolateNulls with a leftover that keeps the name of the median table of MSER and ends in .part: " + countsControl.replace("\n", "; ").replace("doDir label af ", "").replace("'", ""));
         Run ipnRun = new Run();
         ipnRun.name = "interpolate-nulls";
-        check(ipnRun, "InterPolateNulls ends with exit 0 on the tables and takes one median table and one table named 0.5IQR for each of the three criteria", new Test() {
+        check(ipnRun, "InterPolateNulls ends with exit 0 on the tables and takes one median table and one table named halfIQR for each of the three criteria", new Test() {
             public String run() {
                 String[] lines = countsPlain.split("\n");
                 if (!lines[0].equals("exit 0") || lines.length != 7) return countsPlain;

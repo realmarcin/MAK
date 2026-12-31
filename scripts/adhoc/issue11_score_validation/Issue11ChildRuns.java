@@ -202,8 +202,8 @@ public class Issue11ChildRuns {
             edit("CRIT_TYPE_INDEX = 198 ", "CRIT_TYPE_INDEX = " + criterion + " ");
             edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH =  #TF target map file\nMEANFEAT_PATH = "
                     + (table ? "__TESTFIX__/null_table_mean.txt" : "__RUNDIR__/no_table_mean.txt") + " #\nSDFEAT_PATH = "
-                    + (table ? "__TESTFIX__/null_table_sd.txt" : "__RUNDIR__/no_table_sd.txt") + " #");
-            if (!table) emptyFile("no_table_mean.txt").emptyFile("no_table_sd.txt");
+                    + (table ? "__TESTFIX__/null_table_halfIQR.txt" : "__RUNDIR__/no_table_halfIQR.txt") + " #");
+            if (!table) emptyFile("no_table_mean.txt").emptyFile("no_table_halfIQR.txt");
             return this;
         }
 
@@ -213,7 +213,7 @@ public class Issue11ChildRuns {
             edit("PRECRIT_TYPE_INDEX = 38 ", "PRECRIT_TYPE_INDEX = 213 ");
             edit("CRIT_TYPE_INDEX = 198 ", "CRIT_TYPE_INDEX = 213 ");
             edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = __TESTFIX__/tf_map.txt #TF target map file\nMEANTF_PATH = "
-                    + "__TESTFIX__/null_table_mean.txt #\nSDTF_PATH = __TESTFIX__/null_table_sd.txt #");
+                    + "__TESTFIX__/null_table_mean.txt #\nSDTF_PATH = __TESTFIX__/null_table_halfIQR.txt #");
             return this;
         }
     }

@@ -80,7 +80,7 @@ NOSRC="$WORK_DIR/empty-sourcepath"
 LOGS="$WORK_DIR/logs"
 mkdir -p "$FIXTURES" "$CLASSES" "$NOSRC" "$LOGS"
 SOURCES=("$HERE/Issue98TFRuns.java" "$HERE/Issue98HelperProbe.java" "$HERE/Issue98FastRun.java")
-SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/null_table_mean.txt" "$FIXTURE11/null_table_sd.txt" "$FIXTURE11/make_fixture_rdata.R")
+SHARED=("$FIXTURE11/expr_main.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/null_table_mean.txt" "$FIXTURE11/null_table_halfIQR.txt" "$FIXTURE11/make_fixture_rdata.R")
 
 echo "== issue98_run_tests.sh =="
 echo "date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"

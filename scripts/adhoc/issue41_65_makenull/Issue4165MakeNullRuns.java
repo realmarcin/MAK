@@ -930,7 +930,7 @@ public class Issue4165MakeNullRuns {
         });
         //The prefix can make the name too long as well. Five criteria: the full name is the
         //prefix and 57 bytes, the name with the digest of the criteria the prefix and 51 bytes,
-        //and the longest table name the prefix and 37 bytes.
+        //and the longest table name the prefix and 38 bytes.
         final String five = "MSER_MSEC_MEAN_MEDRMEAN_MEDCMEAN", fiveList = "MSER-MSEC-MEAN-MEDRMEAN-MEDCMEAN";
         final Run fits = run(new Spec("report-name-prefix-of-204-bytes", five).prefix(repeat("p", 204)));
         endsWith(fits, 0);
@@ -964,14 +964,15 @@ public class Issue4165MakeNullRuns {
                 return null;
             }
         });
-        //Two criteria and the longest prefix with which their tables can be written: 222 bytes.
-        final Run longest = run(new Spec("report-name-longest-prefix-of-the-tables", "MSER_FEMR").prefix(repeat("q", 222)));
+        //Two criteria and the longest prefix with which their tables can be written: 221 bytes
+        //(222 before issue 40, which made the name of the scale table one byte longer).
+        final Run longest = run(new Spec("report-name-longest-prefix-of-the-tables", "MSER_FEMR").prefix(repeat("q", 221)));
         endsWith(longest, 0);
         reportIs(longest, "ok", new String[0]);
         noFailureLine(longest);
-        check(longest, "with the longest prefix the tables take (their longest name has 255 bytes) the report is written under a name of 255 bytes, and the tables, values files and ranking files are those of the clean run of the two criteria", new Test() {
+        check(longest, "with the longest prefix the tables take (their longest name has 255 bytes) the report is written under its full name, which has 255 bytes, and the tables, values files and ranking files are those of the clean run of the two criteria", new Test() {
             public String run() throws Exception {
-                String name = repeat("q", 204) + "_abs000_redraws_2criteria-" + sha16(repeat("q", 18) + "/MSER-FEMR") + "_" + SEED + ".txt";
+                String name = repeat("q", 221) + "_abs000_redraws_MSER-FEMR_" + SEED + ".txt";
                 if (bytes(name) != 255) return "the name has " + bytes(name) + " bytes";
                 if (!longest.filesIn("tables_out").equals(Collections.singletonList("tables_out/" + name))) return longest.filesIn("tables_out").toString();
                 List<String> here = longest.filesBesideReport(), there = cleanTwo.filesBesideReport();
@@ -979,7 +980,7 @@ public class Issue4165MakeNullRuns {
                 int most = 0;
                 for (int a = 0; a < here.size(); a++) {
                     most = Math.max(most, bytes(new File(here.get(a)).getName()));
-                    if (!here.get(a).equals(there.get(a).replace("/null_", "/" + repeat("q", 222) + "_"))) return here.get(a) + " against " + there.get(a);
+                    if (!here.get(a).equals(there.get(a).replace("/null_", "/" + repeat("q", 221) + "_"))) return here.get(a) + " against " + there.get(a);
                     if (!read(new File(longest.dir, here.get(a))).equals(read(new File(cleanTwo.dir, there.get(a))))) return here.get(a) + " differs";
                 }
                 return most == 255 ? null : "the longest name has " + most + " bytes";
@@ -1002,13 +1003,13 @@ public class Issue4165MakeNullRuns {
         //One byte more than the tables take. MakeNull used to go on without the tables it could
         //not write; since issue 77 such a prefix is refused at start-up. The two lines record
         //what the jar under test does; the checks are in the issue 77 tests.
-        final Run tooLong = run(new Spec("prefix-too-long-for-the-tables", "MSER").prefix(repeat("r", 223)));
-        OUT.println("OBSERVED a prefix of 223 bytes, one more than the median table and the table named 0.5IQR of MSER can take: " + ending(tooLong) +
+        final Run tooLong = run(new Spec("prefix-too-long-for-the-tables", "MSER").prefix(repeat("r", 222)));
+        OUT.println("OBSERVED a prefix of 222 bytes, one more than the table named halfIQR of MSER can take: " + ending(tooLong) +
                 ", files beside the report " + tooLong.filesBesideReport().size() + " (a clean run: " + cleanU.filesBesideReport().size() + "), first line of its report: " +
                 (tooLong.wrote() != null ? read(tooLong.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + tooLong.failureLines().size());
-        //The same with two criteria: four of their twelve result files cannot be written.
-        final Run tooLongTwo = run(new Spec("prefix-too-long-for-the-tables-of-two-criteria", "MSER_FEMR").prefix(repeat("r", 223)));
-        OUT.println("OBSERVED a prefix of 223 bytes with the two criteria MSER and FEMR, one more than their median tables and their tables named 0.5IQR can take: " + ending(tooLongTwo) +
+        //The same with two criteria: two of their twelve result files cannot be written.
+        final Run tooLongTwo = run(new Spec("prefix-too-long-for-the-tables-of-two-criteria", "MSER_FEMR").prefix(repeat("r", 222)));
+        OUT.println("OBSERVED a prefix of 222 bytes with the two criteria MSER and FEMR, one more than their tables named halfIQR can take: " + ending(tooLongTwo) +
                 ", files beside the report " + tooLongTwo.filesBesideReport().size() + " (a clean run: " + cleanTwo.filesBesideReport().size() + "), first line of its report: " +
                 (tooLongTwo.wrote() != null ? read(tooLongTwo.wrote()).split("\n")[0].replace('\t', ' ') : "no report") + ", failure lines " + tooLongTwo.failureLines().size());
         //twenty undefined scores in a cell, then an R error on the attempt that ends the run
@@ -1025,7 +1026,7 @@ public class Issue4165MakeNullRuns {
             check(tf, "the TF criterion, with a TF map and gene labels, asks R for no score and writes tables of finite values that are not zero", new Test() {
                 public String run() throws Exception {
                     if (!tf.calls.isEmpty()) return tf.calls.size() + " evaluations";
-                    for (String kind : new String[]{"median", "0.5IQR"}) {
+                    for (String kind : new String[]{"median", "halfIQR"}) {
                         String text = read(tf.table("MAXTF", kind));
                         if (text.trim().length() == 0) return "empty";
                         if (text.contains("NaN") || text.contains("Infinity")) return "an undefined value in " + tf.table("MAXTF", kind).getName();
@@ -1415,7 +1416,7 @@ public class Issue4165MakeNullRuns {
             public String run() {
                 List<String> expected = new ArrayList<String>();
                 for (String c : r.crits)
-                    for (String kind : new String[]{"0.5IQR", "mean", "median", "sd"}) expected.add("tables/" + r.table(c, kind).getName());
+                    for (String kind : new String[]{"halfIQR", "mean", "median", "sd"}) expected.add("tables/" + r.table(c, kind).getName());
                 Collections.sort(expected);
                 return r.filesIn("tables").equals(expected) ? null : r.filesIn("tables").toString();
             }
@@ -1711,21 +1712,21 @@ public class Issue4165MakeNullRuns {
         });
     }
 
-    /*The median table and the table named 0.5IQR equal median() and IQR() of the components R
+    /*The median table and the table named halfIQR equal median() and half of IQR() of the components R
     returned, computed in R outside MAK.*/
     static void tablesAreDirect(final Run r) {
-        check(r, "the median table equals median() and the table named 0.5IQR equals IQR() of those values, computed directly in R", new Test() {
+        check(r, "the median table equals median() and the table named halfIQR equals half of IQR() of those values, computed directly in R", new Test() {
             public String run() throws Exception {
                 List<List<Call>> byCrit = byCriterion(r);
                 if (byCrit.size() != r.crits.length) return "evaluations for " + byCrit.size() + " criteria";
                 for (int k = 0; k < r.crits.length; k++) {
                     Map<String, double[]> direct = direct(r, r.crits[k], scoredByCell(byCrit.get(k), SLOT.get(r.crits[k])), 0);
-                    Map<String, Double> median = table(r.table(r.crits[k], "median")), iqr = table(r.table(r.crits[k], "0.5IQR"));
+                    Map<String, Double> median = table(r.table(r.crits[k], "median")), iqr = table(r.table(r.crits[k], "halfIQR"));
                     if (direct.size() != CELLS || median.size() != CELLS || iqr.size() != CELLS)
                         return r.crits[k] + ": " + direct.size() + " cells computed, " + median.size() + " and " + iqr.size() + " in the tables";
                     for (String cell : direct.keySet()) {
                         if (!same(direct.get(cell)[0], median.get(cell))) return r.crits[k] + " median of cell " + cell + ": " + median.get(cell) + ", R gives " + direct.get(cell)[0];
-                        if (!same(direct.get(cell)[1], iqr.get(cell))) return r.crits[k] + " IQR of cell " + cell + ": " + iqr.get(cell) + ", R gives " + direct.get(cell)[1];
+                        if (!same(direct.get(cell)[1] / 2, iqr.get(cell))) return r.crits[k] + " half the IQR of cell " + cell + ": " + iqr.get(cell) + ", R gives an IQR of " + direct.get(cell)[1];
                     }
                 }
                 return null;
@@ -1903,7 +1904,7 @@ public class Issue4165MakeNullRuns {
                     if (d == 0) zeros++;
                 }
             int tz = 0, ta = 0;
-            for (String kind : new String[]{"median", "0.5IQR"})
+            for (String kind : new String[]{"median", "halfIQR"})
                 for (double d : table(r.table("MSER", kind)).values()) {
                     ta++;
                     if (d == 0) tz++;
@@ -1918,7 +1919,7 @@ public class Issue4165MakeNullRuns {
                 }
             }
             OUT.println("OBSERVED clean unchunked run of MSER: " + ending(r) + "; values in the values file that are zero: " + zeros + " of " + all +
-                    "; entries of the median table and of the table named 0.5IQR that are zero: " + tz + " of " + ta + "; evaluations: " + r.calls.size() +
+                    "; entries of the median table and of the table named halfIQR that are zero: " + tz + " of " + ta + "; evaluations: " + r.calls.size() +
                     " for " + SAMPLES + " samples; evaluations in a row for one block, and how many blocks had that many: " + perBlock);
         } catch (Throwable e) {
             OUT.println("OBSERVED clean unchunked run of MSER: could not be read: " + e);
@@ -1956,7 +1957,7 @@ public class Issue4165MakeNullRuns {
     what its tables and its values file hold.*/
     static void observeOutcome(Run r) {
         StringBuilder sb = new StringBuilder("OBSERVED " + r.name + ": " + ending(r) + "; evaluations: " + r.calls.size());
-        for (String kind : new String[]{"median", "0.5IQR"}) {
+        for (String kind : new String[]{"median", "halfIQR"}) {
             try {
                 int zero = 0, nan = 0, all = 0;
                 for (double d : table(r.table("MSER", kind)).values()) {
