@@ -303,7 +303,7 @@ class BootBlocks extends Program {
                 System.out.println("irv is null");
             if (rmb.irv.onv == null)
                 System.out.println("irv.onv is null");
-            if (rmb.expr_matrix.ylabels == null)
+            if (rmb.gene_labels == null && criterion.isTFCrit)
                 System.out.println("gene_labels is null");
             //if (rmb.feat_matrix == null)
             //    System.out.println("rmb.feat_matrix is null");
@@ -312,7 +312,7 @@ class BootBlocks extends Program {
 
             crits = ComputeCrit.compute(rmb.irv, Ic, Jc,
                     rmb.orig_prm, criterion,
-                    rmb.expr_matrix.ylabels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null, debug);
+                    rmb.gene_labels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null, debug);
         } catch (Throwable e) {
             scoreFailed(e, Ic, Jc);
         }

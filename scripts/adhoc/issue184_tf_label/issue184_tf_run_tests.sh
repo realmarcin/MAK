@@ -83,7 +83,7 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 mkdir -p "$FIXTURES" "$LOGS" "$CLASSES" "$NOSRC" "$WORK_DIR/tf-label"
 HELPERS="$(cd "$HERE/../issue24_missing_calibration" && pwd)"
-SOURCES=("$HERE/issue184_tf_tests.py" "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java")
+SOURCES=("$HERE/issue184_tf_tests.py" "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java")
 SHARED=("$FASTRUN" "$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/make_fixture_rdata.R"
     "$FIXTURE56/blocks_trajectory.txt" "$FIXTURE56/blocks_two.txt" "$FIXTURE56/blocks_groups.txt" "$FIXTURE56/tree_levels.txt")
 
@@ -111,7 +111,7 @@ python3 --version
 # The class path holds only the jar under test and JRI.jar, and the source path is an empty
 # directory, so javac cannot compile shadow copies of MAK classes next to the tests.
 "$JAVAC" -nowarn -implicit:none -sourcepath "$NOSRC" -cp "$MAK_JAR:$JRI_DIR/JRI.jar" -d "$CLASSES" \
-    "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HELPERS/Issue24Labels.java" "$FASTRUN"
+    "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HELPERS/Issue24Labels.java" "$FASTRUN"
 STRAY="$(cd "$CLASSES" && find . -type f ! -name 'Issue*.class')"
 [ -z "$STRAY" ] || { echo "unexpected classes next to the tests: $STRAY" >&2; exit 67; }
 

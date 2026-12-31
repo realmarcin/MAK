@@ -98,6 +98,11 @@ public class ComputeCrit {
             System.out.println("R: Jc<-c(" + MoreArray.toString(jc, ",") + ")");
         }
         recordBlock(ic, jc);
+        //a TF score of zero must not stand in for one that cannot be computed. This failure ends the
+        //run: it is not the undefined TF score of one block (undefinedTF), which a search passes by
+        if (criterion.isTFCrit && irv.TFtargetmap == null)
+            throw MinerFailure.score("the criterion " + MINER_STATIC.CRIT_LABELS[criterion.crit - 1] +
+                    " is scored with TF, and no TF map is loaded", null, ic, jc, null, null);
         //if an assign fails R still holds the previous block, so the score would be for the wrong block
         boolean retjri = irv.Rengine.assign("Ic", ic);
         if (!retjri)
@@ -161,7 +166,7 @@ public class ComputeCrit {
         double[] critsraw = scores[1];
 
         //TF criterion
-        if (irv.TFtargetmap != null && criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
+        if (criterion.isTFCrit) {//irv.onv.meanTFNull != null &&
             //System.out.println("computing TF");
             TFCrit.Rank tf = TFCrit.rank(ic, irv.TFtargetmap, gene_labels, debug);
             //An undefined TF score is thrown here, like every score that cannot be computed: the

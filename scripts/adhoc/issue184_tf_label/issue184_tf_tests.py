@@ -247,15 +247,20 @@ def tools():
 
 def boot():
     print('== 6. BootBlocks takes TF from the criterion of the file (issue 187) ==')
-    # the tool looks the genes up by the labels of the matrix as they stand, with their quotes, on master too
+    # The labels in the matrix of the fixture are in quotes, and those of the TF map are read without. The
+    # tool looked the genes up by the labels of the matrix (issue 190); one case is without the quotes.
     unquoted = os.path.join(t.WORK, 'unquoted')
     shutil.copytree(t.FIX, unquoted)
     t.write(os.path.join(unquoted, 'expr_main.txt'), t.read(os.path.join(t.FIX, 'expr_main.txt')).replace('"', ''))
-    matrix = (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % unquoted),)
+    unnamed = os.path.join(t.WORK, 'boot-no-labels')
+    shutil.copytree(t.FIX, unnamed)
+    os.remove(os.path.join(unnamed, 'expr_main_geneids.txt'))
+    other = lambda where: (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % where),)
     only = lambda key: lambda d: dict(plain(d), **{key: t.columns(d, 'TF')[key]})
     CASES = {'none': (J, plain, ()), 'map': (J, whole, MAP), 'map-no-tables': (J, plain, MAP), 'MEANTF': (J, only('MEANTF_PATH'), ()), 'SDTF': (J, only('SDTF_PATH'), ()),
-             'TF': (JTF, whole, MAP), 'TF-no-map': (JTF, plain, ()), 'TF-MEANTF': (JTF, only('MEANTF_PATH'), ()), 'both-tables': (J, whole, ())}
-    j = {(k, side): t.POOL.submit(t.tool, 'boot-' + k, side, c, paths, 'DataMining.BootBlocks', ['blocks_two.txt', 'params.txt'], ('blocks_two.txt',), c, matrix + edits, 90)
+             'TF': (JTF, whole, MAP), 'TF-no-map': (JTF, plain, ()), 'TF-MEANTF': (JTF, only('MEANTF_PATH'), ()), 'both-tables': (J, whole, ()),
+             'TF-unquoted': (JTF, whole, MAP + other(unquoted)), 'no-labels': (J, plain, other(unnamed)), 'no-labels-map': (J, whole, MAP + other(unnamed))}
+    j = {(k, side): t.POOL.submit(t.tool, 'boot-' + k, side, c, paths, 'DataMining.BootBlocks', ['blocks_two.txt', 'params.txt'], ('blocks_two.txt',), c, edits, 90)
          for k, (c, paths, edits) in CASES.items() for side in ('new', 'ref')}
     j = {k: v.result() for k, v in j.items()}
     # the tool does not end by itself after its work, so it is stopped by the test; its lines and its file say what it did
@@ -266,16 +271,46 @@ def boot():
         check(done(j[k, 'new']) == good and not j[k, 'new'].failures, 'a criterion without MAXTF, %s: the results of master without TF' % what, seen(j[k, 'new']) + str(done(j[k, 'new']))[:300])
         if k != 'none':
             print('OBSERVED master, BootBlocks, %s: %s; %s' % (what, seen(j[k, 'ref'])[:200], done(j[k, 'ref'])[:1]))
-    a, b = j['TF', 'new'], j['TF', 'ref']
-    check(done(a) == done(b) and len(done(a)) > 0 and done(a)[0] != good[0] and a.failure == b.failure, 'MAXTF, map and both tables: the results of master', seen(a) + seen(b) + str(done(a))[:300])
+    a, b = j['TF-unquoted', 'new'], j['TF-unquoted', 'ref']
+    check(done(a) == done(b) and len(done(a)) == 5 and done(a)[0] != good[0] and not a.failures, 'MAXTF, map and both tables, a matrix without quotes: the results of master', seen(a) + seen(b) + str(done(a))[:300])
+    r, q = j['TF', 'new'], j['TF', 'ref']
+    check(done(r) == done(b) and not r.failures, 'MAXTF, map and both tables, a matrix with its labels in quotes: the same results (issue 190)', seen(r) + str(done(r))[:300])
+    print('OBSERVED master, BootBlocks with MAXTF and a matrix with its labels in quotes: %s; %s' % (seen(q)[:330], done(q)[:1]))
+    for k, what in (('no-labels', ''), ('no-labels-map', ', a TF map')):
+        r = j[k, 'new']
+        check(done(r) == good and not r.failures, 'a criterion without MAXTF%s, and no file of gene labels: the results of master without TF' % what, seen(r) + str(done(r))[:300])
+    check(done(j['no-labels', 'ref']) == good, 'as master does without the file of gene labels', seen(j['no-labels', 'ref']))
     for k in ('TF-no-map', 'TF-MEANTF'):
         check(no_map(j[k, 'new'], JTF) and not done(j[k, 'new']), 'MAXTF and no map%s: refused at the start' % (', only MEANTF_PATH' if k == 'TF-MEANTF' else ''), seen(j[k, 'new']))
     r = j['both-tables', 'new']
     check(r.status == 1 and 'null tables of TF are given, and no data: TFTARGETMAP_PATH = (not given)' in r.failure and not done(r) and j['both-tables', 'ref'].status == 1, 'both tables and no map: refused at the start, as on master', seen(r))
 
 
+def second_file():
+    print('== 7. A criterion with TF, and no TF map loaded: no score of zero ==')
+    j = {}
+    for first, second in ((J, JTF), (JTF, JTF), (J, J)):
+        for side in ('new', 'ref'):
+            d = t.fresh('twice-%s-%s-%s' % ('TF' if first == JTF else 'none', 'TF' if second == JTF else 'none', side))
+            for n, c in (('one', first), ('two', second)):
+                os.makedirs(os.path.join(d, n))
+                t.parameters(os.path.join(d, n), side, c, whole(d), c, MAP)
+            j[first, second, side] = t.POOL.submit(t.java, d, t.JARS[side][0], ['Issue184Twice', 'one/params.txt', 'two/params.txt'])
+    j = {k: v.result() for k, v in j.items()}
+    said = lambda r: 'the criterion %s is scored with TF, and no TF map is loaded' % JTF in r.failure
+    results = lambda r, n: {f: x for f, x in t.outputs(os.path.join(r.dir, n)).items() if 'failed' not in f}
+    r, q = j[J, JTF, 'new'], j[J, JTF, 'ref']
+    check(r.status == 1 and len(r.failures) == 1 and said(r) and len(results(r, 'one')) == 3 and not results(r, 'two') and 'skipped: ' not in r.out.split('SECOND')[-1],
+          'a miner that reads a second file, with MAXTF, after one without: it ends with status 1 and says that no map is loaded', seen(r) + str(t.files(r.dir + '/two')))
+    print('OBSERVED master, the same: %s, %d files of the second run' % (seen(q), len(results(q, 'two'))))
+    for c in (J, JTF):
+        r = j[c, c, 'new']
+        check(r.status == 0 and not r.failures and len(results(r, 'two')) == 3 and results(r, 'two') == results(r, 'one') and (c == J or results(r, 'two') == results(j[c, c, 'ref'], 'two')),
+              'two files %s MAXTF: both searches are made' % ('with' if c == JTF else 'without'), seen(r))
+
+
 def flows():
-    print('== 7. MAKflow with a TF file ==')
+    print('== 8. MAKflow with a TF file ==')
     template = t.read(os.path.join(t.F11, 'params_main.template.txt')).replace('__OUTDIR__', t.WORK).replace('__FIXDIR__', t.F11).replace('__RMETHODS__', t.JARS['new'][1])
     # flow writes "crit = LABEL"; a second line in the label gives the preliminary criterion
     for pre in (None, J, JTF):
@@ -321,6 +356,7 @@ def main():
     refusals()
     tools()
     boot()
+    second_file()
     flows()
     print('ISSUE184 TF LABEL TOTAL pass=%d fail=%d' % (t.passed, t.failed), flush=True)
     return 1 if t.failed else 0
