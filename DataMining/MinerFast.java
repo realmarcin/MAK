@@ -78,6 +78,9 @@ public class MinerFast {
     long start_time;
     /*What has ended the whole search, the walltime or the move limit; null until then.*/
     String search_end = null;
+    /*Probability of a batch move in the stages m and M: PBATCH of the parameter file, or 0.5 if that is not
+      a mixture. Every stage overwrites PBATCH.*/
+    double mixed_pbatch = 0.5;
     double total_time;
 
 
@@ -136,6 +139,20 @@ public class MinerFast {
      * Method which runs the algorithm.
      */
     public void run() {
+        final double pbatch = rmb.irv.prm.PBATCH;
+        mixed_pbatch = pbatch > 0 && pbatch < 1 ? pbatch : 0.5;
+        try {
+            search();
+        } finally {
+            //the parameters are shared by all starts, and the next one reads the value again
+            rmb.irv.prm.PBATCH = pbatch;
+        }
+    }
+
+    /**
+     * One run: the starting block, the stages and the outputs.
+     */
+    private void search() {
 
         try {
             run_stage = "start-up";
@@ -450,7 +467,7 @@ public class MinerFast {
             System.out.println("setMoveModeAndRun 'single mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'm') {
             System.out.println("run mixed mode pre+full");
-            rmb.irv.prm.PBATCH = 0.5;
+            rmb.irv.prm.PBATCH = mixed_pbatch;
             initMoveParam(move_params.move_count);
             int movecount = 0;
             ValueBlock last = new ValueBlock(VBPInitial);
@@ -526,7 +543,7 @@ public class MinerFast {
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            rmb.irv.prm.PBATCH = 0.5;
+            rmb.irv.prm.PBATCH = mixed_pbatch;
             initMoveParam(move_params.move_count);
             int movecount = 0;
             ValueBlock last = new ValueBlock(VBPInitial);
@@ -762,7 +779,7 @@ public class MinerFast {
                 }
 
                 move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps,
-                        move_params.Single_or_Batch);
+                        maskMode());
 
                 //if (!rmb.irv.prm.OVERRIDE_SHAVING)
                 setShaving();
@@ -850,8 +867,10 @@ public class MinerFast {
                         //get vector of possible unique MOVE_TYPES given the constraints
                         run_stage = "move selection";
                         move_params.stop = currentMove(VBPCandidate.genes, VBPCandidate.exps);
-                        if (move_params.move_type != null)
+                        if (move_params.move_type != null) {
                             move_params.proposals++;
+                            move_params.proposed[move_params.Single_or_Batch][move_params.moveIndex] = true;
+                        }
                         //System.out.println("top of while loop stop " + move_params.stop);
 
                         //outputs MOVE_TYPES we've looked at in this prev_block loop
@@ -879,7 +898,8 @@ public class MinerFast {
                                 move_params.stop = false;
                                 //every direction is open again for the new block; the order is flags, mask, shaving
                                 move_params.tried_moves = MoreArray.initArray(4, 0);
-                                move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, move_params.Single_or_Batch);
+                                move_params.proposed = new boolean[2][4];
+                                move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, maskMode());
                                 setShaving();
                                 if (debug) {
                                     System.out.println("runLoop a/f maskMoves possible_move_types");
@@ -953,7 +973,7 @@ public class MinerFast {
         }
 
         run_stage = "stage wrap-up";
-        System.out.println("end of " + run_sequence + ": " + move_params.summary(limitReached() ? search_end : null));
+        System.out.println("end of " + run_sequence + ": " + move_params.summary(limitReached() ? search_end : null, sampleUsedUp()));
         if (doVariance)
             getVarianceForFinal();
 
@@ -961,6 +981,30 @@ public class MinerFast {
         total_time = (total_time - start_time) / 1000.0;
         System.out.println("runLoop Stage done " + trajectory.size() + "\n" + trajectory.toString());
         System.out.println("runLoop Total time  " + total_time + " s");
+    }
+
+    /**
+     * The mode whose mask rules the directions. In a mixed stage the direction is chosen first, among
+     * those that a single move can take, and the mode is drawn after it.
+     */
+    private int maskMode() {
+        return rmb.irv.prm.PBATCH == 1.0 ? 1 : 0;
+    }
+
+    /**
+     * Whether a mixed stage has ended on a block for which it has not tried every direction in both
+     * modes. It ends when every direction was tried, each in the mode that was drawn.
+     */
+    private boolean sampleUsedUp() {
+        if (rmb.irv.prm.PBATCH == 0.0 || rmb.irv.prm.PBATCH == 1.0)
+            return false;
+        for (int mode = 0; mode < 2; mode++) {
+            int[] mask = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, mode);
+            for (int i = 0; i < 4; i++)
+                if (mask[i] != -1 && !move_params.proposed[mode][i])
+                    return true;
+        }
+        return false;
     }
 
     /**
@@ -1195,6 +1239,10 @@ public class MinerFast {
             if (debug)
                 System.out.println("move_params.Single_or_Batch " + dval);
             move_params.Single_or_Batch = (int) dval;
+            //a batch that the limits leave no room for runs as a single move
+            if (move_params.Single_or_Batch == 1
+                    && maskMoves(rmb.irv.prm, Ic, Jc, 1)[(move_params.Experiment_or_Gene == 1 ? 0 : 2) + move_params.Delete_or_Add] == -1)
+                move_params.Single_or_Batch = 0;
             if (debug)
                 System.out.println("currentMove rmb.irv.prm.PBATCH != 0 && != 1 " + "\tPBATCH " +
                         move_params.pBatch + "\tSingle_or_Batch " + move_params.Single_or_Batch);

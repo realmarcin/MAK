@@ -57,6 +57,8 @@ public class MoveParams {
     int accepted, shaves, proposals;
     /*Whether a candidate of the current block had a score.*/
     boolean scored;
+    /*The pairs of mode and direction proposed for the current block.*/
+    boolean[][] proposed = new boolean[2][4];
 
     String current_move_class;
 
@@ -185,7 +187,7 @@ public class MoveParams {
     /**
      * Why the stage has ended, for the block it has ended on.
      */
-    String endReason() {
+    String endReason(boolean sample_used_up) {
         if (gene_shaving || exp_shaving)
             return "shaving blocked";
         boolean legal = false;
@@ -193,12 +195,14 @@ public class MoveParams {
             legal |= type != -1;
         if (!legal)
             return "no legal move";
+        if (sample_used_up)
+            return "mixed sample used up";
         return scored ? "no better move" : "no candidate with a score";
     }
 
-    String summary(String search_end) {
+    String summary(String search_end, boolean sample_used_up) {
         return accepted + " moves accepted, " + shaves + " of them forced shaves, " + proposals + " proposals; ended by: "
-                + (search_end != null ? search_end : endReason());
+                + (search_end != null ? search_end : endReason(sample_used_up));
     }
 
     boolean hasCandidates() {
