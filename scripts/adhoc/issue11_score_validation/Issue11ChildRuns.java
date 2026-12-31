@@ -207,8 +207,11 @@ public class Issue11ChildRuns {
             return this;
         }
 
-        /* a TF map, with the two null-table files */
+        /* a TF map, with the two null-table files, and MAXTF, number 213, as both criteria: since
+           issue 184 a map alone does not make a search score TF */
         Spec tfMap() {
+            edit("PRECRIT_TYPE_INDEX = 38 ", "PRECRIT_TYPE_INDEX = 213 ");
+            edit("CRIT_TYPE_INDEX = 198 ", "CRIT_TYPE_INDEX = 213 ");
             edit("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = __TESTFIX__/tf_map.txt #TF target map file\nMEANTF_PATH = "
                     + "__TESTFIX__/null_table_mean.txt #\nSDTF_PATH = __TESTFIX__/null_table_sd.txt #");
             return this;

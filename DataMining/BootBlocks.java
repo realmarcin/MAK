@@ -34,10 +34,12 @@ class BootBlocks extends Program {
         super();
         printTime();
 
-        rmb = new RunMinerBack(args[1], sysRes, 0, false);
+        rmb = RunMinerBack.forTool(args[1], sysRes, 0);
 
         criterion = new Criterion(rmb.orig_prm.crit.crit, rmb.orig_prm.USE_MEAN, true,
-                rmb.orig_prm.USE_ABS_AR, rmb.orig_prm.MEANTF_PATH != null ? true : false, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
+                rmb.orig_prm.USE_ABS_AR, rmb.orig_prm.crit.isTFCrit, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
+        //blocks are scored with the full criterion only: the file may ask for more for the preliminary one
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, rmb.gene_labels, debug);
 
         Random rand = new Random(152666);
         try {
@@ -303,7 +305,7 @@ class BootBlocks extends Program {
                 System.out.println("irv is null");
             if (rmb.irv.onv == null)
                 System.out.println("irv.onv is null");
-            if (rmb.expr_matrix.ylabels == null)
+            if (rmb.gene_labels == null && criterion.isTFCrit)
                 System.out.println("gene_labels is null");
             //if (rmb.feat_matrix == null)
             //    System.out.println("rmb.feat_matrix is null");
@@ -312,7 +314,7 @@ class BootBlocks extends Program {
 
             crits = ComputeCrit.compute(rmb.irv, Ic, Jc,
                     rmb.orig_prm, criterion,
-                    rmb.expr_matrix.ylabels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null, debug);
+                    rmb.gene_labels, rmb.feat_matrix != null ? rmb.feat_matrix.data : null, debug);
         } catch (Throwable e) {
             scoreFailed(e, Ic, Jc);
         }

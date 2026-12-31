@@ -284,6 +284,7 @@ public class ScoreMergedPairs extends Program {
         expr = new SimpleMatrix(args[2]);
 
         rmb = RunMinerBack.forTool(args[3], sysRes, 3);
+        gene_labels = rmb.gene_labels;
 
         assignCrit = new AssignCrit(CRITlabels);
 
@@ -300,7 +301,7 @@ public class ScoreMergedPairs extends Program {
                 "\tisMeanCrit " + assignCrit.CRITmean[0] + "\tisTFCrit " + assignCrit.CRITTF[0]);
 
         //the tables of this criterion only: the parameter file may name others
-        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, gene_labels, debug);
     }
 
     /**

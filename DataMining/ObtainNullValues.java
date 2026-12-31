@@ -99,17 +99,36 @@ public class ObtainNullValues {
     /**
      * For a tool that scores a criterion of its own: makes it the criterion of the parameters, in the
      * place of both criteria and of USE_MEAN of the parameter file, and loads its tables and no others.
+     * A criterion that includes TF needs the TF map and the gene labels as well. They are asked for
+     * here and only then, and the process ends when one is missing. The map is read once in a run.
      *
      * @param irv
      * @param p
      * @param own
+     * @param gene_labels those the tool scores with, null when it has none
      * @param d
      */
-    public static void loadFor(InitRandVar irv, Parameters p, Criterion own, boolean d) {
+    public static void loadFor(InitRandVar irv, Parameters p, Criterion own, String[] gene_labels, boolean d) {
         p.crit = own;
         p.precrit = own;
         p.USE_MEAN = own.usemean;
+        if (!own.isTFCrit)
+            irv.mapNotUsed(" for the criterion " + label(own) + ", because its label has no MAXTF");
         irv.onv = new ObtainNullValues(irv.Rengine, p, d);
+        if (!own.isTFCrit)
+            return;
+        String asked = "the criterion " + label(own) + " is asked for with MAXTF, and ";
+        if (irv.TFtargetmap == null) {
+            try {
+                irv.loadTFmap();
+            } catch (Exception e) {
+                MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the TF map",
+                        asked + "the TF map cannot be read: TFTARGETMAP_PATH = " + p.TFTARGETMAP_PATH, null, null, null, null));
+            }
+        }
+        if (gene_labels == null)
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the gene labels",
+                    asked + "there are no gene labels to find the genes in the TF map: no " + p.EXPR_DATA_PATH.replaceFirst("\\.txt.*$", "") + "_geneids.txt that can be read", null, null, null, null));
     }
 
     /**
@@ -363,7 +382,7 @@ public class ObtainNullValues {
      * @return
      */
     private static String label(Criterion c) {
-        return c.crit > 0 ? MINER_STATIC.CRIT_LABELS[c.crit - 1] : "" + c.crit;
+        return Criterion.label(c.crit);
     }
 
     /**
@@ -433,7 +452,8 @@ public class ObtainNullValues {
     private void refuse(Criterion c, boolean full, String component, String name, String path) {
         MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables",
                 "the null table of " + component + " for the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " cannot be loaded: " +
-                        name + " = " + (path == null || path.length() == 0 ? "(not given)" : path) + ". " + WAY_OUT, null, null, null, null));
+                        name + " = " + (path == null || path.length() == 0 ? "(not given)" : path) + ". " + WAY_OUT +
+                        (component.equals("TF") ? ", and one without MAXTF to score without TF" : ""), null, null, null, null));
     }
 
     /**
@@ -663,12 +683,18 @@ public class ObtainNullValues {
     }
 
     /**
-     * Ends the process when a table with one column that the criterion is calibrated with is not loaded.
+     * Ends the process when a table with one column that the criterion is calibrated with is not loaded,
+     * or when the criterion includes the TF score and there is no TF map: a TF score of zero must not
+     * stand in for it.
      *
      * @param c
      * @param full false for the preliminary criterion
      */
     private void requireColumns(Criterion c, boolean full) {
+        if (c.isTFCrit && !prm.givesTFmap())
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables",
+                    "the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " is asked for with MAXTF, and there is no TF map: TFTARGETMAP_PATH = (not given). " +
+                            "Give a TF map and its null tables, or use a criterion without MAXTF", null, null, null, null));
         double[][] loaded = {meanInteractNull, sdInteractNull, meanFeatNull, sdFeatNull, meanTFNull, sdTFNull};
         for (int component = INTER; component <= TF; component++)
             for (int i = 0; i < 2; i++)

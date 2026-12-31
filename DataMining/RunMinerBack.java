@@ -201,8 +201,8 @@ public class RunMinerBack {
     }
 
     /**
-     * For the tools that score a criterion of their own: runs no search, and loads no null tables. The
-     * tool loads those of its criterion with ObtainNullValues.loadFor.
+     * For the tools that score a criterion of their own: runs no search, and loads no null tables and
+     * no TF map. The tool loads those of its criterion with ObtainNullValues.loadFor.
      *
      * @param parameterpath
      * @param s
@@ -371,7 +371,8 @@ public class RunMinerBack {
                 System.out.println("setLabels gene " + gene_labels.length + "\t" + gene_labels[0]);
             } catch (Exception e1) {
                 e1.printStackTrace();
-                if (orig_prm.TFTARGETMAP_PATH != null) {
+                //a tool with a criterion of its own asks for the labels when it sets that criterion
+                if (load_nulls && orig_prm.TFTARGETMAP_PATH != null && orig_prm.scoresTF()) {
                     System.out.println("setLabels no gene id labels but TF targets defined");
                     System.out.println("tried path " + gread);
                     System.exit(0);

@@ -1190,6 +1190,43 @@ public class Criterion {
     }
 
     /**
+     * The label decides whether a search includes the TF score, for the full and the preliminary
+     * criterion each (issue 184). A TF map in the parameter file does not.
+     *
+     * @param c number of the criterion, from 1
+     * @return true if its label has MAXTF
+     */
+    public final static boolean labelHasTF(int c) {
+        return c > 0 && MINER_STATIC.CRIT_LABELS[c - 1].contains("MAXTF");
+    }
+
+    /**
+     * The label of a criterion, for a message.
+     *
+     * @param c number of the criterion, from 1; or -10, which AssignCrit gives to MAXTF alone
+     * @return the label, or the number itself when it has none
+     */
+    public final static String label(int c) {
+        if (c == -10)
+            return "MAXTF";
+        return c > 0 && c <= MINER_STATIC.CRIT_LABELS.length ? MINER_STATIC.CRIT_LABELS[c - 1] : "" + c;
+    }
+
+    /**
+     * The components that a candidate of the preliminary list is weighed by. They are those of this
+     * criterion, the full one (issue 12), but for TF: it counts when the criterion that scored the
+     * candidate includes it.
+     *
+     * @param scored the preliminary criterion
+     * @return
+     */
+    public final boolean[] exprCritsWithTFOf(Criterion scored) {
+        boolean[] ret = which_expr_crits.clone();
+        ret[7] = scored.isTFCrit;
+        return ret;
+    }
+
+    /**
      * Votes by majority or first in ties
      *
      * @return

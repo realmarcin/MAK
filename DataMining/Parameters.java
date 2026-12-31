@@ -423,7 +423,6 @@ public class Parameters {
         PERCENT_ALLOWED_MISSING_EXP = p.PERCENT_ALLOWED_MISSING_EXP;
         PERCENT_ALLOWED_MISSING_IN_BLOCK = p.PERCENT_ALLOWED_MISSING_IN_BLOCK;
 
-        boolean b = TFTARGETMAP_PATH != null ? true : false;
         crit = new Criterion(p.crit, debug > 0 ? true : false);
         precrit = new Criterion(p.precrit, debug > 0 ? true : false);
 
@@ -670,8 +669,7 @@ public class Parameters {
             }
 
             //crit = new Criterion(CRIT_TYPE_INDEX, false);//debug > 0 ? true : false);
-            boolean b = TFTARGETMAP_PATH != null ? true : false;
-            //System.out.println("TFTARGETMAP_PATH " + b);
+            boolean b = Criterion.labelHasTF(CRIT_TYPE_INDEX);
             crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, b, debug > 0 ? true : false);
             //crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, USE_NULL_AR, b, debug > 0 ? true : false);
         } else
@@ -689,8 +687,7 @@ public class Parameters {
             }
 
             //   precrit = new Criterion(PRECRIT_TYPE_INDEX, false);// debug > 0 ? true : false);
-            boolean b = TFTARGETMAP_PATH != null ? true : false;
-            //System.out.println("TFTARGETMAP_PATH " + b);
+            boolean b = Criterion.labelHasTF(PRECRIT_TYPE_INDEX);
             precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, b, debug > 0 ? true : false);
             //precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR,USE_NULL_AR, b, debug > 0 ? true : false);
         } else
@@ -1273,26 +1270,38 @@ public class Parameters {
 
         line_read = null;
 
-        //a TF map makes every criterion score TF, whatever its label. Whether the null tables of TF, feat
-        //and inter are there is asked where they are loaded, for the criteria that are calibrated with them
-        boolean TFcrit = TFTARGETMAP_PATH != null;
+        //Whether the TF map and the null tables of TF, feat and inter are there is asked where the tables
+        //are loaded, for the criteria that need them
         if (debug >= 0)
-            System.out.println("TFTARGETMAP_PATH set " + TFcrit);
-        /*TODO separate use of TF crit for precrit and full crit */
+            System.out.println("TFTARGETMAP_PATH set " + (TFTARGETMAP_PATH != null));
         dataMissing("TF", "TFTARGETMAP_PATH", TFTARGETMAP_PATH, MEANTF_PATH, SDTF_PATH);
         dataMissing("feat", "FEAT_DATA_PATH", FEAT_DATA_PATH, MEANFEAT_PATH, SDFEAT_PATH);
         dataMissing("inter", "INTERACT_DATA_PATH", INTERACT_DATA_PATH, MEANINTERACT_PATH, SDINTERACT_PATH);
 
         setInvert();
 
-        precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
+        precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, Criterion.labelHasTF(PRECRIT_TYPE_INDEX), needinv, true, FRXN_SIGN, debug > 0 ? true : false);
         //precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, USE_NULL_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
 
-        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
+        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, Criterion.labelHasTF(CRIT_TYPE_INDEX), needinv, true, FRXN_SIGN, debug > 0 ? true : false);
         //crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, USE_NULL_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
 
         if (debug >= 0)
             System.out.println("Parameters a/f read\n" + toString());
+    }
+
+    /**
+     * @return true if the full or the preliminary criterion includes the TF score
+     */
+    public boolean scoresTF() {
+        return crit != null && crit.isTFCrit || precrit != null && precrit.isTFCrit;
+    }
+
+    /**
+     * @return true if the parameter file names a TF map
+     */
+    public boolean givesTFmap() {
+        return TFTARGETMAP_PATH != null && TFTARGETMAP_PATH.length() > 0;
     }
 
     /**
@@ -1922,7 +1931,6 @@ public class Parameters {
         }
         if (debug >= 0)
             System.out.println("TFTARGETMAP_PATH set " + TFcrit);
-        /*TODO separate use of TF crit for precrit and full crit */
 
         // if (!TemplateFile) {
         //     checkParameterFileArguments();
@@ -1936,9 +1944,9 @@ public class Parameters {
                 System.out.println("WARNING: PRECRIT_TYPE_INDEX UNDEFINED, SETTING TO CRIT_TYPE_INDEX = NO PRECRIT SCORING");
         }
 
-        precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
+        precrit = new Criterion(PRECRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, Criterion.labelHasTF(PRECRIT_TYPE_INDEX), needinv, true, FRXN_SIGN, debug > 0 ? true : false);
 
-        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, TFcrit, needinv, true, FRXN_SIGN, debug > 0 ? true : false);
+        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, WEIGH_EXPR, USE_ABS_AR, Criterion.labelHasTF(CRIT_TYPE_INDEX), needinv, true, FRXN_SIGN, debug > 0 ? true : false);
 
         if (debug >= 0)
             System.out.println("Parameters a/f read\n" + toString());
@@ -2944,7 +2952,7 @@ public class Parameters {
         CRIT_TYPE_INDEX = k;
         setInvert();
 
-        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, true, USE_ABS_AR, TFTARGETMAP_PATH != null ? true : false,
+        crit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, true, USE_ABS_AR, Criterion.labelHasTF(CRIT_TYPE_INDEX),
                 needinv, true, FRXN_SIGN, debug > 0 ? true : false);
         //sets the precrit to the same axis as the main crit
         setPreCrit(full);
@@ -3002,7 +3010,7 @@ public class Parameters {
                 //System.out.println("Pre-criterion set " + PRECRIT_TYPE_INDEX);
                 setInvert();
 
-                precrit = new Criterion(PRECRIT_TYPE_INDEX, true, true, USE_ABS_AR, TFTARGETMAP_PATH != null ? true : false,
+                precrit = new Criterion(PRECRIT_TYPE_INDEX, true, true, USE_ABS_AR, Criterion.labelHasTF(PRECRIT_TYPE_INDEX),
                         needinv, true, FRXN_SIGN, debug > 0 ? true : false);
             } else {
                 System.out.println("Pre-criterion requested but not specified. Defaulting to auto-detected MSE/MSER/MSEC.");
@@ -3019,7 +3027,7 @@ public class Parameters {
                 System.out.println("setPreCrit crit " + CRIT_TYPE_INDEX + "\tprecrit " + PRECRIT_TYPE_INDEX);
             }
         } else {
-            precrit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, true, USE_ABS_AR, TFTARGETMAP_PATH != null ? true : false,
+            precrit = new Criterion(CRIT_TYPE_INDEX, USE_MEAN, true, USE_ABS_AR, Criterion.labelHasTF(CRIT_TYPE_INDEX),
                     needinv, true, FRXN_SIGN, debug > 0 ? true : false);
         }
     }
