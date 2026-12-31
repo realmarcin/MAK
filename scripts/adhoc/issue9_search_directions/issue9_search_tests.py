@@ -284,7 +284,7 @@ def too_large_a_group():
         for m, f in two:
             r = f.result()
             sound(r, m, what, q)
-            asked = [x for x in r.batches if x[2] == '1' and any(len(y.split(',')) == 5 for y in x[5].split(';'))] 
+            asked = [x for x in r.batches if x[2] == '1' and any(len(y.split(',')) == 5 for y in x[5].split(';'))]
             check(bool(asked), 'all', '%s, %s: R gives the group' % (m, what), r.batches[:4])
             check(r.moves and all(x <= q.get('IMAX', 99) and y <= q.get('JMAX', 99) for x, y in sizes(r)), 'step1 #72', '%s, %s: the group is refused' % (m, what), r.seen())
     for m, f in b:
@@ -307,6 +307,7 @@ def time_and_moves():
     c = [(q, k, pair('limit-%s-%d' % (q.replace('n', 'low-n').replace('s', 'low-s'), k), s, start, q, MAXMOVES=2, N_BLOCK=k)) for q, k in (('S', 1), ('S', 2), ('sS', 1), ('SS', 2), ('N', 1), ('SMs', 1))]
     # r floods the block at random, p and c change it as well, all three without a proposal
     jumps = [(q, pair('limit-then-' + q, s, start, q, MAXMOVES=2)) for q in ('Sr', 'Sp', 'Sc', 'SrS')]
+    none = [(q, pair('no-move-' + q, s, start, q, MAXMOVES=0)) for q in ('S', 'Sp')]
     d = pair('no-time-limit', s, start, 'S')
     still = only({'1,2,3/1,2,3': 0.5})
     once, twice_ = (pair('stopped-n-block-%d' % k, still, B3, 'S', N_BLOCK=k) for k in (1, 2))
@@ -337,6 +338,14 @@ def time_and_moves():
             check(len(r.starts) == 1 and len(r.moves) == 3, 'step2 #69', '%s, MAXMOVES 2, %s: after the limit no stage changes the block' % (m, q), r.seen())
             files = glob.glob(os.path.join(r.dir, 't_*%s_%d_toplist.txt' % (q[-1], len(q) - 1)))
             check(len(files) == 1, 'all', '%s, MAXMOVES 2, %s: the last stage of the sequence names the outputs' % (m, q), sorted(os.listdir(r.dir)))
+    for q, two in none:
+        for m, f in two:
+            r = f.result()
+            check(r.status == 0 and len(r.starts) == 1 and len(r.moves) == 1 and r.last[0] == start, 'step2 #69', '%s, MAXMOVES 0, %s: the run ends with status 0, and the starting block is the only row of the trajectory' % (m, q), r.seen())
+            check(len(r.stages) == 1 and r.stages[0].endswith(' (S), round 0: 0 moves accepted, 0 of them forced shaves, 0 proposals; ended by: move limit'), 'step2 #69', '%s, MAXMOVES 0, %s: nothing is proposed, and the stage ends by the move limit' % (m, q), r.seen())
+            label = '%s_%d' % (q[-1], len(q) - 1)
+            files = [len(glob.glob(os.path.join(r.dir, 't_*' + x))) for x in ('_pre_top100.txt', '_%s_full_top100.txt' % label, '_%s_toplist.txt' % label, '_parameters.txt')]
+            check(files == [1, 1, 1, 1], 'all', '%s, MAXMOVES 0, %s: the four output files are written' % (m, q), sorted(os.listdir(r.dir)))
     for m, f in d:
         r = f.result()
         sound(r, m, 'no walltime', {})
