@@ -1209,7 +1209,6 @@ public class MinerFast {
         move_params.clearProposal();
         if (rmb.irv.prm.FIX_GENES && rmb.irv.prm.FIX_EXPS)
             return true;
-        // Dual shaving intentionally marks all four directions tried.
         if (stat.countOccurence(move_params.tried_moves, 1) == 4)
             return true;
         if (debug) {
