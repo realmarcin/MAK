@@ -8,6 +8,7 @@
 # Inputs:  environment ISSUE9_*, set by the runner; optional arguments: names of the only cases to run.
 # Outputs: PASS, FAIL and OBSERVED lines and a total on standard output; ISSUE9_WORK with one directory a run.
 # Usage:   through issue9_run_tests.sh
+import glob
 import os
 import sys
 
@@ -164,7 +165,13 @@ def minimum_is_maximum():
 def above_both():
     p = dict(IMAX=5, JMAX=4)
     runs = pair('above-both', additive(range(1, 8), range(1, 7)), (tuple(range(1, 8)), tuple(range(1, 7))), 'S', **p)
+    # no shave has a score: the axis is drawn once, and the other deletion follows without a draw
+    blind = [pair('above-both-no-score-%d' % k, lambda g, e: 0.5 if len(g) == 7 and len(e) == 6 else float('nan'), (tuple(range(1, 8)), tuple(range(1, 7))), 'S', seed=k, **p) for k in range(1, 7)]
     yield
+    for k, two in enumerate(blind, 1):
+        for m, f in two:
+            r = f.result()
+            check(len(r.moves) == 1 and len(r.stages) == 1 and ', 2 proposals; ended by: shaving blocked' in r.stages[0], 'step1 #67', '%s, seed %d: above both maxima each deletion is tried once' % (m, k), (len(r.draws), r.seen()))
     for m, f in runs:
         r = f.result()
         sound(r, m, 'a start above both maxima', p)
@@ -298,8 +305,16 @@ def time_and_moves():
     a = pair('deadline', s, start, 'S', env=slow, walltime=2)
     b = pair('deadline-next-stage', s, start, 'sSN', env=slow, walltime=2, N_BLOCK=2)
     c = [(q, k, pair('limit-%s-%d' % (q.replace('n', 'low-n').replace('s', 'low-s'), k), s, start, q, MAXMOVES=2, N_BLOCK=k)) for q, k in (('S', 1), ('S', 2), ('sS', 1), ('SS', 2), ('N', 1), ('SMs', 1))]
+    # r floods the block at random, p and c change it as well, all three without a proposal
+    jumps = [(q, pair('limit-then-' + q, s, start, q, MAXMOVES=2)) for q in ('Sr', 'Sp', 'Sc', 'SrS')]
     d = pair('no-time-limit', s, start, 'S')
+    still = only({'1,2,3/1,2,3': 0.5})
+    once, twice_ = (pair('stopped-n-block-%d' % k, still, B3, 'S', N_BLOCK=k) for k in (1, 2))
     yield
+    for (m, f), (_, g) in zip(once, twice_):
+        r, r2 = f.result(), g.result()
+        sound(r2, m, 'N_BLOCK 2', {})
+        check(r.scored and r2.scored == r.scored and [x[0] for x in r2.moves] == [x[0] for x in r.moves], 'step2 #69', '%s: a search that has stopped is not started again by N_BLOCK 2' % m, '%d and %d blocks scored; %s' % (len(r.scored), len(r2.scored), r2.seen()))
     for two, what in ((a, 'a deadline that passes in the first proposal'), (b, 'a deadline before the next stage, N_BLOCK 2')):
         for m, f in two:
             r = f.result()
@@ -310,6 +325,18 @@ def time_and_moves():
             r = f.result()
             sound(r, m, 'MAXMOVES 2, %s, N_BLOCK %d' % (q, k), {})
             check(len(r.moves) == 3, 'step2 #69', '%s, MAXMOVES 2, %s, N_BLOCK %d: two moves are accepted and no more' % (m, q, k), r.seen())
+            if q in ('SS', 'SMs'):
+                rest = [' stage %d (%s), round 0: 0 moves accepted, 0 of them forced shaves, 0 proposals; ended by: move limit' % (i, x) for i, x in enumerate(q[1:], 2)]
+                check(len(r.stages) == len(q) and all(x.endswith(y) for x, y in zip(r.stages[1:], rest)), 'step2 #69', '%s, MAXMOVES 2, %s: the stages after the limit propose nothing' % (m, q), r.seen())
+            if q not in ('S', 'N'):
+                files = glob.glob(os.path.join(r.dir, 't_*%s_%d_toplist.txt' % (q[-1], len(q) - 1)))
+                check(len(files) == 1, 'all', '%s, MAXMOVES 2, %s, N_BLOCK %d: the last stage of the sequence names the outputs' % (m, q, k), sorted(os.listdir(r.dir)))
+    for q, two in jumps:
+        for m, f in two:
+            r = f.result()
+            check(len(r.starts) == 1 and len(r.moves) == 3, 'step2 #69', '%s, MAXMOVES 2, %s: after the limit no stage changes the block' % (m, q), r.seen())
+            files = glob.glob(os.path.join(r.dir, 't_*%s_%d_toplist.txt' % (q[-1], len(q) - 1)))
+            check(len(files) == 1, 'all', '%s, MAXMOVES 2, %s: the last stage of the sequence names the outputs' % (m, q), sorted(os.listdir(r.dir)))
     for m, f in d:
         r = f.result()
         sound(r, m, 'no walltime', {})
@@ -367,7 +394,7 @@ def probability_of_a_batch():
     # the reader of the parameters puts the members of all blocks together, so both starts have the block of all these members
     two = [((1, 2, 3), (1, 2, 3)), ((4, 5, 8), (4, 5, 8))]
     runs = [(q, given, want, n, pair('pbatch-%s-%s-%d' % (q.replace('m', 'low-m'), given, n), s, two if n > 1 else big, q, genes=8, exps=8, PBATCH=given))
-            for q, given, want, n in (('M', '0.2', 0.2, 1), ('BM', '0.2', 0.2, 1), ('MSm', '0.2', 0.2, 2), ('M', '0.0', 0.5, 1), ('M', '1.0', 0.5, 1), ('SM', '', 0.5, 1))]
+            for q, given, want, n in (('M', '0.2', 0.2, 1), ('BM', '0.2', 0.2, 1), ('MSm', '0.2', 0.2, 2), ('MS', '0.2', 0.2, 2), ('M', '0.0', 0.5, 1), ('M', '1.0', 0.5, 1), ('SM', '', 0.5, 1))]
     pure = pair('pure-stages', s, big, 'BSbs', genes=8, exps=8)
     yield
     for q, given, want, n, two in runs:

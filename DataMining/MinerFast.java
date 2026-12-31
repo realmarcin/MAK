@@ -243,9 +243,12 @@ public class MinerFast {
 
                 for (int i = 0; i < rmb.irv.prm.RUN_SEQUENCE.length(); i++) {
                     char cur = rmb.irv.prm.RUN_SEQUENCE.charAt(i);
-                    if (i > 0 && limitReached()) {
-                        System.out.println("the search ends before " + sequenceLabel(i, 0) + ": " + search_end);
-                        break;
+                    //after a limit the later stages end at once; these three would still change the block.
+                    //The last stage of the sequence names the output files, also when it is left out.
+                    if ((cur == 'p' || cur == 'r' || cur == 'c') && i > 0 && limitReached()) {
+                        System.out.println(sequenceLabel(i, 0) + " is left out: " + search_end);
+                        move_params.current_move_class = cur + "_" + i;
+                        continue;
                     }
                     if (cur != 'N' && cur != 'n') {
                         run_sequence = sequenceLabel(i, 0);
