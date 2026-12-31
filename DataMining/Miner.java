@@ -240,13 +240,14 @@ public class Miner {
                     } else {
                         boolean converged = false;
                         int round = 0;
-                        int cursize = trajectory.size();
+                        //accepted moves are counted: the starting block, which the first round records, is not a move
+                        int cursize = move_params.move_count;
                         int lastsize = cursize;
                         while (!converged) {
                             run_sequence = sequenceLabel(i, round);
                             setMoveModeAndRun(rmb.irv.prm.RUN_SEQUENCE.charAt(i), round, true);
                             run_stage = "between stages";
-                            cursize = trajectory.size();
+                            cursize = move_params.move_count;
                             if (debug) {
                                 System.out.println("N/n/O/o single move mode " + round + "\t" + lastsize + "\t" + cursize);
                             }
@@ -932,7 +933,6 @@ public class Miner {
                         if (num_moves > 0) {
                             if (debug)
                                 System.out.println("runLoop VBPCandidate b/f " + VBPCandidate.pre_criterion + "\t" + VBPCandidate.move_type);
-                            int shaves_before = move_params.shaves;
                             ArrayList candidate = moveProper(VBPCandidate);
                             run_stage = "after a move";
                             if (debug)
@@ -944,13 +944,10 @@ public class Miner {
                                 move_params.scored = false;
                                 //the stop was set for the block before the move
                                 move_params.stop = false;
-                                boolean shaved = move_params.shaves > shaves_before;
-                                if (shaved)
-                                    move_params.tried_moves = MoreArray.initArray(4, 0);
-
+                                //every direction is open again for the new block; the order is flags, mask, shaving
+                                move_params.tried_moves = MoreArray.initArray(4, 0);
                                 move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, move_params.Single_or_Batch);
-                                if (shaved)
-                                    setShaving();
+                                setShaving();
                                 if (debug) {
                                     System.out.println("runLoop a/f maskMoves possible_move_types");
                                     MoreArray.printArray(move_params.possible_move_types);
@@ -963,6 +960,7 @@ public class Miner {
 
                                 //exits due to no more available moves
                                 if (!moreMovesNow) {
+                                    move_params.stop = true;
                                     if (debug) {
                                         System.out.println("runLoop Reached !moreMovesNow");
                                         printTrajectory(counts[st], "runLoop init block index " + st + "\tcounts " + MoreArray.toString(counts, ",") + "\tnum_moves " + num_moves);
@@ -3812,8 +3810,6 @@ e.printStackTrace();
                     if (VBPCandidate.move_type != -1)
                         System.out.println("moveProper After move VBPCandidate move_type " + MINER_STATIC.MOVE_TYPES[VBPCandidate.move_type]);
                 }
-                //if (!rmb.irv.prm.OVERRIDE_SHAVING)
-                setShaving();
             } else {
                 if (debug)
                     System.out.println("moveProper No max move");
