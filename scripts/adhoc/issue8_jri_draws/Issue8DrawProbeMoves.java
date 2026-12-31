@@ -104,16 +104,19 @@ final class Issue8DrawProbeMoves {
         for (int fixed = 0; fixed < 4; fixed++) {
             for (int pg = 0; pg <= 1; pg++) {
                 setup(ids, ids, new double[6][6]);
-                p.IMAX = p.JMAX = ids.length;
+                //shaving starts above the maximum
+                p.IMAX = p.JMAX = ids.length - 1;
                 p.FIX_GENES = (fixed & 1) != 0;
                 p.FIX_EXPS = (fixed & 2) != 0;
                 moves.resetpApG(0, pg);
                 moves.possible_move_types = (int[]) method("maskMoves", Parameters.class,
                         int[].class, int[].class, int.class).invoke(miner, p, ids, ids, 0);
                 method("setShaving").invoke(miner);
+                String what = label + "shaving fixed=" + fixed + " pg=" + pg;
+                check(moves.gene_shaving == !p.FIX_GENES && moves.exp_shaving == !p.FIX_EXPS,
+                        what + ": every axis that is not fixed is shaved");
                 moves.moreMoves();
                 boolean stop = move();
-                String what = label + "shaving fixed=" + fixed + " pg=" + pg;
                 if (fixed == 3) {
                     check(stop && moves.move_type == null && moves.possible_move_list == null, what);
                     continue;
@@ -157,20 +160,23 @@ final class Issue8DrawProbeMoves {
 
             for (boolean allProtected : new boolean[]{true,false}) {
                 setup(ids, allProtected ? ids : new int[]{1,2,3,4,5}, new double[6][6]);
-                //shaving starts above the maximum (issue 66): it takes the axis that is not protected
-                p.IMAX = p.JMAX = allProtected ? ids.length - 1 : ids.length;
+                //shaving starts above the maximum: it leaves out an axis whose members are all protected
+                p.IMAX = p.JMAX = ids.length - 1;
                 p.GENE_GROW = axis == 0;
                 p.EXP_GROW = axis == 1;
                 moves.resetpApG(0, 1-axis);
                 moves.possible_move_types = (int[]) method("maskMoves", Parameters.class,
                         int[].class, int[].class, int.class).invoke(miner, p, ids, ids, 0);
                 method("setShaving").invoke(miner);
+                String what = label + "growth above maxima, axis=" + axis + " allProtected=" + allProtected;
+                check(moves.gene_shaving == (axis == 1 || !allProtected) && moves.exp_shaving == (axis == 0 || !allProtected),
+                        what + ": an axis is shaved unless all its members are protected");
                 moves.moreMoves();
                 int chosen = allProtected ? 1-axis : axis;
                 check(!move() && (chosen == 0 ? "gene-" : "experiment-").equals(moves.move_type)
                         && moves.pMoveStrings.size() == (allProtected ? 6 : 1)
                         && (allProtected || moves.possible_move_list[chosen].equals(Arrays.asList(6))),
-                        label + "growth " + (allProtected ? "above" : "at") + " maxima, axis=" + axis + " allProtected=" + allProtected);
+                        what);
             }
         }
     }
