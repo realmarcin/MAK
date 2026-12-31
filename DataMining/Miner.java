@@ -903,6 +903,8 @@ public class Miner {
                         //get vector of possible unique MOVE_TYPES given the constraints
                         run_stage = "move selection";
                         move_params.stop = currentMove(VBPCandidate.genes, VBPCandidate.exps);
+                        if (move_params.move_type != null)
+                            move_params.proposals++;
 //System.out.println("top of while loop stop " + move_params.stop);
 
                         //outputs MOVE_TYPES we've looked at in this prev_block loop
@@ -917,6 +919,7 @@ public class Miner {
                         if (num_moves > 0) {
                             if (debug)
                                 System.out.println("runLoop VBPCandidate b/f " + VBPCandidate.pre_criterion + "\t" + VBPCandidate.move_type);
+                            int shaves_before = move_params.shaves;
                             ArrayList candidate = moveProper(VBPCandidate);
                             run_stage = "after a move";
                             if (debug)
@@ -924,8 +927,17 @@ public class Miner {
 
                             if (candidate != null && candidate.size() > 0) {
                                 move_params.move_count++;
+                                move_params.accepted++;
+                                move_params.scored = false;
+                                //the stop was set for the block before the move
+                                move_params.stop = false;
+                                boolean shaved = move_params.shaves > shaves_before;
+                                if (shaved)
+                                    move_params.tried_moves = MoreArray.initArray(4, 0);
 
                                 move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, move_params.Single_or_Batch);
+                                if (shaved)
+                                    setShaving();
                                 if (debug) {
                                     System.out.println("runLoop a/f maskMoves possible_move_types");
                                     MoreArray.printArray(move_params.possible_move_types);
@@ -1006,6 +1018,7 @@ public class Miner {
         }
 
         run_stage = "stage wrap-up";
+        System.out.println("end of " + run_sequence + ": " + move_params.summary());
         if (doVariance)
             getVarianceForFinal();
 
@@ -1143,7 +1156,9 @@ e.printStackTrace();
     }
 
     /**
-     * Determines if the existing block is suitable for gene or exp shaving.
+     * Determines if the existing block is suitable for gene or exp shaving: a block above IMAX or JMAX
+     * is, on an axis that is not fixed and has a member that may go. A block at its maximum is within
+     * the bounds and is not shaved.
      */
     private void setShaving() {
 
@@ -1155,46 +1170,13 @@ e.printStackTrace();
         if (debug_createPreCritTopList)
             System.out.println("setShaving exp " + num_exps + "\t" + rmb.irv.prm.JMAX);
 
-        //force gene deletion
-        if (!rmb.irv.prm.FIX_GENES && num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
-                && (!rmb.irv.prm.GENE_GROW ||
-                    MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0)) {
-            move_params.gene_shaving = true;
-            /*if (move_params.tried_moves[2] == 1)
-          move_params.tried_moves[2] = 0;*/
-            move_params.possible_move_types[1] = -1;
-            move_params.possible_move_types[2] = -1;
-            move_params.possible_move_types[3] = -1;
-
-            move_params.tried_moves[1] = 1;
-            move_params.tried_moves[2] = 1;
-            move_params.tried_moves[3] = 1;
-
-            if (debug)
-                System.out.println("forcing gene deletion");
-        } else
-            move_params.gene_shaving = false;
-
-
-        //force experiment deletion
-        if (!rmb.irv.prm.FIX_EXPS && num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
-                && (!rmb.irv.prm.EXP_GROW ||
-                    MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0)) {
-            move_params.exp_shaving = true;
-            move_params.possible_move_types[0] = -1;
-            move_params.possible_move_types[1] = -1;
-            move_params.possible_move_types[3] = -1;
-
-            move_params.tried_moves[0] = 1;
-            move_params.tried_moves[1] = 1;
-            move_params.tried_moves[3] = 1;
-
-            if (debug)
-                System.out.println("forcing gene deletion");
-            /*if (move_params.tried_moves[2] == 1)
-          move_params.tried_moves[2] = 0;*/
-        } else
-            move_params.exp_shaving = false;
+        move_params.shave(
+                !rmb.irv.prm.FIX_GENES && num_genes > rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                        && (!rmb.irv.prm.GENE_GROW ||
+                        MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0),
+                !rmb.irv.prm.FIX_EXPS && num_exps > rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                        && (!rmb.irv.prm.EXP_GROW ||
+                        MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0));
         if (debug)
             System.out.println("setShaving gene_shaving " + move_params.gene_shaving + "\texp_shaving " + move_params.exp_shaving +
                     "\t\t" + num_genes + "\t" + num_exps);
@@ -1257,8 +1239,7 @@ e.printStackTrace();
         if (rmb.irv.prm.FIX_GENES && rmb.irv.prm.FIX_EXPS)
             return true;
         // Dual shaving intentionally marks all four directions tried.
-        if (!move_params.gene_shaving && !move_params.exp_shaving &&
-                stat.countOccurence(move_params.tried_moves, 1) == 4)
+        if (stat.countOccurence(move_params.tried_moves, 1) == 4)
             return true;
         if (debug) {
             System.out.println("currentMove start");
@@ -1497,8 +1478,11 @@ e.printStackTrace();
         if (move_params.exp_shaving || move_params.gene_shaving) {
             move_params.Delete_or_Add = 0;
             if (move_params.gene_shaving && move_params.exp_shaving) {
-
-                move_params.makepG(rmb.irv.Rengine);
+                //a draw only while both deletions are left
+                if (move_params.canDelGenes() && move_params.canDelExps())
+                    move_params.makepG(rmb.irv.Rengine);
+                else
+                    move_params.Experiment_or_Gene = move_params.canDelGenes() ? 1 : 0;
 
             } else if (move_params.exp_shaving || rmb.irv.prm.FIX_GENES) {
                 move_params.Experiment_or_Gene = 0;
@@ -1726,6 +1710,8 @@ e.printStackTrace();
 
                 Arrays.sort(mod_genes);
 
+                if (!MoveParams.allowed(rmb.irv.prm, 1, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1778,6 +1764,8 @@ e.printStackTrace();
                     continue;
                 int[] mod_genes = current.genes;
                 mod_genes = util.MoreArray.remove(mod_genes, i);
+                if (!MoveParams.allowed(rmb.irv.prm, 0, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1821,6 +1809,8 @@ e.printStackTrace();
                 } catch (Exception e) {
                     e.printStackTrace();
                 }*/
+                if (!MoveParams.allowed(rmb.irv.prm, 3, current.exps, mod_exp, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exp};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1876,6 +1866,8 @@ e.printStackTrace();
                     continue;
                 int[] mod_exp = current.exps;
                 mod_exp = util.MoreArray.remove(mod_exp, i);
+                if (!MoveParams.allowed(rmb.irv.prm, 2, current.exps, mod_exp, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exp};
                 //String curid = BlockMethods.IcJctoijID(newcoords);
                 cur.NRCoords(newcoords);
@@ -1944,6 +1936,8 @@ e.printStackTrace();
                 mod_genes = util.MoreArray.add(mod_genes, genearray);
                 //sort genesStr ascending
                 Arrays.sort(mod_genes);
+                if (!MoveParams.allowed(rmb.irv.prm, 1, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -2009,6 +2003,8 @@ e.printStackTrace();
                 //sort genes ascending
                 //Arrays.sort(mod_genes);
                 if (mod_genes.length >= rmb.irv.prm.IMIN) {
+                    if (!MoveParams.allowed(rmb.irv.prm, 0, current.genes, mod_genes, VBPInitial.genes))
+                        continue;
                     int[][] newcoords = {mod_genes, current.exps};
                     cur.NRCoords(newcoords);
                     cur.setDataAndMean(rmb.expr_matrix.data);
@@ -2067,6 +2063,8 @@ e.printStackTrace();
                 mod_exps = util.MoreArray.add(mod_exps, exparray);
                 //sort exps ascending
                 Arrays.sort(mod_exps);
+                if (!MoveParams.allowed(rmb.irv.prm, 3, current.exps, mod_exps, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -2137,6 +2135,8 @@ e.printStackTrace();
                     //MoreArray.printArray(mod_exps);
                     //sort exps ascending
                     //Arrays.sort(mod_exps);
+                    if (!MoveParams.allowed(rmb.irv.prm, 2, current.exps, mod_exps, VBPInitial.exps))
+                        continue;
                     int[][] newcoords = {current.genes, mod_exps};
                     cur.NRCoords(newcoords);
                     cur.setDataAndMean(rmb.expr_matrix.data);
@@ -3595,6 +3595,7 @@ e.printStackTrace();
         run_stage = "move acceptance";
 
         if (curlist.size() > 0) {
+            move_params.scored = true;
             if (debug) {
                 System.out.println("Move list of size " + curlist.size() + "\t" + move_params.move_type);
                 //System.out.println("moveProper WARNING: only first criterion and sum used for updating lists");
@@ -3648,6 +3649,7 @@ e.printStackTrace();
                         suboptimal_consideredIndex, suboptimal_block, text).invoke();
                 suboptimal = setFromSuboptimal.isSuboptimal();
                 max_consideredIndex = setFromSuboptimal.getMax_consideredIndex();
+                move_params.shaves++;
                 //move_params.donePlateau = true;
                 /*Case for adding a tie if no better move */
             } else if (max_consideredIndex == -1 && move_params.Delete_or_Add == 1) {
