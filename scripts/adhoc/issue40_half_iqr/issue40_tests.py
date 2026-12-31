@@ -176,6 +176,18 @@ def score():
                     bad.append('%s: %r, not %r' % (block, t.numbers(calibrated)[slot], want))
             check(len(old.scores) == 2 and not bad, what + ': it is the Cauchy distribution function with half the range of the old table as its scale', bad or seen(old))
 
+    def binary(name, side, criterion, paths_of):
+        d = t.fresh(name + '-' + side)
+        return t.java(d, t.JARS[side][0], ['Issue40Probe', 'binary', t.parameters(d, side, criterion, paths_of(d), criterion, ())])
+
+    def as_binary(d):
+        p = t.tables(d, ['MSEC'])
+        return dict(zip(t.BINARY['BINARY'], (p[k] for k in t.C['MSEC'][2:4])))
+    old, new, ref = results(three(binary, 'score-Binary', as_binary, criterion='Binary'))
+    lines = lambda r: [l for l in r.out.split('\n') if l.startswith('BINARY ')]
+    check(old.status == 0 and len(lines(old)) == 2 and len(set(lines(old))) == 1 and lines(old) == lines(new) == lines(ref) and said(old, ['SDBINARY_PATH']) and not halved(new),
+          'Binary: the loaded scale table of both criteria is the same with the old table, with the new one, and on master with the halves', ' / '.join(seen(r) + str(lines(r)) + str(halved(r)) for r in (old, new, ref)))
+
 
 def programs():
     print('== 3. The miners and the scoring tools ==')
@@ -383,6 +395,8 @@ def flow():
     names_ = [f for f in os.listdir(d + '/nulls') if '_0.5IQR_' in f or '_halfIQR_' in f]
     check(p.returncode == 2 and not os.listdir(d + '/avg') and MIXED in p.stderr and len(names_) == 12 and all(f in p.stderr for f in names_) and 'Traceback' not in p.stderr and 'Exception' not in p.stderr,
           'one of three tasks is from master: status 2, no average, and the names of all scale tables of both kinds', '%s %s' % (p.returncode, p.stderr[-900:]))
+    lists = [m.split(', ') for m in re.findall(r'(?:interquartile range|half of it): \[([^\]]*)\]', p.stderr)]
+    check(len(lists) == 2 and all(l == sorted(l) for l in lists), 'the same: the names of each kind are in order', lists)
     check('table_form' not in p.stderr, 'the same: both kinds have the same table_form in their reports, so the names are what tells them apart', p.stderr[-600:])
     forms = {re.search(r'(?m)^table_form\t(\d+)$', read(f)).group(1) if re.search(r'(?m)^table_form\t(\d+)$', read(f)) else None for f in glob.glob(d + '/nulls_out/*')}
     check(forms == {'1'}, 'the reports of the old and the new tasks have table_form 1', forms)
@@ -533,6 +547,14 @@ def makflow():
         else:
             made = glob.glob(r.dir + ('/level4.1/*' if l == 4 else '/level5.0/*'))
             check(r.status == 1 and len(two) == 1 and '_halfIQR_' in two[0] and '_0.5IQR_' in two[0] and not made, '%s, %s of both kinds: the flow ends with status 1, names one of each, and nothing is averaged or smoothed' % (c, where), seen(r) + str(r.errors) + str(made))
+    # averaged tables of one kind are smoothed under their own name, old ones too
+    whole = 'NaN\t3\t4\t5\t6\n' + ''.join('%d\t%s\n' % (x, '\t'.join(repr(0.3 * math.exp(-(x + g) / 5)) for g in range(3, 7))) for x in range(3, 7))
+    jobs = {(c, w): t.POOL.submit(level, 'smooth-%s-%s' % (c.replace(' ', '-'), w), 'new', c, (), 'expr_main', 5, J, {'level4.1/%s%s_%s_raw.txt' % (P, n, k): whole for n in THREE for k in ('median', w)})
+            for c in CLASSES for w in ('halfIQR', '0.5IQR')}
+    for (c, w), j in jobs.items():
+        r = j.result()
+        made = sorted(os.path.basename(f)[len(P):] for f in glob.glob(r.dir + '/level5.1/*IQR_full.txt'))
+        check(r.status == 0 and made == sorted('%s_%s_full.txt' % (n, w) for n in THREE), '%s, level 5, averaged tables named %s: they are smoothed under this name' % (c, w), seen(r) + str(made) + str(r.errors))
 
 
 def main():
