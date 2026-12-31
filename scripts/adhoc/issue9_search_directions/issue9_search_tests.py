@@ -73,6 +73,10 @@ def sound(r, m, what, p):
 B3 = ((1, 2, 3), (1, 2, 3))
 
 
+def name_of(genes, exps):
+    return h.name((tuple(range(1, genes + 1)), tuple(range(1, exps + 1))))
+
+
 @case
 def refused_then_profitable():
     # the start is far from every limit; both deletions are tried first, then e+, then g+
@@ -377,6 +381,33 @@ def probability_of_a_batch():
         r = f.result()
         sound(r, m, 'BSbs', {})
         check(r.draws and {d[0] for d in r.draws} <= {0.0, 1.0, 0.51, 0.53}, 'step4 #30', '%s: stages of one mode draw no mode' % m, {d[0] for d in r.draws})
+
+
+@case
+def line_of_a_stage():
+    nan = float('nan')
+    fixed = dict(FIX_GENES='true', FIX_EXPS='true')
+    above = dict(IMAX=2)
+    runs = [(reason, pair('line-' + reason.replace(' ', '-'), s, start, q, **p)) for reason, s, start, q, p in (
+        ('no better move', only({'1,2,3/1,2,3': 0.5}), B3, 'S', {}),
+        ('no legal move', only({}), B3, 'S', fixed),
+        ('no candidate with a score', only({'1,2,3/1,2,3': 0.5}, nan), B3, 'S', {}),
+        ('shaving blocked', only({'1,2,3/1,2,3': 0.5}, nan), B3, 'S', above),
+        ('move limit', additive(range(1, 8), range(1, 7)), B3, 'S', dict(MAXMOVES=3)),
+        ('mixed sample used up', only({name_of(5, 5): 0.5}), (tuple(range(1, 6)), tuple(range(1, 6))), 'M', dict(genes=8, exps=8, PBATCH='0.5')))]
+    slow = pair('line-walltime', additive(range(1, 8), range(1, 7)), B3, 'S', env=dict(ISSUE9_SLEEP='3'), walltime=2)
+    tight = pair('line-no-legal-batch', only({}), B3, 'B', IMAX=6, JMAX=6)
+    two = pair('line-two-stages', additive(range(1, 5), range(1, 5)), B3, 'SM')
+    yield
+    for reason, runs_of in runs + [('walltime', slow), ('no legal move', tight)]:
+        for m, f in runs_of:
+            r = f.result()
+            check(len(r.stages) == 1 and r.stages[0].endswith('; ended by: ' + reason), 'line', '%s, %s: the stage says why it ended: %s' % (m, os.path.basename(r.dir), reason), r.seen())
+    for m, f in two:
+        r = f.result()
+        did = len(r.moves) - 1
+        want = ['end of SM stage 1 (S), round 0: %d moves accepted, 0 of them forced shaves, ' % did, 'end of SM stage 2 (M), round 0: 0 moves accepted, 0 of them forced shaves, ']
+        check(len(r.stages) == 2 and all(x.startswith(w) for x, w in zip(r.stages, want)), 'line', '%s: every stage has one line, with its position, letter, round and accepted moves' % m, r.seen())
 
 
 @case
