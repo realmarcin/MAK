@@ -23,6 +23,7 @@ SIX = ['MAXTF', 'KENDALL_FEM_MAXTF', JTF, J + '_inter_MAXTF', J + '_feat_MAXTF',
 MINERS = {'Miner': 'DataMining.RunMiner', 'MinerFast': 'Issue54FastRun'}
 ARGS = ['-param', 'params.txt', '-debug', '0']
 MAP = t.with_data('TF')
+UNUSED_BY = 'the TF map is not used for the criterion %s, because its label has no MAXTF: TFTARGETMAP_PATH = '
 UNUSED = 'the TF map is not used, because no criterion of the run has MAXTF in its label: TFTARGETMAP_PATH = '
 check, seen = t.check, t.seen
 
@@ -127,9 +128,10 @@ def every_stage():
     word = {J: 'none', JTF: 'TF'}
     j, ref = {}, {}
     for name in MINERS:
-        for q in 'sbmno' if name == 'Miner' else 'sbmn':
+        # p and r after another stage: the block of the plateau and of the random flood is scored like a starting block
+        for q in 'sbmnopr' if name == 'Miner' else 'sbmnpr':
             Q = q.upper()
-            for seq in (q, Q, q + Q, Q + q):
+            for seq in (q, Q, q + Q, Q + q) if q not in 'pr' else ('s' + q,):
                 # two moves for each stage, so that the later stage has moves to make
                 edits = stages(seq, 2)
                 for f, p in pairs:
@@ -164,8 +166,8 @@ def every_stage():
             for block, pre, full, x, stage in rows(r, w):
                 # after an upper-case stage the preliminary criterion does not come back (issue 13)
                 own = f if stage[0].isupper() or seq[0].isupper() else p
-                if name == 'MinerFast' and f == own == JTF and x == 0:
-                    continue  # its candidates have no TF score then, see below
+                if name == 'MinerFast' and f == own == JTF and x == 0 and near(pre, score[block, JTF]) and near(full, score[block, J] / 2):
+                    continue  # the TF score of its candidates is 0 in the full score then, see below
                 met.setdefault((name, stage[0], f, p), set()).add(block)
                 if not (near(pre, score.get((block, own), 9)) and near(full, score.get((block, f), 9)) and near(x, tf.get(block, 9) if f == JTF else 0)):
                     wrong.append((w, stage, block, pre, full, x))
@@ -185,17 +187,18 @@ def every_stage():
             for f, p in ((J, JTF), (JTF, J)):
                 check(same(j[name, q, f, p], ref[name, q, f]), '%s, stage %s, only the %s criterion with TF: the search of master with the full criterion in both places' % (name, q, 'full' if f == JTF else 'preliminary'), seen(j[name, q, f, p]))
     for name in MINERS:
-        few = [k[1:] for k, v in met.items() if k[0] == name and len(v) < 2 and not (name == 'MinerFast' and k[2] == JTF)]
-        check(not few, name + ': there were moves to compare in every stage and pair%s' % (' without TF in the full criterion' if name == 'MinerFast' else ''), few)
+        few = [k[1:] for k, v in met.items() if k[0] == name and len(v) < (2 if k[1] not in 'pr' else 1) and not (name == 'MinerFast' and k[2] == JTF and (k[1].isupper() or k[3] == JTF))]
+        check(not few, name + ': there were moves to compare in every stage and pair%s' % (', but for the stages of MinerFast that rank by a full criterion with TF' if name == 'MinerFast' else ''), few)
     for name in MINERS:
         a, b = (search('back-%s' % name, side, name, J, 'MSECnonull', plain, stages('Ss', 2)).result() for side in ('new', 'ref'))
         low = [x for x in rows(a, '_top100.txt') if x[4][0] == 's']
         check(same(a, b) and len(low) > 1 and all(x[1] == x[2] for x in low), name + ', stages Ss, two criteria without TF and no map: the search of master, whose lower-case stage ranks by the full criterion (#13)', seen(a) + seen(b) + str(low[:3]))
     for (name, f), r in alone.items():
         # as in every search, the candidates are weighed by the components of the full criterion (issue 12), but for TF
-        got = rows(r)[1:] + rows(r, '_top100.txt')
-        wrong = [x for x in got if not near(x[1], (raw[x[0]] if f == 'MAXTF' else tf[x[0]] / 2 if x[4][0] == 's' and x[1] != tf[x[0]] else tf[x[0]]))]
-        check(r.status == 0 and len(got) > 1 and not wrong, '%s, full criterion %s and preliminary criterion %s: the candidates are ranked by the preliminary one' % (name, f, 'MSECnonull' if f == 'MAXTF' else 'MAXTF'), seen(r) + str(wrong[:3]) + str(got[:3]))
+        # with the components of an expression criterion around it, a TF score alone counts for a half; the starting block has its own score
+        start, got = rows(r)[0], rows(r)[1:] + rows(r, '_top100.txt')
+        wrong = [x for x in got if not near(x[1], raw[x[0]] if f == 'MAXTF' else tf[x[0]] / 2)]
+        check(r.status == 0 and len(got) > 1 and not wrong and near(start[1], raw[start[0]] if f == 'MAXTF' else tf[start[0]]), '%s, full criterion %s and preliminary criterion %s: the candidates are ranked by the preliminary one' % (name, f, 'MSECnonull' if f == 'MAXTF' else 'MAXTF'), seen(r) + str(wrong[:3]) + str(got[:3]))
 
 
 def refusals():
@@ -231,10 +234,14 @@ def tools():
             a = [own if x is None else x for x in args]
             for side, paths, edits in (('new', whole, MAP), ('ref', plain if own == J else whole, () if own == J else MAP)):
                 j[name, own, side] = t.POOL.submit(t.tool, 'tool-%s-%s' % (name, 'TF' if own == JTF else 'none'), side, 'MSECnonull', paths, main, a, inputs, 'MSECnonull', edits, limit)
+    # two criteria in one run: the line about the map names the one without MAXTF
+    a, b = (t.tool('tool-two', side, 'MSECnonull', whole, SB[0], [J + ',' + JTF if x is None else x for x in SB[1]], SB[2], 'MSECnonull', MAP) for side in ('new', 'ref'))
+    check(a.status == b.status == 0 and top(b) and top(a) == top(b) and len(lines(a, UNUSED_BY % J)) == len(lines(a, 'the TF map is not used')) == 1,
+          'ScoreBlocks with two criteria, the second with MAXTF: the results of master, and the line about the map names the first', seen(a) + seen(b) + str(lines(a, 'the TF map')))
     for (name, own, side), r in j.items():
         if side == 'new':
             r, q = r.result(), j[name, own, 'ref'].result()
-            check(r.status == q.status and not r.failures and top(q) and top(r) == top(q) and (len(lines(r, UNUSED)) > 0) == (own == J),
+            check(r.status == q.status and not r.failures and top(q) and top(r) == top(q) and len(lines(r, UNUSED_BY % J)) == len(lines(r, 'the TF map is not used')) == (own == J),
                   '%s with %s, a TF map, and a file whose criteria have no MAXTF: the results of master%s' % (name, own, ' without a map' if own == J else ''), seen(r) + seen(q) + str(t.files(r.dir)))
 
 
@@ -289,8 +296,16 @@ def flows():
             strip = lambda r: {f[f.index('RC_'):] if 'RC_' in f else f: v for f, v in t.outputs(r.dir).items()}
             low = [v for v in rows(r) if v[4][0] == 's'], [v for v in rows(q) if v[4][0] == 's']
             if pre == J:
-                check(a == b == want and r.status == q.status == 0 and low[0] and low[1] and all(v[3] > 0 for v in low[0]) and low[0][0][1] != low[1][0][1],
-                      'level %d, a preliminary criterion without MAXTF: the file names it as before, and the lower-case stage ranks without TF' % k, seen(r) + str(low))
+                # what the preliminary criterion gives for the blocks, by master without a map
+                d = t.fresh('flow-scores-%d' % k)
+                p = re.sub(r'(?m)^(TFTARGETMAP|MEANTF|SDTF)_PATH = .*$', r'\1_PATH =  #', t.read(os.path.join(q.dir, 'params.txt')))
+                p = re.sub(r'(?m)^CRIT_TYPE_INDEX = \d+', 'CRIT_TYPE_INDEX = %d' % want, re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, p))
+                t.write(d + '/params.txt', p)
+                s = t.java(d, t.JARS['ref'][0], ['Issue184Score', 'params.txt'] + sorted({v[0] for v in low[0]}))
+                plainly = {x[0]: sum(t.numbers(x[1])[1:4]) / 3 for x in s.scores}
+                check(a == b == want and r.status == q.status == 0 and low[0] and low[1] and all(v[3] > 0 for v in low[0]) and low[0][0][1] != low[1][0][1]
+                      and all(abs(v[1] - plainly.get(v[0], 9)) < 1e-9 for v in low[0]),
+                      'level %d, a preliminary criterion without MAXTF: the file names it as before, and the lower-case stage ranks without TF' % k, seen(r) + seen(s) + str(plainly) + str(low))
             else:
                 check(a == b == want and r.status == q.status == 0 and rows(r) and strip(r) == strip(q), 'level %d, preliminary criterion %s: the search of master' % (k, pre or 'not given, so the full one'), seen(r) + seen(q))
 

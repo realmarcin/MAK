@@ -64,6 +64,9 @@ public class ObtainNullValues {
     private Rengine re;
     private Parameters prm;
 
+    /*The last line of a tool about a TF map that is not used.*/
+    private static String unused_map = null;
+
     boolean regNullLoaded = false;
 
     boolean debug = false;
@@ -75,12 +78,28 @@ public class ObtainNullValues {
      * @param d
      */
     public ObtainNullValues(Rengine r, Parameters p, boolean d) {
+        this(r, p, d, false);
+    }
+
+    /**
+     * @param r
+     * @param p
+     * @param d
+     * @param own true for a tool with a criterion of its own. It can load the tables of several, one
+     *            after the other, so the line about the map names the criterion, and is not repeated.
+     */
+    private ObtainNullValues(Rengine r, Parameters p, boolean d, boolean own) {
         re = r;
         prm = p;
         debug = d;
 
-        if (mapGiven() && !prm.scoresTF())
-            System.out.println("the TF map is not used, because no criterion of the run has MAXTF in its label: TFTARGETMAP_PATH = " + prm.TFTARGETMAP_PATH);
+        if (mapGiven() && !prm.scoresTF()) {
+            String line = "the TF map is not used" + (own ? " for the criterion " + label(prm.crit) + ", because its label has no MAXTF" :
+                    ", because no criterion of the run has MAXTF in its label") + ": TFTARGETMAP_PATH = " + prm.TFTARGETMAP_PATH;
+            if (!own || !line.equals(unused_map))
+                System.out.println(line);
+            unused_map = own ? line : null;
+        }
 
         double[][] t = loadColumns(INTER);
         meanInteractNull = t[0];
@@ -112,7 +131,7 @@ public class ObtainNullValues {
         p.crit = own;
         p.precrit = own;
         p.USE_MEAN = own.usemean;
-        irv.onv = new ObtainNullValues(irv.Rengine, p, d);
+        irv.onv = new ObtainNullValues(irv.Rengine, p, d, true);
     }
 
     /**
