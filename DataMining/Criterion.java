@@ -1201,6 +1201,18 @@ public class Criterion {
     }
 
     /**
+     * The label of a criterion, for a message.
+     *
+     * @param c number of the criterion, from 1; or -10, which AssignCrit gives to MAXTF alone
+     * @return the label, or the number itself when it has none
+     */
+    public final static String label(int c) {
+        if (c == -10)
+            return "MAXTF";
+        return c > 0 && c <= MINER_STATIC.CRIT_LABELS.length ? MINER_STATIC.CRIT_LABELS[c - 1] : "" + c;
+    }
+
+    /**
      * The components that a candidate of the preliminary list is weighed by. They are those of this
      * criterion, the full one (issue 12), but for TF: it counts when the criterion that scored the
      * candidate includes it.

@@ -64,9 +64,6 @@ public class ObtainNullValues {
     private Rengine re;
     private Parameters prm;
 
-    /*The last line of a tool about a TF map that is not used.*/
-    private static String unused_map = null;
-
     boolean regNullLoaded = false;
 
     boolean debug = false;
@@ -78,28 +75,9 @@ public class ObtainNullValues {
      * @param d
      */
     public ObtainNullValues(Rengine r, Parameters p, boolean d) {
-        this(r, p, d, false);
-    }
-
-    /**
-     * @param r
-     * @param p
-     * @param d
-     * @param own true for a tool with a criterion of its own. It can load the tables of several, one
-     *            after the other, so the line about the map names the criterion, and is not repeated.
-     */
-    private ObtainNullValues(Rengine r, Parameters p, boolean d, boolean own) {
         re = r;
         prm = p;
         debug = d;
-
-        if (mapGiven() && !prm.scoresTF()) {
-            String line = "the TF map is not used" + (own ? " for the criterion " + label(prm.crit) + ", because its label has no MAXTF" :
-                    ", because no criterion of the run has MAXTF in its label") + ": TFTARGETMAP_PATH = " + prm.TFTARGETMAP_PATH;
-            if (!own || !line.equals(unused_map))
-                System.out.println(line);
-            unused_map = own ? line : null;
-        }
 
         double[][] t = loadColumns(INTER);
         meanInteractNull = t[0];
@@ -121,17 +99,36 @@ public class ObtainNullValues {
     /**
      * For a tool that scores a criterion of its own: makes it the criterion of the parameters, in the
      * place of both criteria and of USE_MEAN of the parameter file, and loads its tables and no others.
+     * A criterion that includes TF needs the TF map and the gene labels as well. They are asked for
+     * here and only then, and the process ends when one is missing. The map is read once in a run.
      *
      * @param irv
      * @param p
      * @param own
+     * @param gene_labels those the tool scores with, null when it has none
      * @param d
      */
-    public static void loadFor(InitRandVar irv, Parameters p, Criterion own, boolean d) {
+    public static void loadFor(InitRandVar irv, Parameters p, Criterion own, String[] gene_labels, boolean d) {
         p.crit = own;
         p.precrit = own;
         p.USE_MEAN = own.usemean;
-        irv.onv = new ObtainNullValues(irv.Rengine, p, d, true);
+        if (!own.isTFCrit)
+            irv.mapNotUsed(" for the criterion " + label(own) + ", because its label has no MAXTF");
+        irv.onv = new ObtainNullValues(irv.Rengine, p, d);
+        if (!own.isTFCrit)
+            return;
+        String asked = "the criterion " + label(own) + " is asked for with MAXTF, and ";
+        if (irv.TFtargetmap == null) {
+            try {
+                irv.loadTFmap();
+            } catch (Exception e) {
+                MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the TF map",
+                        asked + "the TF map cannot be read: TFTARGETMAP_PATH = " + p.TFTARGETMAP_PATH, null, null, null, null));
+            }
+        }
+        if (gene_labels == null)
+            MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the gene labels",
+                    asked + "there are no gene labels to find the genes in the TF map: no " + p.EXPR_DATA_PATH.replaceFirst("\\.txt.*$", "") + "_geneids.txt that can be read", null, null, null, null));
     }
 
     /**
@@ -385,7 +382,7 @@ public class ObtainNullValues {
      * @return
      */
     private static String label(Criterion c) {
-        return c.crit > 0 ? MINER_STATIC.CRIT_LABELS[c.crit - 1] : "" + c.crit;
+        return Criterion.label(c.crit);
     }
 
     /**
@@ -457,13 +454,6 @@ public class ObtainNullValues {
                 "the null table of " + component + " for the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " cannot be loaded: " +
                         name + " = " + (path == null || path.length() == 0 ? "(not given)" : path) + ". " + WAY_OUT +
                         (component.equals("TF") ? ", and one without MAXTF to score without TF" : ""), null, null, null, null));
-    }
-
-    /**
-     * @return true if the parameter file names a TF map
-     */
-    private boolean mapGiven() {
-        return prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0;
     }
 
     /**
@@ -701,7 +691,7 @@ public class ObtainNullValues {
      * @param full false for the preliminary criterion
      */
     private void requireColumns(Criterion c, boolean full) {
-        if (c.isTFCrit && !mapGiven())
+        if (c.isTFCrit && !prm.givesTFmap())
             MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables",
                     "the " + (full ? "" : "preliminary ") + "criterion " + label(c) + " is asked for with MAXTF, and there is no TF map: TFTARGETMAP_PATH = (not given). " +
                             "Give a TF map and its null tables, or use a criterion without MAXTF", null, null, null, null));

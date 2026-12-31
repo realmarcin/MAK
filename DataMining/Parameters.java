@@ -1294,7 +1294,14 @@ public class Parameters {
      * @return true if the full or the preliminary criterion includes the TF score
      */
     public boolean scoresTF() {
-        return crit.isTFCrit || precrit.isTFCrit;
+        return crit != null && crit.isTFCrit || precrit != null && precrit.isTFCrit;
+    }
+
+    /**
+     * @return true if the parameter file names a TF map
+     */
+    public boolean givesTFmap() {
+        return TFTARGETMAP_PATH != null && TFTARGETMAP_PATH.length() > 0;
     }
 
     /**

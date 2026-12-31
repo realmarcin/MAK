@@ -35,6 +35,8 @@ public class InitRandVar {
     SystemResource sysRes;
     /*False when the tables of the criteria of the parameter file are not wanted.*/
     private boolean load_nulls = true;
+    /*The last line of this run about a TF map that is not used.*/
+    private String unused_map = null;
 
     long seed = MINER_STATIC.RANDOM_SEEDS[0];//759820;
 
@@ -185,8 +187,11 @@ public class InitRandVar {
         }
 
         if (prm != null) {
-            if (load_nulls)
+            if (load_nulls) {
+                if (!prm.scoresTF())
+                    mapNotUsed(", because no criterion of the run has MAXTF in its label");
                 onv = new ObtainNullValues(Rengine, prm, debug);
+            }
 
             if (prm.ANNOTATION_PATH != null && prm.ANNOTATION_PATH.length() > 0) {
                 annotations = new HashMap();
@@ -195,13 +200,9 @@ public class InitRandVar {
         }
 
         System.out.println("read prm.TFTARGETMAP_PATH " + prm.TFTARGETMAP_PATH);
-        //a tool that loads the null tables of a criterion of its own has not set that criterion yet
-        if (prm.TFTARGETMAP_PATH != null && prm.TFTARGETMAP_PATH.length() > 0 && (!load_nulls || prm.scoresTF())) {
-            TFtargetmap = InitRandVar.loadTFranks(prm.TFTARGETMAP_PATH);
-            System.out.println("read TFtargetmap " + TFtargetmap.data.length + "\t" + TFtargetmap.data[0].length);
-            System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
-            //System.out.println("TFtargetmap.ylabels " + MoreArray.toString(TFtargetmap.ylabels, ","));
-        }
+        //a tool with a criterion of its own reads the map when it sets that criterion (ObtainNullValues.loadFor)
+        if (load_nulls && prm.givesTFmap() && prm.scoresTF())
+            loadTFmap();
 
 
         setNumGeneAndExp();
@@ -342,6 +343,30 @@ Rexpr = Rengine.eval(s5);*/
         }
         if (prm != null)
             System.out.println("initRSeed " + prm.USE_RANDOM_SEED + "\t" + prm.RANDOM_SEED);
+    }
+
+    /**
+     * Reads the TF map of the parameter file.
+     */
+    void loadTFmap() {
+        TFtargetmap = InitRandVar.loadTFranks(prm.TFTARGETMAP_PATH);
+        System.out.println("read TFtargetmap " + TFtargetmap.data.length + "\t" + TFtargetmap.data[0].length);
+        System.out.println("TFtargetmap " + TFtargetmap.xlabels.length + "\t" + TFtargetmap.ylabels.length);
+        //System.out.println("TFtargetmap.ylabels " + MoreArray.toString(TFtargetmap.ylabels, ","));
+    }
+
+    /**
+     * Says that the TF map of the parameter file, if there is one, is not used. The same line is not
+     * repeated in a run: a tool can set its criterion many times.
+     *
+     * @param why follows "is not used" in the line
+     */
+    void mapNotUsed(String why) {
+        String line = "the TF map is not used" + why + ": TFTARGETMAP_PATH = " + prm.TFTARGETMAP_PATH;
+        if (!prm.givesTFmap() || line.equals(unused_map))
+            return;
+        System.out.println(line);
+        unused_map = line;
     }
 
     /**

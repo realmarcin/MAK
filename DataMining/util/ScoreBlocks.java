@@ -211,7 +211,7 @@ public class ScoreBlocks extends Program {
                         "\tisMeanCrit " + assignCrit.CRITmean[c] + "\tisTFCrit " + assignCrit.CRITTF[c]);
 
                 //the tables of this criterion only: the parameter file may name others
-                ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
+                ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, gene_labels, debug);
                 /*rmb.orig_prm.precrit = criterion;
                 rmb.orig_prm.CRIT_TYPE_INDEX = curCRIT;
                 rmb.orig_prm.PRECRIT_TYPE_INDEX = curCRIT;*/

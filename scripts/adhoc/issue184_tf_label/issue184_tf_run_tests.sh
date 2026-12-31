@@ -1,7 +1,8 @@
 #!/bin/bash
 # Date: 2026-12-30
 # Issue: realmarcin/MAK #184 (the label of a criterion decides whether a search includes the TF
-#        score) and #187 (BootBlocks takes TF from the criterion).
+#        score), #187 and #198 (BootBlocks goes by its own criterion), #197 (the scoring tools ask
+#        for the TF map and the gene labels only for a criterion with MAXTF) and #199 (messages).
 # Purpose: Run the tests of these issues against one Miner.R and one MAK jar, so the same tests can
 #          be run against a build of master and a candidate build. It makes the fixture files,
 #          compiles the test classes and runs one stage, issue184_tf_tests.py, which starts the
@@ -83,9 +84,9 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 mkdir -p "$FIXTURES" "$LOGS" "$CLASSES" "$NOSRC" "$WORK_DIR/tf-label"
 HELPERS="$(cd "$HERE/../issue24_missing_calibration" && pwd)"
-SOURCES=("$HERE/issue184_tf_tests.py" "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java")
+SOURCES=("$HERE/issue184_tf_tests.py" "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HERE/Issue184Ends.java" "$HERE/Issue184Small.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java")
 SHARED=("$FASTRUN" "$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/make_fixture_rdata.R"
-    "$FIXTURE56/blocks_trajectory.txt" "$FIXTURE56/blocks_two.txt" "$FIXTURE56/blocks_groups.txt" "$FIXTURE56/tree_levels.txt")
+    "$FIXTURE56/blocks_pairs.txt" "$FIXTURE56/overlap_pairs.txt" "$FIXTURE56/blocks_trajectory.txt" "$FIXTURE56/blocks_two.txt" "$FIXTURE56/blocks_groups.txt" "$FIXTURE56/tree_levels.txt")
 
 echo "== issue184_tf_run_tests.sh =="
 echo "date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -111,7 +112,7 @@ python3 --version
 # The class path holds only the jar under test and JRI.jar, and the source path is an empty
 # directory, so javac cannot compile shadow copies of MAK classes next to the tests.
 "$JAVAC" -nowarn -implicit:none -sourcepath "$NOSRC" -cp "$MAK_JAR:$JRI_DIR/JRI.jar" -d "$CLASSES" \
-    "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HELPERS/Issue24Labels.java" "$FASTRUN"
+    "$HERE/Issue184Flags.java" "$HERE/Issue184Score.java" "$HERE/Issue184Twice.java" "$HERE/Issue184Ends.java" "$HERE/Issue184Small.java" "$HELPERS/Issue24Labels.java" "$FASTRUN"
 STRAY="$(cd "$CLASSES" && find . -type f ! -name 'Issue*.class')"
 [ -z "$STRAY" ] || { echo "unexpected classes next to the tests: $STRAY" >&2; exit 67; }
 

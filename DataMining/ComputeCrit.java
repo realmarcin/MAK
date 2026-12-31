@@ -101,7 +101,7 @@ public class ComputeCrit {
         //a TF score of zero must not stand in for one that cannot be computed. This failure ends the
         //run: it is not the undefined TF score of one block (undefinedTF), which a search passes by
         if (criterion.isTFCrit && irv.TFtargetmap == null)
-            throw MinerFailure.score("the criterion " + MINER_STATIC.CRIT_LABELS[criterion.crit - 1] +
+            throw MinerFailure.score("the criterion " + Criterion.label(criterion.crit) +
                     " is scored with TF, and no TF map is loaded", null, ic, jc, null, null);
         //if an assign fails R still holds the previous block, so the score would be for the wrong block
         boolean retjri = irv.Rengine.assign("Ic", ic);

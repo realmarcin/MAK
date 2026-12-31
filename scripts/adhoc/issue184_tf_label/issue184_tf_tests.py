@@ -1,6 +1,7 @@
 # Date: 2026-12-30
 # Issue: realmarcin/MAK #184 (the label of a criterion decides whether a search includes the TF
-#        score) and #187 (BootBlocks takes TF from the criterion).
+#        score), #187 and #198 (BootBlocks goes by its own criterion), #197 (the scoring tools ask
+#        for the TF map and the gene labels only for a criterion with MAXTF) and #199 (messages).
 # Purpose: The tests that issue184_tf_run_tests.sh starts. Every case is a run of a MAK class in a JVM
 #          of its own, with real R and the Miner.R under test. The reference jar is master before this
 #          change. The helpers and the fixtures are those of the issue 24 tests.
@@ -26,6 +27,29 @@ MAP = t.with_data('TF')
 UNUSED_BY = 'the TF map is not used for the criterion %s, because its label has no MAXTF: TFTARGETMAP_PATH = '
 UNUSED = 'the TF map is not used, because no criterion of the run has MAXTF in its label: TFTARGETMAP_PATH = '
 check, seen = t.check, t.seen
+READ = 'read TFtargetmap '
+
+
+def beside(name, change):
+    """The fixture data in a directory of their own, changed, and the edit of the parameter file that reads them"""
+    d = os.path.join(t.WORK, name)
+    if not os.path.isdir(d):
+        shutil.copytree(t.FIX, d)
+        change(d)
+    return (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % d),)
+
+
+def no_labels():
+    return beside('no-labels', lambda d: os.remove(os.path.join(d, 'expr_main_geneids.txt')))
+
+
+def map_at(path):
+    return (('TFTARGETMAP_PATH =  #', 'TFTARGETMAP_PATH = %s #' % path),)
+
+
+def refused(r, criterion, what):
+    """A tool that stops before it scores: status 1, one line that names the criterion and what is missing, and no result"""
+    return r.status == 1 and len(r.failures) == 1 and not [f for f in top(r) if f != 'blocks_two.txt'] and 'criterion %s' % criterion in r.failure and 'MAXTF' in r.failure and what in r.failure
 
 
 def plain(d):
@@ -246,24 +270,27 @@ def tools():
 
 
 def boot():
-    print('== 6. BootBlocks takes TF from the criterion of the file (issue 187) ==')
+    print('== 6. BootBlocks takes TF from the criterion of the file (issues 187 and 198) ==')
     # The labels in the matrix of the fixture are in quotes, and those of the TF map are read without. The
     # tool looked the genes up by the labels of the matrix (issue 190); one case is without the quotes.
-    unquoted = os.path.join(t.WORK, 'unquoted')
-    shutil.copytree(t.FIX, unquoted)
-    t.write(os.path.join(unquoted, 'expr_main.txt'), t.read(os.path.join(t.FIX, 'expr_main.txt')).replace('"', ''))
-    unnamed = os.path.join(t.WORK, 'boot-no-labels')
-    shutil.copytree(t.FIX, unnamed)
-    os.remove(os.path.join(unnamed, 'expr_main_geneids.txt'))
-    other = lambda where: (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % where),)
+    unquoted = beside('unquoted', lambda d: t.write(os.path.join(d, 'expr_main.txt'), t.read(os.path.join(t.FIX, 'expr_main.txt')).replace('"', '')))
+    unnamed = no_labels()
+    gone = os.path.join(t.WORK, 'no-such-map.txt')
     only = lambda key: lambda d: dict(plain(d), **{key: t.columns(d, 'TF')[key]})
     CASES = {'none': (J, plain, ()), 'map': (J, whole, MAP), 'map-no-tables': (J, plain, MAP), 'MEANTF': (J, only('MEANTF_PATH'), ()), 'SDTF': (J, only('SDTF_PATH'), ()),
              'TF': (JTF, whole, MAP), 'TF-no-map': (JTF, plain, ()), 'TF-MEANTF': (JTF, only('MEANTF_PATH'), ()), 'both-tables': (J, whole, ()),
-             'TF-unquoted': (JTF, whole, MAP + other(unquoted)), 'no-labels': (J, plain, other(unnamed)), 'no-labels-map': (J, whole, MAP + other(unnamed))}
-    j = {(k, side): t.POOL.submit(t.tool, 'boot-' + k, side, c, paths, 'DataMining.BootBlocks', ['blocks_two.txt', 'params.txt'], ('blocks_two.txt',), c, edits, 90)
-         for k, (c, paths, edits) in CASES.items() for side in ('new', 'ref')}
+             'TF-unquoted': (JTF, whole, MAP + unquoted), 'no-labels': (J, plain, unnamed), 'no-labels-map': (J, whole, MAP + unnamed),
+             'TF-no-labels': (JTF, whole, MAP + unnamed), 'TF-map-gone': (JTF, whole, map_at(gone)), 'map-gone': (J, plain, map_at(gone))}
+    # the tool scores with the full criterion only (issue 198): the preliminary one, its map and its tables do not matter
+    PRE = {'pre-TF-no-map': (J, plain, (), JTF), 'pre-TF-no-tables': (J, plain, MAP, JTF), 'pre-TF': (J, whole, MAP, JTF), 'pre-TF-map-gone': (J, plain, map_at(gone), JTF), 'pre-MSER': (J, plain, (), 'MSER'),
+           'pre-none-TF': (JTF, whole, MAP + unquoted, J)}
+    # and these worked on master
+    mean = lambda d: dict(plain(d), **t.tables(d, ['MEDCMEAN']))
+    KEPT = {'kept-nonull': (J, plain, (), 'MSECnonull'), 'kept-part': ('KENDALLC', plain, (), 'MSEC'), 'kept-full-nonull': ('MSERnonull', plain, (), 'FEMC'), 'kept-pre-mean': (J, mean, (), 'MEDCMEAN'),
+            'kept-mean': ('MEDCMEAN', mean, (), 'MSECnonull'), 'kept-USE_MEAN': (J, mean, (('USE_MEAN = false ', 'USE_MEAN = true '),), 'KENDALLC'), 'kept-TF': (JTF, whole, MAP + unquoted, 'MSECnonull')}
+    j = {(k, side): t.POOL.submit(t.tool, 'boot-' + k, side, x[0], x[1], 'Issue184Ends', ['DataMining.BootBlocks', '-', 'blocks_two.txt', 'params.txt'], ('blocks_two.txt',), x[3] if len(x) > 3 else x[0], x[2], 90)
+         for k, x in dict(CASES, **PRE, **KEPT).items() for side in ('new', 'ref')}
     j = {k: v.result() for k, v in j.items()}
-    # the tool does not end by itself after its work, so it is stopped by the test; its lines and its file say what it did
     done = lambda r: [re.sub(r'^\.+', '', x) for x in r.out.split('\n') if re.match(r'\.*(ref1|done \d+\t[\d.]+\tratio)', x)] + [t.read(f) for f in sorted(glob.glob(r.dir + '/*_bootblocks.txt'))]
     good = done(j['none', 'ref'])
     check(len(good) == 5, 'master scores two blocks without TF, to compare with', seen(j['none', 'ref']) + str(good)[:300])
@@ -282,6 +309,21 @@ def boot():
     check(done(j['no-labels', 'ref']) == good, 'as master does without the file of gene labels', seen(j['no-labels', 'ref']))
     for k in ('TF-no-map', 'TF-MEANTF'):
         check(no_map(j[k, 'new'], JTF) and not done(j[k, 'new']), 'MAXTF and no map%s: refused at the start' % (', only MEANTF_PATH' if k == 'TF-MEANTF' else ''), seen(j[k, 'new']))
+    q = j['TF-unquoted', 'ref']
+    for k in PRE:
+        r, m = j[k, 'new'], j[k, 'ref']
+        want = done(q) if k == 'pre-none-TF' else good
+        said = 1 if PRE[k][2] and PRE[k][0] == J else 0
+        check(r.status == 0 and done(r) == want and not r.failures and len(lines(r, UNUSED_BY % J)) == len(lines(r, 'the TF map is not used')) == said, 'criterion %s and preliminary criterion %s, %s: the scores of the criterion alone%s' % (
+            PRE[k][0], PRE[k][3], {'pre-TF-no-map': 'no map', 'pre-TF-no-tables': 'a map and no TF table', 'pre-TF-map-gone': 'a map that is not there', 'pre-MSER': 'no table of MSER'}.get(k, 'a map and its tables'), ', and a line says that the map is not used' if said else ''), seen(r) + str(done(r))[:200])
+        print('OBSERVED master, BootBlocks, %s: %s; %s' % (k, seen(m)[:260], done(m)[:1]))
+    for k, x in KEPT.items():
+        r, m = j[k, 'new'], j[k, 'ref']
+        check(r.status == m.status == 0 and len(done(m)) == 5 and done(r) == done(m), 'criterion %s and preliminary criterion %s%s: scored on master, and the output is the same' % (x[0], x[3], ', USE_MEAN true' if 'USE' in k else ''), seen(r) + seen(m) + str(done(r))[:200])
+    r = j['map-gone', 'new']
+    check(done(r) == good and not r.failures and len(lines(r, UNUSED_BY % J)) == 1, 'a criterion without MAXTF and a map that is not there: the results of master without TF', seen(r))
+    for k, what in (('TF-no-labels', 'expr_main_geneids.txt'), ('TF-map-gone', 'TFTARGETMAP_PATH = ' + gone)):
+        check(refused(j[k, 'new'], JTF, what) and not done(j[k, 'new']), 'MAXTF, map and tables, but %s: refused, and the message names it' % ('no file of gene labels' if 'labels' in k else 'the map is not there'), seen(j[k, 'new']))
     r = j['both-tables', 'new']
     check(r.status == 1 and 'null tables of TF are given, and no data: TFTARGETMAP_PATH = (not given)' in r.failure and not done(r) and j['both-tables', 'ref'].status == 1, 'both tables and no map: refused at the start, as on master', seen(r))
 
@@ -345,6 +387,80 @@ def flows():
                 check(a == b == want and r.status == q.status == 0 and rows(r) and strip(r) == strip(q), 'level %d, preliminary criterion %s: the search of master' % (k, pre or 'not given, so the full one'), seen(r) + seen(q))
 
 
+TOOLS = {'ScoreBlocks': ('DataMining.util.ScoreBlocks', '-', ['-bic', 'blocks_trajectory.txt', '-param', 'params.txt', '-crits', None], ('blocks_trajectory.txt',)),
+         'ListMergeMembers': ('DataMining.ListMergeMembers', '-', ['-dir', 'blocks_groups.txt', '-crit', None, '-param', 'params.txt', '-out', 'merged.txt'], ('blocks_groups.txt',)),
+         'ListMergeMembersPreComputed': ('DataMining.ListMergeMembersPreComputed', '-', ['-dir', 'blocks_groups.txt', '-crit', None, '-param', 'params.txt', '-out', 'merged.txt'], ('blocks_groups.txt',)),
+         'TreeMergeMembers': ('DataMining.TreeMergeMembers', '-', ['tree_levels.txt', 'blocks_groups.txt', 'treeout', None, 'params.txt', '0.001'], ('tree_levels.txt', 'blocks_groups.txt')),
+         'ScoreMergedPairs': ('DataMining.util.ScoreMergedPairs', None, ['overlap_pairs.txt', 'blocks_pairs.txt', os.path.join(t.F11, 'expr_main.txt'), 'params.txt'], ('overlap_pairs.txt', 'blocks_pairs.txt'))}
+
+
+def scored(name, tool, side, own, paths, edits, more=()):
+    """One run of a scoring tool with a criterion of its own, for a parameter file whose criteria have no MAXTF. It ends after its work."""
+    main, label, args, inputs = TOOLS[tool]
+    return t.POOL.submit(t.tool, 'own-%s-%s' % (tool, name), side, 'MSECnonull', paths, 'Issue184Ends', [main, label or own] + [own if x is None else x for x in args] + list(more), inputs, 'MSECnonull', edits, 90)
+
+
+def tool_inputs():
+    print('== 9. The scoring tools ask for the TF map and the gene labels only for a criterion with MAXTF (issue 197) ==')
+    gone, folder, empty = os.path.join(t.WORK, 'no-such-map.txt'), os.path.join(t.WORK, 'a-directory'), t.write(os.path.join(t.WORK, 'empty-map.txt'), '')
+    os.makedirs(folder)
+    unnamed = no_labels()
+    WITHOUT = {'map': (MAP, 'a TF map'), 'gone': (map_at(gone), 'a TF map that is not there'), 'unnamed-map': (MAP + unnamed, 'a TF map and no file of gene labels'),
+               'unnamed-gone': (map_at(gone) + unnamed, 'neither'), 'unnamed': (unnamed, 'no TF map and no file of gene labels')}
+    BAD = {'TF-gone': (map_at(gone), 'a TF map that is not there', 'TFTARGETMAP_PATH = ' + gone), 'TF-folder': (map_at(folder), 'a directory for the TF map', 'TFTARGETMAP_PATH = ' + folder),
+           'TF-empty': (map_at(empty), 'an empty TF map', 'TFTARGETMAP_PATH = ' + empty), 'TF-unnamed': (MAP + unnamed, 'no file of gene labels', 'expr_main_geneids.txt')}
+    j = {}
+    for tool in TOOLS:
+        for side in ('new', 'ref'):
+            j[tool, 'good', side] = scored('good', tool, side, J, plain, ())
+            j[tool, 'TF', side] = scored('TF', tool, side, JTF, whole, MAP)
+            for k, (edits, _) in WITHOUT.items():
+                j[tool, k, side] = scored(k, tool, side, J, plain, edits)
+            for k, (edits, _, _) in BAD.items():
+                j[tool, k, side] = scored(k, tool, side, JTF, whole, edits)
+        j[tool, 'TF-no-map', 'new'] = scored('TF-no-map', tool, 'new', JTF, plain, ())
+    j = {k: v.result() for k, v in j.items()}
+    for tool in TOOLS:
+        good = j[tool, 'good', 'ref']
+        check(good.status == 0 and top(good) and not good.failures, tool + ': master without a TF map gives results to compare with', seen(good) + str(t.files(good.dir)))
+        for k, (_, what) in WITHOUT.items():
+            r, q = j[tool, k, 'new'], j[tool, k, 'ref']
+            said = 0 if k == 'unnamed' else 1
+            check(r.status == 0 and not r.failures and top(r) == top(good) and not lines(r, READ) and len(lines(r, UNUSED_BY % J)) == len(lines(r, 'the TF map is not used')) == said,
+                  '%s, a criterion without MAXTF, %s: the results without a map, and the map is not read' % (tool, what), seen(r) + str(t.files(r.dir)) + str(lines(r, 'TF map')))
+            print('OBSERVED master, %s, %s: status %s, %s' % (tool, what, q.status, 'the same results' if top(q) == top(good) else 'other results' if top(q) else 'no results'))
+        r, q = j[tool, 'TF', 'new'], j[tool, 'TF', 'ref']
+        check(r.status == 0 and not r.failures and top(r) and len(lines(r, READ)) == 1 and not lines(r, 'the TF map is not used') and (top(r) == top(q) if tool != 'ScoreMergedPairs' else top(r) != top(good)),
+              '%s with MAXTF, map and tables: %s, and the map is read once' % (tool, 'the results of master' if tool != 'ScoreMergedPairs' else 'results with TF'), seen(r) + seen(q) + str(lines(r, READ)))
+        for k, (_, what, named) in BAD.items():
+            r, q = j[tool, k, 'new'], j[tool, k, 'ref']
+            check(refused(r, J, named), '%s with MAXTF and %s: status 1, one line that names it, no result' % (tool, what), seen(r) + str(t.files(r.dir)))
+            print('OBSERVED master, %s with MAXTF and %s: %s, %s' % (tool, what, seen(q)[:200], 'results' if top(q) else 'no results'))
+        check(no_map(j[tool, 'TF-no-map', 'new'], J), tool + ' with MAXTF and no TF map: refused as before', seen(j[tool, 'TF-no-map', 'new']))
+    # several criteria in one run, and labels from another file
+    for side in ('new', 'ref'):
+        j['three', side] = t.POOL.submit(t.tool, 'own-three', side, 'MSECnonull', whole, TOOLS['ScoreBlocks'][0], [','.join((JTF, J, JTF)) if x is None else x for x in TOOLS['ScoreBlocks'][2]], TOOLS['ScoreBlocks'][3], 'MSECnonull', MAP)
+        j['geneids', side] = scored('geneids', 'ScoreBlocks', side, JTF, whole, MAP + unnamed, ('-geneids', os.path.join(t.FIX, 'expr_main_geneids.txt')))
+    r, q = j['three', 'new'].result(), j['three', 'ref'].result()
+    check(r.status == q.status == 0 and top(q) and top(r) == top(q) and len(lines(r, READ)) == 1, 'ScoreBlocks with three criteria, two with MAXTF: the results of master, and the map is read once', seen(r) + seen(q) + str(lines(r, READ)))
+    r, q = j['geneids', 'new'].result(), j['geneids', 'ref'].result()
+    check(r.status == 0 and not r.failures and top(r) == top(j['ScoreBlocks', 'TF', 'ref']), 'ScoreBlocks with MAXTF, the gene labels given with -geneids and not beside the matrix: the same results', seen(r) + str(t.files(r.dir)))
+    print('OBSERVED master, the same: %s, %s' % (seen(q), 'results' if top(q) else 'no results'))
+
+
+def small():
+    print('== 10. Small points (issue 199) ==')
+    r = scored('MAXTF', 'ScoreBlocks', 'new', 'MAXTF', plain, ()).result()
+    check(no_map(r, 'MAXTF'), 'ScoreBlocks with MAXTF alone and no TF map: the message names MAXTF and not a number', seen(r))
+    d = t.fresh('small-new')
+    t.parameters(d, 'new', J, plain(d))
+    r = t.java(d, t.JARS['new'][0], ['Issue184Small', 'params.txt'])
+    for c, name in ((-10, 'MAXTF'), (-11, '-11')):
+        check(any('the criterion %s is scored with TF, and no TF map is loaded' % name in x for x in lines(r, 'GUARD %d ' % c)), 'a block scored with TF and no map, criterion number %d: the message says %s' % (c, name), seen(r) + str(lines(r, 'GUARD')))
+    want = ['null null false', 'null TF true', 'TF null true', 'null none false', 'none TF true', 'none none false']
+    check([x[9:] for x in lines(r, 'SCORESTF ')] == want, 'whether a run scores TF can be asked while a criterion is not set', seen(r) + str(lines(r, 'SCORESTF')))
+
+
 def main():
     r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
     t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
@@ -358,6 +474,8 @@ def main():
     boot()
     second_file()
     flows()
+    tool_inputs()
+    small()
     print('ISSUE184 TF LABEL TOTAL pass=%d fail=%d' % (t.passed, t.failed), flush=True)
     return 1 if t.failed else 0
 

@@ -34,10 +34,12 @@ class BootBlocks extends Program {
         super();
         printTime();
 
-        rmb = new RunMinerBack(args[1], sysRes, 0, false);
+        rmb = RunMinerBack.forTool(args[1], sysRes, 0);
 
         criterion = new Criterion(rmb.orig_prm.crit.crit, rmb.orig_prm.USE_MEAN, true,
                 rmb.orig_prm.USE_ABS_AR, rmb.orig_prm.crit.isTFCrit, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
+        //blocks are scored with the full criterion only: the file may ask for more for the preliminary one
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, rmb.gene_labels, debug);
 
         Random rand = new Random(152666);
         try {

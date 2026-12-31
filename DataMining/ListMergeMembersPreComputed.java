@@ -1670,7 +1670,7 @@ public class ListMergeMembersPreComputed {
         criterion = new Criterion(critindex, assignCrit.CRITmean[0] == 1 ? true : false, true,
                 rmb.orig_prm.USE_ABS_AR, assignCrit.CRITTF[0] == 1 ? true : false, rmb.orig_prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
         //the tables of this criterion only: the parameter file may name others
-        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, debug);
+        ObtainNullValues.loadFor(rmb.irv, rmb.orig_prm, criterion, gene_labels, debug);
 
         passcrits = Criterion.getExprCritTypes(criterion, true, assignCrit.CRITmean[0] == 1 ? true : false, debug);
     }
