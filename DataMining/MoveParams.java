@@ -186,9 +186,6 @@ public class MoveParams {
      * Why the stage has ended, for the block it has ended on.
      */
     String endReason() {
-        //only the clock keeps a stage from starting
-        if (possible_move_types == null)
-            return "walltime";
         if (gene_shaving || exp_shaving)
             return "shaving blocked";
         boolean legal = false;
@@ -199,8 +196,9 @@ public class MoveParams {
         return scored ? "no better move" : "no candidate with a score";
     }
 
-    String summary() {
-        return accepted + " moves accepted, " + shaves + " of them forced shaves, " + proposals + " proposals; ended by: " + endReason();
+    String summary(String search_end) {
+        return accepted + " moves accepted, " + shaves + " of them forced shaves, " + proposals + " proposals; ended by: "
+                + (search_end != null ? search_end : endReason());
     }
 
     boolean hasCandidates() {

@@ -80,6 +80,8 @@ public class Miner {
 
     //GiveDate gd;
     long start_time;
+    /*What has ended the whole search, the walltime or the move limit; null until then.*/
+    String search_end = null;
     double total_time;
 
 
@@ -152,6 +154,7 @@ public class Miner {
         try {
             run_stage = "start-up";
             run_sequence = null;
+            search_end = null;
             work_genes = null;
             work_exps = null;
             ComputeCrit.clearRecord();
@@ -226,6 +229,10 @@ public class Miner {
 
                 for (int i = 0; i < rmb.irv.prm.RUN_SEQUENCE.length(); i++) {
                     char cur = rmb.irv.prm.RUN_SEQUENCE.charAt(i);
+                    if (i > 0 && limitReached()) {
+                        System.out.println("the search ends before " + sequenceLabel(i, 0) + ": " + search_end);
+                        break;
+                    }
                     if (cur != 'N' && cur != 'n' && cur != 'O' && cur != 'o') {
                         run_sequence = sequenceLabel(i, 0);
                         setMoveModeAndRun(cur, i, false);
@@ -243,7 +250,7 @@ public class Miner {
                             if (debug) {
                                 System.out.println("N/n/O/o single move mode " + round + "\t" + lastsize + "\t" + cursize);
                             }
-                            if (cursize == lastsize) {
+                            if (cursize == lastsize || limitReached()) {
                                 converged = true;
                                 break;
                             } else {
@@ -783,7 +790,9 @@ public class Miner {
             System.out.println("WARNING: runLoop using only first rmb.irv.prm.MAXMOVES value");
 //loops over number of starting blocks (blocks to find)
         boolean first = false;
-        for (int st = 0; st < rmb.irv.prm.N_BLOCK; st++) {
+        //a search that has stopped stays stopped, whatever N_BLOCK is
+        boolean ended = false;
+        for (int st = 0; st < rmb.irv.prm.N_BLOCK && !ended; st++) {
             if (debug)
                 System.out.println("runLoop Start Looping: rmb.irv.prm.MAXMOVES.length " +
                         rmb.irv.prm.MAXMOVES.length +
@@ -794,8 +803,8 @@ public class Miner {
             move_params.stop = false;
 //START LOOP
             int total_number_moves = 0;
-            long curtime = System.currentTimeMillis();
-            while (!move_params.stop && (rmb.walltime == 0 || (rmb.walltime > 0 && (curtime - start_time) / 1000.0 < rmb.walltime))) {
+            //the starting block is scored and recorded also when a limit is reached before the first move
+            while (!move_params.stop && (trajectory.size() == 0 || !limitReached())) {
 
                 run_stage = "block set-up";
                 move_params.tried_moves = MoreArray.initArray(4, 0);
@@ -889,6 +898,10 @@ public class Miner {
                     }
 
                     while (move_params.moreMoves() || !move_params.stop) {
+                        if (limitReached()) {
+                            move_params.stop = true;
+                            break;
+                        }
                         long move_start_time = System.currentTimeMillis();
                         //gd.giveMilli();
                         run_stage = "block set-up";
@@ -961,7 +974,6 @@ public class Miner {
                                 }
 
                                 move_params.initMoveDirections();
-                                st = 0;
                                 //exits due to reaching the maximum allowed moves
                                 if (rmb.irv.prm.MAXMOVES[0] != -1 && move_params.move_count >= rmb.irv.prm.MAXMOVES[0]) {
                                     if (debug) {
@@ -1008,8 +1020,8 @@ public class Miner {
                     }  //ends movement while loop
                 } //ends initial block_id loop (starting block_id)
 
-                curtime = System.currentTimeMillis();
             }
+            ended = true;
             if (debug)
                 System.out.println("runLoop End Looping: rmb.irv.prm.MAXMOVES.length " +
                         rmb.irv.prm.MAXMOVES.length +
@@ -1018,7 +1030,7 @@ public class Miner {
         }
 
         run_stage = "stage wrap-up";
-        System.out.println("end of " + run_sequence + ": " + move_params.summary());
+        System.out.println("end of " + run_sequence + ": " + move_params.summary(limitReached() ? search_end : null));
         if (doVariance)
             getVarianceForFinal();
 
@@ -1028,6 +1040,20 @@ public class Miner {
             System.out.println("runLoop Stage done " + trajectory.size() + "\n" + trajectory.toString());
             System.out.println("runLoop Total time  " + total_time + " s");
         }
+    }
+
+    /**
+     * The walltime and the move limit. They are tested before every proposal and before every stage and
+     * round; once one of them is reached the search is over.
+     */
+    private boolean limitReached() {
+        if (search_end == null) {
+            if (rmb.walltime > 0 && (System.currentTimeMillis() - start_time) / 1000.0 >= rmb.walltime)
+                search_end = "walltime";
+            else if (rmb.irv.prm.MAXMOVES[0] != -1 && move_params.move_count >= rmb.irv.prm.MAXMOVES[0])
+                search_end = "move limit";
+        }
+        return search_end != null;
     }
 
     /**
