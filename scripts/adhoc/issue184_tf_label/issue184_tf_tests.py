@@ -186,6 +186,12 @@ def every_stage():
     met = {}
     for (name, seq, f, p), r in j.items():
         wrong = []
+        # an accepted move writes its TF score into the row of the block before as well, on master too: only
+        # the TF column of that row is wrong, its two scores are those of its own block
+        met_blocks = [x[0] for x in rows(r)]
+        after = {}
+        for x, y in zip(met_blocks, met_blocks[1:]):
+            after.setdefault(x, set()).add(y)
         for w in ('_toplist.txt', '_top100.txt'):
             for block, pre, full, x, stage in rows(r, w):
                 # after an upper-case stage the preliminary criterion does not come back (issue 13)
@@ -193,7 +199,7 @@ def every_stage():
                 if name == 'MinerFast' and f == own == JTF and x == 0 and near(pre, score[block, JTF]) and near(full, score[block, J] / 2):
                     continue  # the TF score of its candidates is 0 in the full score then, see below
                 met.setdefault((name, stage[0], f, p), set()).add(block)
-                if not (near(pre, score.get((block, own), 9)) and near(full, score.get((block, f), 9)) and near(x, tf.get(block, 9) if f == JTF else 0)):
+                if not (near(pre, score.get((block, own), 9)) and near(full, score.get((block, f), 9)) and any(near(x, tf.get(b, 9) if f == JTF else 0) for b in {block} | after.get(block, set()))):
                     wrong.append((w, stage, block, pre, full, x))
         back = len(seq) == 2 and seq[0].isupper()
         check(r.status == 0 and len(rows(r)) > 0 and not wrong, '%s, stages %s, full criterion %s TF and preliminary criterion %s TF: %s' % (
@@ -214,9 +220,10 @@ def every_stage():
         few = [k[1:] for k, v in met.items() if k[0] == name and len(v) < (2 if k[1] not in 'pr' else 1) and not (name == 'MinerFast' and k[2] == JTF and (k[1].isupper() or k[3] == JTF))]
         check(not few, name + ': there were moves to compare in every stage and pair%s' % (', but for the stages of MinerFast that rank by a full criterion with TF' if name == 'MinerFast' else ''), few)
     for name in MINERS:
-        a, b = (search('back-%s' % name, side, name, J, 'MSECnonull', plain, stages('Ss', 2)).result() for side in ('new', 'ref'))
+        # a batch stage leaves moves for the single one after it; after S there would be none left to make
+        a, b = (search('back-%s' % name, side, name, J, 'MSECnonull', plain, stages('Bs', 8)).result() for side in ('new', 'ref'))
         low = [x for x in rows(a, '_top100.txt') if x[4][0] == 's']
-        check(same(a, b) and len(low) > 1 and all(x[1] == x[2] for x in low), name + ', stages Ss, two criteria without TF and no map: the search of master, whose lower-case stage ranks by the full criterion (#13)', seen(a) + seen(b) + str(low[:3]))
+        check(same(a, b) and len(low) > 1 and all(x[1] == x[2] for x in low), name + ', stages Bs, two criteria without TF and no map: the search of master, whose lower-case stage ranks by the full criterion (#13)', seen(a) + seen(b) + str(low[:3]))
     for (name, f), r in alone.items():
         # as in every search, the candidates are weighed by the components of the full criterion (issue 12), but for TF
         # with the components of an expression criterion around it, a TF score alone counts for a half; the starting block has its own score
@@ -341,13 +348,16 @@ def second_file():
     j = {k: v.result() for k, v in j.items()}
     said = lambda r: 'the criterion %s is scored with TF, and no TF map is loaded' % JTF in r.failure
     results = lambda r, n: {f: x for f, x in t.outputs(os.path.join(r.dir, n)).items() if 'failed' not in f}
+    # the second search goes on with the random numbers of the first and may try the directions in another
+    # order, so that the rankings can hold other candidates; it accepts the same moves
+    path = lambda r, n: [x for f, x in results(r, n).items() if f.endswith('_toplist.txt')]
     r, q = j[J, JTF, 'new'], j[J, JTF, 'ref']
     check(r.status == 1 and len(r.failures) == 1 and said(r) and len(results(r, 'one')) == 3 and not results(r, 'two') and 'skipped: ' not in r.out.split('SECOND')[-1],
           'a miner that reads a second file, with MAXTF, after one without: it ends with status 1 and says that no map is loaded', seen(r) + str(t.files(r.dir + '/two')))
     print('OBSERVED master, the same: %s, %d files of the second run' % (seen(q), len(results(q, 'two'))))
     for c in (J, JTF):
         r = j[c, c, 'new']
-        check(r.status == 0 and not r.failures and len(results(r, 'two')) == 3 and results(r, 'two') == results(r, 'one') and (c == J or results(r, 'two') == results(j[c, c, 'ref'], 'two')),
+        check(r.status == 0 and not r.failures and len(results(r, 'two')) == 3 and path(r, 'two') == path(r, 'one') and (c == J or results(r, 'two') == results(j[c, c, 'ref'], 'two')),
               'two files %s MAXTF: both searches are made' % ('with' if c == JTF else 'without'), seen(r))
 
 
