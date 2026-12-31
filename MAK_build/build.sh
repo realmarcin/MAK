@@ -9,14 +9,15 @@
 # Writes:  OUTPUT_DIR/MAK.jar and OUTPUT_DIR/classes, and nothing anywhere else.
 #          The classes are made for Java 8. The manifest names the commit and the JDK. A commit is
 #          marked "-modified" when a Java source or this script is not as in the commit, and is
-#          "unknown" when this directory is not a git checkout. The same commit gives the same bytes
-#          with the same JDK: the files have a fixed order, carry the date of the commit, and are
-#          stored without compression, which depends on the zlib of the machine.
+#          "unknown" when this directory is not a git checkout, or when git does not answer for it,
+#          and then its message is printed. The same commit gives the same bytes with the same JDK:
+#          the files have a fixed order, carry the date of the commit, and are stored without
+#          compression, which depends on the zlib of the machine.
 # Status:  0 when the jar is there; 64 wrong use, 65 no JDK or no JRI.jar, 66 unsuitable output
 #          directory, 67 a source does not compile, 70 anything else. No jar is left after an error.
 set -euo pipefail
 export GIT_OPTIONAL_LOCKS=0
-unset CLASSPATH JAVA_TOOL_OPTIONS JDK_JAVAC_OPTIONS _JAVA_OPTIONS
+unset CDPATH CLASSPATH JAVA_TOOL_OPTIONS JDK_JAVAC_OPTIONS _JAVA_OPTIONS
 
 OUT=
 # OUT was empty when it was set, so everything of these names in it was made here
@@ -43,9 +44,11 @@ JRI_JAR="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 # the output directory; look where it would be before making it
 near="$2"
 while [ ! -d "$near" ]; do near="$(dirname "$near")"; done
-case "$(cd "$near" && pwd -P)/" in "$ROOT"/*) fail 66 "the output directory $2 is inside the checkout $ROOT" ;; esac
+REAL="$(cd "$near" && pwd -P)" || fail 66 "cannot enter the directory $near, so the output directory $2 cannot be used"
+case "$REAL/" in "$ROOT"/*) fail 66 "the output directory $2 is inside the checkout $ROOT" ;; esac
 mkdir -p "$2" || fail 66 "cannot make the output directory $2"
-[ -z "$(ls -A "$2")" ] || fail 66 "the output directory $2 is not empty"
+HELD="$(ls -A "$2")" || fail 66 "the output directory $2 cannot be listed, so it may hold files"
+[ -z "$HELD" ] || fail 66 "the output directory $2 is not empty"
 OUT="$(cd "$2" && pwd -P)"
 
 # the commit; a checkout of something else around this directory does not count
@@ -53,16 +56,19 @@ cd "$ROOT"
 find $PACKAGES -name '*.java' | LC_ALL=C sort > "$OUT/sources"
 COMMIT=unknown
 STAMP=202001010000.00
-if [ "$(git rev-parse --show-toplevel 2> /dev/null || true)" = "$ROOT" ]; then
+if [ "$(git rev-parse --verify --quiet HEAD > /dev/null 2>&1 && git rev-parse --show-toplevel 2> /dev/null || true)" = "$ROOT" ]; then
     COMMIT="$(git rev-parse HEAD)"
     STAMP="$(TZ=UTC0 git show -s --date=format-local:%Y%m%d%H%M.%S --format=%cd HEAD)"
-    CHANGED="$(git status --porcelain --untracked-files=no -- $PACKAGES MAK_build/build.sh | grep -E '\.(java|sh)"?$' || true)
-$(git ls-files -- $PACKAGES | LC_ALL=C sort | LC_ALL=C comm -13 - "$OUT/sources" | sed 's/^/?? /')"
-    CHANGED="$(printf '%s\n' "$CHANGED" | sed '/^$/d')"
+    # against the commit and not the index: the files that differ, and the sources that only one of the two has
+    DIFFER="$(git -c core.quotePath=off diff --name-only --no-renames HEAD -- $PACKAGES MAK_build/build.sh | sed -n -E '/\.(java|sh)"?$/p')"
+    ONE_SIDE="$(git -c core.quotePath=off ls-tree -r --name-only HEAD -- $PACKAGES | sed -n '/\.java"*$/p' | LC_ALL=C sort | LC_ALL=C comm -3 - "$OUT/sources" | tr -d '\t')"
+    CHANGED="$(printf '%s\n' "$DIFFER" "$ONE_SIDE" | sed '/^$/d' | LC_ALL=C sort -u)"
     if [ -n "$CHANGED" ]; then
         COMMIT="$COMMIT-modified"
         printf 'build.sh: not as in the commit, so the jar is marked "-modified":\n%s\n' "$CHANGED" >&2
     fi
+elif [ -e .git ]; then
+    printf 'build.sh: git does not answer for this checkout, so the commit in the jar will be "unknown":\n%s\n' "$(git rev-parse --show-toplevel HEAD 2>&1 || true)" >&2
 fi
 
 mkdir -p "$OUT/classes/META-INF" "$OUT/none"
