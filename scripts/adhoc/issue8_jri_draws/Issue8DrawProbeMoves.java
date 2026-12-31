@@ -157,7 +157,8 @@ final class Issue8DrawProbeMoves {
 
             for (boolean allProtected : new boolean[]{true,false}) {
                 setup(ids, allProtected ? ids : new int[]{1,2,3,4,5}, new double[6][6]);
-                p.IMAX = p.JMAX = ids.length;
+                //shaving starts above the maximum (issue 66): it takes the axis that is not protected
+                p.IMAX = p.JMAX = allProtected ? ids.length - 1 : ids.length;
                 p.GENE_GROW = axis == 0;
                 p.EXP_GROW = axis == 1;
                 moves.resetpApG(0, 1-axis);
@@ -169,7 +170,7 @@ final class Issue8DrawProbeMoves {
                 check(!move() && (chosen == 0 ? "gene-" : "experiment-").equals(moves.move_type)
                         && moves.pMoveStrings.size() == (allProtected ? 6 : 1)
                         && (allProtected || moves.possible_move_list[chosen].equals(Arrays.asList(6))),
-                        label + "growth at maxima, axis=" + axis + " allProtected=" + allProtected);
+                        label + "growth " + (allProtected ? "above" : "at") + " maxima, axis=" + axis + " allProtected=" + allProtected);
             }
         }
     }

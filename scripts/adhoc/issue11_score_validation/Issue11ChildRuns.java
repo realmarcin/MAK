@@ -57,7 +57,7 @@ public class Issue11ChildRuns {
             + "KendARCind=-1,Corindex=-1,Eucindex=-1,Spearindex=-1,UseExprMean=FALSE,MeanARCind=-1,ARCind=-1,RegARCind=3,BinaryARCind=-1,"
             + "InterI=FALSE,Invert=0,meanOnly=0,useAbs=c(0,0,0),frxnsign=F)";
     /* blocks in the trajectory of the main fixture when its second stage starts */
-    static final int STAGE2_BLOCKS = 2;
+    static final int STAGE2_BLOCKS = 6;
     /* the trajectory rows of the valid run of the main fixture */
     static String[] validRows = null;
     static int pass = 0;
