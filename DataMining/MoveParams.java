@@ -53,6 +53,12 @@ public class MoveParams {
     int move_count = 0;
 
     boolean stop = false;
+    /*What the stage has done: accepted moves, the shaves among them that were not better, and proposals.*/
+    int accepted, shaves, proposals;
+    /*Whether a candidate of the current block had a score.*/
+    boolean scored;
+    /*The pairs of mode and direction proposed for the current block.*/
+    boolean[][] proposed = new boolean[2][4];
 
     String current_move_class;
 
@@ -139,6 +145,69 @@ public class MoveParams {
         pMoveStrings = new ArrayList();
     }
 
+    /**
+     * Shaving leaves only the deletions on the axes that are above their maximum. It does not
+     * make a deletion possible that the mask has ruled out.
+     */
+    void shave(boolean genes, boolean exps) {
+        gene_shaving = genes;
+        exp_shaving = exps;
+        if (!genes && !exps)
+            return;
+        for (int i = 0; i < 4; i++) {
+            if (!(i == 0 && genes || i == 2 && exps)) {
+                possible_move_types[i] = -1;
+                tried_moves[i] = 1;
+            }
+        }
+    }
+
+    /**
+     * The hard limits for the block that a move leads to: the size limits, the fixed axes and the
+     * protected members. They are tested on the axis that the move changes.
+     *
+     * @param move    index in MINER_STATIC.MOVE_TYPES
+     * @param from    members of the axis before the move
+     * @param to      members after the move
+     * @param initial members of the initial block, which a growing axis keeps
+     */
+    static boolean allowed(Parameters prm, int move, int[] from, int[] to, int[] initial) {
+        boolean genes = move < 2;
+        if (genes ? prm.FIX_GENES : prm.FIX_EXPS)
+            return false;
+        if (move == 1 || move == 3)
+            return prm.OVERRIDE_SHAVING || to.length <= (genes ? prm.IMAX : prm.JMAX);
+        if (to.length < (genes ? prm.IMIN : prm.JMIN))
+            return false;
+        //the protected members are those that deletableIds leaves out
+        return !(genes ? prm.GENE_GROW : prm.EXP_GROW)
+                || to.length - deletableIds(to, initial).length == from.length - deletableIds(from, initial).length;
+    }
+
+    /**
+     * Why the stage has ended, for the block it has ended on.
+     */
+    String endReason(boolean sample_used_up) {
+        //with N_BLOCK 0 the stage never looks at a block
+        if (possible_move_types == null)
+            return "no block";
+        if (gene_shaving || exp_shaving)
+            return "shaving blocked";
+        boolean legal = false;
+        for (int type : possible_move_types)
+            legal |= type != -1;
+        if (!legal)
+            return "no legal move";
+        if (sample_used_up)
+            return "mixed sample used up";
+        return scored ? "no better move" : "no candidate with a score";
+    }
+
+    String summary(String search_end, boolean sample_used_up) {
+        return accepted + " moves accepted, " + shaves + " of them forced shaves, " + proposals + " proposals; ended by: "
+                + (search_end != null ? search_end : endReason(sample_used_up));
+    }
+
     boolean hasCandidates() {
         return possible_move_list != null &&
                 (!possible_move_list[0].isEmpty() || !possible_move_list[1].isEmpty());
@@ -213,7 +282,7 @@ if (OldMovesStrBlockId != null) {
 
 
     public boolean canDelGenes() {
-        return possible_move_types[0] == 1 & tried_moves[0] == 0 || gene_shaving;
+        return possible_move_types[0] == 1 && tried_moves[0] == 0;
     }
 
     public boolean canAddGenes() {
@@ -221,7 +290,7 @@ if (OldMovesStrBlockId != null) {
     }
 
     public boolean canDelExps() {
-        return (possible_move_types[2] == 3 && tried_moves[2] == 0) || exp_shaving;
+        return possible_move_types[2] == 3 && tried_moves[2] == 0;
     }
 
     public boolean canAddExps() {

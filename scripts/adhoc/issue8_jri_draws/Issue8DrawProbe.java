@@ -129,6 +129,8 @@ public class Issue8DrawProbe {
         R = irv.Rengine;
         irv.prm = new Parameters();
         irv.prm.PBATCH = PBATCH;
+        //room for a batch in every direction, or the draw of a batch would run as a single move (issue 30)
+        irv.prm.IMAX = irv.prm.JMAX = 100;
         System.out.println("INFO " + need("R.version.string").asString());
 
         System.out.println("== JRI conversion of one integer draw ==");
@@ -271,7 +273,8 @@ public class Issue8DrawProbe {
 
     static void invoke(Method m, Object target) throws Throwable {
         try {
-            m.invoke(target, new int[]{1, 2}, new int[]{1, 2});
+            int[] members = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+            m.invoke(target, members, members);
         } catch (InvocationTargetException e) {
             throw e.getCause();
         }

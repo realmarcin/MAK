@@ -76,6 +76,11 @@ public class MinerFast {
 
     //GiveDate gd;
     long start_time;
+    /*What has ended the whole search, the walltime or the move limit; null until then.*/
+    String search_end = null;
+    /*Probability of a batch move in the stages m and M: PBATCH of the parameter file, or 0.5 if that is not
+      a mixture. Every stage overwrites PBATCH.*/
+    double mixed_pbatch = 0.5;
     double total_time;
 
 
@@ -134,10 +139,25 @@ public class MinerFast {
      * Method which runs the algorithm.
      */
     public void run() {
+        final double pbatch = rmb.irv.prm.PBATCH;
+        mixed_pbatch = pbatch > 0 && pbatch < 1 ? pbatch : 0.5;
+        try {
+            search();
+        } finally {
+            //the parameters are shared by all starts, and the next one reads the value again
+            rmb.irv.prm.PBATCH = pbatch;
+        }
+    }
+
+    /**
+     * One run: the starting block, the stages and the outputs.
+     */
+    private void search() {
 
         try {
             run_stage = "start-up";
             run_sequence = null;
+            search_end = null;
             work_genes = null;
             work_exps = null;
             ComputeCrit.clearRecord();
@@ -223,6 +243,13 @@ public class MinerFast {
 
                 for (int i = 0; i < rmb.irv.prm.RUN_SEQUENCE.length(); i++) {
                     char cur = rmb.irv.prm.RUN_SEQUENCE.charAt(i);
+                    //after a limit the later stages end at once; these three would still change the block.
+                    //The last stage of the sequence names the output files, also when it is left out.
+                    if ((cur == 'p' || cur == 'r' || cur == 'c') && i > 0 && limitReached()) {
+                        System.out.println(sequenceLabel(i, 0) + " is left out: " + search_end);
+                        move_params.current_move_class = cur + "_" + i;
+                        continue;
+                    }
                     if (cur != 'N' && cur != 'n') {
                         run_sequence = sequenceLabel(i, 0);
                         setMoveModeAndRun(cur, i, false);
@@ -230,17 +257,18 @@ public class MinerFast {
                     } else {
                         boolean converged = false;
                         int round = 0;
-                        int cursize = trajectory.size();
+                        //accepted moves are counted: the starting block, which the first round records, is not a move
+                        int cursize = move_params.move_count;
                         int lastsize = cursize;
                         while (!converged) {
                             run_sequence = sequenceLabel(i, round);
                             setMoveModeAndRun(rmb.irv.prm.RUN_SEQUENCE.charAt(i), round, true);
                             run_stage = "between stages";
-                            cursize = trajectory.size();
+                            cursize = move_params.move_count;
                             if (debug) {
                                 System.out.println("N single move mode " + round + "\t" + lastsize + "\t" + cursize);
                             }
-                            if (cursize == lastsize) {
+                            if (cursize == lastsize || limitReached()) {
                                 converged = true;
                                 break;
                             } else {
@@ -442,7 +470,7 @@ public class MinerFast {
             System.out.println("setMoveModeAndRun 'single mode pre+full' did moves " + (trajectory.size() - movecount));
         } else if (cur == 'm') {
             System.out.println("run mixed mode pre+full");
-            rmb.irv.prm.PBATCH = 0.5;
+            rmb.irv.prm.PBATCH = mixed_pbatch;
             initMoveParam(move_params.move_count);
             int movecount = 0;
             ValueBlock last = new ValueBlock(VBPInitial);
@@ -518,7 +546,7 @@ public class MinerFast {
             rmb.irv.prm.precrit = new Criterion(rmb.irv.prm.PRECRIT_TYPE_INDEX, rmb.irv.prm.crit.usemean, true, rmb.irv.prm.USE_ABS_AR,
                     Criterion.labelHasTF(rmb.irv.prm.PRECRIT_TYPE_INDEX), rmb.irv.prm.needinv, true, rmb.irv.prm.FRXN_SIGN, debug);
             rmb.irv.onv.setPreCriteriaNull();
-            rmb.irv.prm.PBATCH = 0.5;
+            rmb.irv.prm.PBATCH = mixed_pbatch;
             initMoveParam(move_params.move_count);
             int movecount = 0;
             ValueBlock last = new ValueBlock(VBPInitial);
@@ -728,7 +756,9 @@ public class MinerFast {
             System.out.println("WARNING: runLoop using only first rmb.irv.prm.MAXMOVES value");
         //loops over number of starting blocks (blocks to find)
         boolean first = false;
-        for (int st = 0; st < rmb.irv.prm.N_BLOCK; st++) {
+        //a search that has stopped stays stopped, whatever N_BLOCK is
+        boolean ended = false;
+        for (int st = 0; st < rmb.irv.prm.N_BLOCK && !ended; st++) {
             if (debug)
                 System.out.println("runLoop Start Looping: rmb.irv.prm.MAXMOVES.length " +
                         rmb.irv.prm.MAXMOVES.length +
@@ -739,8 +769,8 @@ public class MinerFast {
             move_params.stop = false;
             //START LOOP
             int total_number_moves = 0;
-            long curtime = System.currentTimeMillis();
-            while (!move_params.stop && (rmb.walltime == 0 || (rmb.walltime > 0 && (curtime - start_time) / 1000.0 < rmb.walltime))) {
+            //the starting block is scored and recorded also when a limit is reached before the first move
+            while (!move_params.stop && (trajectory.size() == 0 || !limitReached())) {
 
                 run_stage = "block set-up";
                 move_params.tried_moves = MoreArray.initArray(4, 0);
@@ -752,7 +782,7 @@ public class MinerFast {
                 }
 
                 move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps,
-                        move_params.Single_or_Batch);
+                        maskMode());
 
                 //if (!rmb.irv.prm.OVERRIDE_SHAVING)
                 setShaving();
@@ -822,6 +852,10 @@ public class MinerFast {
                     }
 
                     while (move_params.moreMoves() || !move_params.stop) {
+                        if (limitReached()) {
+                            move_params.stop = true;
+                            break;
+                        }
                         long move_start_time = System.currentTimeMillis();
                         ;//gd.giveMilli();
                         run_stage = "block set-up";
@@ -836,6 +870,10 @@ public class MinerFast {
                         //get vector of possible unique MOVE_TYPES given the constraints
                         run_stage = "move selection";
                         move_params.stop = currentMove(VBPCandidate.genes, VBPCandidate.exps);
+                        if (move_params.move_type != null) {
+                            move_params.proposals++;
+                            move_params.proposed[move_params.Single_or_Batch][move_params.moveIndex] = true;
+                        }
                         //System.out.println("top of while loop stop " + move_params.stop);
 
                         //outputs MOVE_TYPES we've looked at in this prev_block loop
@@ -857,8 +895,15 @@ public class MinerFast {
 
                             if (candidate != null && candidate.size() > 0) {
                                 move_params.move_count++;
-
-                                move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, move_params.Single_or_Batch);
+                                move_params.accepted++;
+                                move_params.scored = false;
+                                //the stop was set for the block before the move
+                                move_params.stop = false;
+                                //every direction is open again for the new block; the order is flags, mask, shaving
+                                move_params.tried_moves = MoreArray.initArray(4, 0);
+                                move_params.proposed = new boolean[2][4];
+                                move_params.possible_move_types = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, maskMode());
+                                setShaving();
                                 if (debug) {
                                     System.out.println("runLoop a/f maskMoves possible_move_types");
                                     MoreArray.printArray(move_params.possible_move_types);
@@ -871,6 +916,7 @@ public class MinerFast {
 
                                 //exits due to no more available moves
                                 if (!moreMovesNow) {
+                                    move_params.stop = true;
                                     System.out.println("runLoop Reached !moreMovesNow");
                                     printTrajectory(counts[st], "runLoop init block index " + st + "\tcounts " + MoreArray.toString(counts, ",") + "\tnum_moves " + num_moves);
                                     long move_end_time = System.currentTimeMillis();
@@ -879,7 +925,6 @@ public class MinerFast {
                                 }
 
                                 move_params.initMoveDirections();
-                                st = 0;
                                 //exits due to reaching the maximum allowed moves
                                 if (rmb.irv.prm.MAXMOVES[0] != -1 && move_params.move_count >= rmb.irv.prm.MAXMOVES[0]) {
                                     //if (debug)
@@ -921,8 +966,8 @@ public class MinerFast {
                     }  //ends movement while loop
                 } //ends initial block_id loop (starting block_id)
 
-                curtime = System.currentTimeMillis();
             }
+            ended = true;
             if (debug)
                 System.out.println("runLoop End Looping: rmb.irv.prm.MAXMOVES.length " +
                         rmb.irv.prm.MAXMOVES.length +
@@ -931,6 +976,7 @@ public class MinerFast {
         }
 
         run_stage = "stage wrap-up";
+        System.out.println("end of " + run_sequence + ": " + move_params.summary(limitReached() ? search_end : null, sampleUsedUp()));
         if (doVariance)
             getVarianceForFinal();
 
@@ -938,6 +984,44 @@ public class MinerFast {
         total_time = (total_time - start_time) / 1000.0;
         System.out.println("runLoop Stage done " + trajectory.size() + "\n" + trajectory.toString());
         System.out.println("runLoop Total time  " + total_time + " s");
+    }
+
+    /**
+     * The mode whose mask rules the directions. In a mixed stage the direction is chosen first, among
+     * those that a single move can take, and the mode is drawn after it.
+     */
+    private int maskMode() {
+        return rmb.irv.prm.PBATCH == 1.0 ? 1 : 0;
+    }
+
+    /**
+     * Whether a mixed stage has ended on a block for which it has not tried every direction in both
+     * modes. It ends when every direction was tried, each in the mode that was drawn.
+     */
+    private boolean sampleUsedUp() {
+        if (rmb.irv.prm.PBATCH == 0.0 || rmb.irv.prm.PBATCH == 1.0)
+            return false;
+        for (int mode = 0; mode < 2; mode++) {
+            int[] mask = maskMoves(rmb.irv.prm, VBPCandidate.genes, VBPCandidate.exps, mode);
+            for (int i = 0; i < 4; i++)
+                if (mask[i] != -1 && !move_params.proposed[mode][i])
+                    return true;
+        }
+        return false;
+    }
+
+    /**
+     * The walltime and the move limit. They are tested before every proposal and before every stage and
+     * round; once one of them is reached the search is over.
+     */
+    private boolean limitReached() {
+        if (search_end == null) {
+            if (rmb.walltime > 0 && (System.currentTimeMillis() - start_time) / 1000.0 >= rmb.walltime)
+                search_end = "walltime";
+            else if (rmb.irv.prm.MAXMOVES[0] != -1 && move_params.move_count >= rmb.irv.prm.MAXMOVES[0])
+                search_end = "move limit";
+        }
+        return search_end != null;
     }
 
     /**
@@ -1040,7 +1124,9 @@ public class MinerFast {
     }
 
     /**
-     * Determines if the existing block is suitable for gene or exp shaving.
+     * Determines if the existing block is suitable for gene or exp shaving: a block above IMAX or JMAX
+     * is, on an axis that is not fixed and has a member that may go. A block at its maximum is within
+     * the bounds and is not shaved.
      */
     private void setShaving() {
         if (VBPCandidate == null) {
@@ -1055,46 +1141,13 @@ public class MinerFast {
         if (debug_createPreCritTopList)
             System.out.println("setShaving exp " + num_exps + "\t" + rmb.irv.prm.JMAX);
 
-        //force gene deletion
-        if (!rmb.irv.prm.FIX_GENES && num_genes >= rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
-                && (!rmb.irv.prm.GENE_GROW ||
-                    MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0)) {
-            move_params.gene_shaving = true;
-                /*if (move_params.tried_moves[2] == 1)
-              move_params.tried_moves[2] = 0;*/
-            move_params.possible_move_types[1] = -1;
-            move_params.possible_move_types[2] = -1;
-            move_params.possible_move_types[3] = -1;
-
-            move_params.tried_moves[1] = 1;
-            move_params.tried_moves[2] = 1;
-            move_params.tried_moves[3] = 1;
-
-            if (debug)
-                System.out.println("forcing gene deletion");
-        } else
-            move_params.gene_shaving = false;
-
-
-        //force experiment deletion
-        if (!rmb.irv.prm.FIX_EXPS && num_exps >= rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
-                && (!rmb.irv.prm.EXP_GROW ||
-                    MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0)) {
-            move_params.exp_shaving = true;
-            move_params.possible_move_types[0] = -1;
-            move_params.possible_move_types[1] = -1;
-            move_params.possible_move_types[3] = -1;
-
-            move_params.tried_moves[0] = 1;
-            move_params.tried_moves[1] = 1;
-            move_params.tried_moves[3] = 1;
-
-            if (debug)
-                System.out.println("forcing gene deletion");
-                /*if (move_params.tried_moves[2] == 1)
-              move_params.tried_moves[2] = 0;*/
-        } else
-            move_params.exp_shaving = false;
+        move_params.shave(
+                !rmb.irv.prm.FIX_GENES && num_genes > rmb.irv.prm.IMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                        && (!rmb.irv.prm.GENE_GROW ||
+                        MoveParams.deletableIds(VBPCandidate.genes, VBPInitial.genes).length > 0),
+                !rmb.irv.prm.FIX_EXPS && num_exps > rmb.irv.prm.JMAX && !rmb.irv.prm.OVERRIDE_SHAVING
+                        && (!rmb.irv.prm.EXP_GROW ||
+                        MoveParams.deletableIds(VBPCandidate.exps, VBPInitial.exps).length > 0));
         if (debug)
             System.out.println("setShaving gene_shaving " + move_params.gene_shaving + "\texp_shaving " + move_params.exp_shaving +
                     "\t\t" + num_genes + "\t" + num_exps);
@@ -1156,9 +1209,7 @@ public class MinerFast {
         move_params.clearProposal();
         if (rmb.irv.prm.FIX_GENES && rmb.irv.prm.FIX_EXPS)
             return true;
-        // Dual shaving intentionally marks all four directions tried.
-        if (!move_params.gene_shaving && !move_params.exp_shaving &&
-                stat.countOccurence(move_params.tried_moves, 1) == 4)
+        if (stat.countOccurence(move_params.tried_moves, 1) == 4)
             return true;
         if (debug) {
             System.out.println("currentMove start");
@@ -1190,6 +1241,10 @@ public class MinerFast {
             if (debug)
                 System.out.println("move_params.Single_or_Batch " + dval);
             move_params.Single_or_Batch = (int) dval;
+            //a batch that the limits leave no room for runs as a single move
+            if (move_params.Single_or_Batch == 1
+                    && maskMoves(rmb.irv.prm, Ic, Jc, 1)[(move_params.Experiment_or_Gene == 1 ? 0 : 2) + move_params.Delete_or_Add] == -1)
+                move_params.Single_or_Batch = 0;
             if (debug)
                 System.out.println("currentMove rmb.irv.prm.PBATCH != 0 && != 1 " + "\tPBATCH " +
                         move_params.pBatch + "\tSingle_or_Batch " + move_params.Single_or_Batch);
@@ -1391,8 +1446,11 @@ public class MinerFast {
         if (move_params.exp_shaving || move_params.gene_shaving) {
             move_params.Delete_or_Add = 0;
             if (move_params.gene_shaving && move_params.exp_shaving) {
-
-                move_params.makepG(rmb.irv.Rengine);
+                //a draw only while both deletions are left
+                if (move_params.canDelGenes() && move_params.canDelExps())
+                    move_params.makepG(rmb.irv.Rengine);
+                else
+                    move_params.Experiment_or_Gene = move_params.canDelGenes() ? 1 : 0;
 
             } else if (move_params.exp_shaving || rmb.irv.prm.FIX_GENES) {
                 move_params.Experiment_or_Gene = 0;
@@ -1590,6 +1648,8 @@ public class MinerFast {
 
                 Arrays.sort(mod_genes);
 
+                if (!MoveParams.allowed(rmb.irv.prm, 1, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1640,6 +1700,8 @@ public class MinerFast {
                     continue;
                 int[] mod_genes = current.genes;
                 mod_genes = util.MoreArray.remove(mod_genes, i);
+                if (!MoveParams.allowed(rmb.irv.prm, 0, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1681,6 +1743,8 @@ public class MinerFast {
                     } catch (Exception e) {
                         e.printStackTrace();
                     }*/
+                if (!MoveParams.allowed(rmb.irv.prm, 3, current.exps, mod_exp, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exp};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1734,6 +1798,8 @@ public class MinerFast {
                     continue;
                 int[] mod_exp = current.exps;
                 mod_exp = util.MoreArray.remove(mod_exp, i);
+                if (!MoveParams.allowed(rmb.irv.prm, 2, current.exps, mod_exp, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exp};
                 //String curid = BlockMethods.IcJctoijID(newcoords);
                 cur.NRCoords(newcoords);
@@ -1796,6 +1862,8 @@ public class MinerFast {
                 mod_genes = util.MoreArray.add(mod_genes, genearray);
                 //sort genesStr ascending
                 Arrays.sort(mod_genes);
+                if (!MoveParams.allowed(rmb.irv.prm, 1, current.genes, mod_genes, VBPInitial.genes))
+                    continue;
                 int[][] newcoords = {mod_genes, current.exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1856,6 +1924,8 @@ public class MinerFast {
                 //sort genes ascending
                 //Arrays.sort(mod_genes);
                 if (mod_genes.length >= rmb.irv.prm.IMIN) {
+                    if (!MoveParams.allowed(rmb.irv.prm, 0, current.genes, mod_genes, VBPInitial.genes))
+                        continue;
                     int[][] newcoords = {mod_genes, current.exps};
                     cur.NRCoords(newcoords);
                     cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1909,6 +1979,8 @@ public class MinerFast {
                 mod_exps = util.MoreArray.add(mod_exps, exparray);
                 //sort exps ascending
                 Arrays.sort(mod_exps);
+                if (!MoveParams.allowed(rmb.irv.prm, 3, current.exps, mod_exps, VBPInitial.exps))
+                    continue;
                 int[][] newcoords = {current.genes, mod_exps};
                 cur.NRCoords(newcoords);
                 cur.setDataAndMean(rmb.expr_matrix.data);
@@ -1974,6 +2046,8 @@ public class MinerFast {
                     //MoreArray.printArray(mod_exps);
                     //sort exps ascending
                     //Arrays.sort(mod_exps);
+                    if (!MoveParams.allowed(rmb.irv.prm, 2, current.exps, mod_exps, VBPInitial.exps))
+                        continue;
                     int[][] newcoords = {current.genes, mod_exps};
                     cur.NRCoords(newcoords);
                     cur.setDataAndMean(rmb.expr_matrix.data);
@@ -3297,6 +3371,7 @@ public class MinerFast {
         run_stage = "move acceptance";
 
         if (curlist.size() > 0) {
+            move_params.scored = true;
             if (debug) {
                 System.out.println("Move list of size " + curlist.size() + "\t" + move_params.move_type);
                 //System.out.println("moveProper WARNING: only first criterion and sum used for updating lists");
@@ -3347,6 +3422,7 @@ public class MinerFast {
                         suboptimal_consideredIndex, suboptimal_block, text).invoke();
                 suboptimal = setFromSuboptimal.isSuboptimal();
                 max_consideredIndex = setFromSuboptimal.getMax_consideredIndex();
+                move_params.shaves++;
                 //move_params.donePlateau = true;
             }
             //move_params.tried_moves = util.MoreArray.initArray(move_params.tried_moves, 1);
@@ -3467,8 +3543,6 @@ public class MinerFast {
                     if (VBPCandidate.move_type != -1)
                         System.out.println("moveProper After move VBPCandidate move_type " + MINER_STATIC.MOVE_TYPES[VBPCandidate.move_type]);
                 }
-                //if (!rmb.irv.prm.OVERRIDE_SHAVING)
-                setShaving();
             } else {
                 if (debug)
                     System.out.println("moveProper No max move");
