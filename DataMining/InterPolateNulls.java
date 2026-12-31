@@ -20,9 +20,11 @@ import java.util.regex.Pattern;
 /**
  * Interpolate the null distribution real samples.
  * <p/>
- * It averages, for each criterion, the median tables and the 0.5IQR tables that the null
+ * It averages, for each criterion, the median tables and the scale tables that the null
  * tasks (MakeNull runs with different seeds) left in one directory, and writes the two
- * averages. It does so only when the directory holds a complete set of tasks that were made
+ * averages. A scale table is named halfIQR, or 0.5IQR when it is from before issue 40 and holds the
+ * full interquartile range (NullScale). The averages keep the word, no value is changed for it, and
+ * tables of both kinds are refused. It does so only when the directory holds a complete set of tasks that were made
  * alike: the checks are in doDir. Otherwise it writes nothing, prints one failure line on
  * standard error and ends with status 2. When an average cannot be written, it ends the same
  * way with status 3 (writeAll). It does not start R.
@@ -70,6 +72,9 @@ public class InterPolateNulls {
             "or a map that lacks some of the genes, and from before pull request 151 with a map of two or more TFs";
     /*the most characters of a value from a report that a message shows*/
     final static int SHOWN = 200;
+
+    /*The word in the names of the scale tables, for each label: halfIQR or 0.5IQR.*/
+    String[] words = new String[labels.length];
 
     double[][] rawmean, rawsd;
     double[][] rawmeanspecial, rawsdspecial;
@@ -558,28 +563,52 @@ public class InterPolateNulls {
     }
 
     /**
-     * The averaged tables a run writes. Level 5 of MAKflow asks for these before it smooths.
+     * The averaged tables of null tasks that this version of MakeNull made.
      *
      * @param prefix the prefix of the output files
      * @param crits  the criteria of the run, as for tableLabels
      * @return for each criterion that gets a table the paths of its two averages
      */
     final static ArrayList<String> averagedTables(String prefix, String crits) {
+        return averagedTables(prefix, crits, NullScale.HALF);
+    }
+
+    /**
+     * The averaged tables a run writes. Level 5 of MAKflow asks for these before it smooths.
+     *
+     * @param prefix the prefix of the output files
+     * @param crits  the criteria of the run, as for tableLabels
+     * @param word   the word in the names of the scale tables of the null tasks, halfIQR or 0.5IQR
+     * @return for each criterion that gets a table the paths of its two averages
+     */
+    final static ArrayList<String> averagedTables(String prefix, String crits, String word) {
         LinkedHashMap<String, String> tables_of = tableLabels(crits);
         ArrayList<String> paths = new ArrayList<String>();
         for (int j = 0; j < labels.length; j++)
             if (tables_of.containsKey(critlabels[j]))
-                paths.add(averagedTable(prefix, j));
+                paths.add(averagedTable(prefix, j, word));
         return paths;
     }
 
     /**
      * @param prefix the prefix of the output files
      * @param j      index of a label
+     * @param word   the word in the names of the scale tables
      * @return the path of the averaged table of this label
      */
-    private static String averagedTable(String prefix, int j) {
-        return prefix + critlabels[j] + (j % 2 == 0 ? "_median_raw.txt" : "_0.5IQR_raw.txt");
+    private static String averagedTable(String prefix, int j, String word) {
+        return prefix + critlabels[j] + "_" + (j % 2 == 0 ? "median" : word) + "_raw.txt";
+    }
+
+    /**
+     * A label as the names of tables hold it, in upper case.
+     *
+     * @param j    index of a label
+     * @param word the word in the names of the scale tables
+     * @return the label; that of a scale table with the word
+     */
+    private static String labelOf(int j, String word) {
+        return j % 2 == 0 ? labels[j] : labels[j].substring(0, labels[j].length() - NullScale.FULL.length()) + word.toUpperCase();
     }
 
     /**
@@ -663,8 +692,10 @@ public class InterPolateNulls {
      * - the seed of every table is read from the end of its name (label, underscore, seed,
      * .txt), as MakeNull writes it;
      * - for every criterion that has a table, the seeds with a median table are the seeds
-     * with a 0.5IQR table, each once, and, when the number of tasks is given, they are the
+     * with a scale table, each once, and, when the number of tasks is given, they are the
      * seeds 1 to that number, the seeds MAKflow gives its tasks;
+     * - the scale tables all have the same word in their names, halfIQR or 0.5IQR, over all
+     * criteria that are averaged (scaleWords);
      * - the redraw reports of the tasks, which MakeNull writes into the directory beside
      * the tables whose name is that of the tables directory and "_out", each say "outcome
      * ok" on their first line; when the number of tasks is given, there is exactly one for
@@ -707,6 +738,8 @@ public class InterPolateNulls {
             taken[j] = new ArrayList<String>();
             seeds[j] = new ArrayList<Long>();
         }
+        //the word in the name of each scale table that is taken
+        HashMap<String, String> word_of = new HashMap<String, String>();
         ArrayList<String> passed = new ArrayList<String>();
         int count_taken = 0;
         //the seeds of the tables that -crits does not ask for
@@ -722,13 +755,20 @@ public class InterPolateNulls {
                 continue;
             }
             int label = -1, other = -1, held = 0;
+            String word = null, other_word = null;
             for (int j = 0; j < labels.length; j++) {
-                if (takes(name, j)) {
+                for (String w : NullScale.WORDS) {
+                    //a median table has no such word: it is looked at once
+                    if (j % 2 == meanindex && w != NullScale.WORDS[0] || !takes(name, j, w))
+                        continue;
                     held++;
-                    if (asked != null && !asked.containsKey(critlabels[j]))
+                    if (asked != null && !asked.containsKey(critlabels[j])) {
                         other = j;
-                    else if (label == -1)
+                        other_word = w;
+                    } else if (label == -1) {
                         label = j;
+                        word = w;
+                    }
                 }
             }
             if (held == 0) {
@@ -737,7 +777,7 @@ public class InterPolateNulls {
             }
             if (label == -1) {
                 passed.add(name + " (a table of " + critlabels[other] + ", which -crits does not ask for)");
-                Long seed = seedAfter(name.toUpperCase(), labels[other], ".TXT");
+                Long seed = seedAfter(name.toUpperCase(), labelOf(other, other_word), ".TXT");
                 if (seed != null)
                     seeds_passed.add(seed);
                 continue;
@@ -746,18 +786,23 @@ public class InterPolateNulls {
                 wrong.add("the name of " + name + " holds more than one table label");
                 continue;
             }
-            Long seed = seedAfter(name.toUpperCase(), labels[label], ".TXT");
+            Long seed = seedAfter(name.toUpperCase(), labelOf(label, word), ".TXT");
             if (seed == null) {
-                wrong.add("the seed of the table " + name + " cannot be read: its name does not end in " + labels[label] + ", an underscore, the seed and .txt");
+                wrong.add("the seed of the table " + name + " cannot be read: its name does not end in " + labelOf(label, word) + ", an underscore, the seed and .txt");
                 continue;
             }
             taken[label].add(name);
             seeds[label].add(seed);
+            if (label % 2 == sdindex)
+                word_of.put(name, word);
             count_taken++;
         }
         for (int j = 0; asked != null && j + 1 < labels.length; j += 2)
             if (asked.containsKey(critlabels[j]) && taken[j].size() == 0 && taken[j + 1].size() == 0)
                 wrong.add("there is no table of " + critlabels[j] + ", which -crits asks for");
+        String mixed = scaleWords(taken, word_of);
+        if (mixed != null)
+            wrong.add(mixed);
         if (count_taken == 0 && wrong.size() == 0)
             wrong.add("the directory holds no null table" + (task_prefix != null ? " whose name starts with " + task_prefix + "_" : ""));
 
@@ -844,8 +889,10 @@ public class InterPolateNulls {
             TreeSet<Long> median = new TreeSet<Long>(seeds[j + meanindex]), iqr = new TreeSet<Long>(seeds[j + sdindex]);
             seeds_with_tables.addAll(median);
             seeds_with_tables.addAll(iqr);
+            //with both words in the directory no single one names what is missing or there twice
+            String scale = mixed == null ? words[j + sdindex] : "scale";
             for (int k = 0; k < 2; k++) {
-                String kind = k == meanindex ? "median" : "0.5IQR";
+                String kind = k == meanindex ? "median" : scale;
                 for (Long seed : new TreeSet<Long>(seeds[j + k])) {
                     ArrayList<String> same = new ArrayList<String>();
                     for (int a = 0; a < seeds[j + k].size(); a++)
@@ -858,13 +905,13 @@ public class InterPolateNulls {
             TreeSet<Long> only = new TreeSet<Long>(median);
             only.removeAll(iqr);
             if (only.size() > 0)
-                wrong.add("there is no 0.5IQR table of " + crit + " for " + plural(only.size(), "seed") + " " + ranges(only) + ", which " +
+                wrong.add("there is no " + scale + " table of " + crit + " for " + plural(only.size(), "seed") + " " + ranges(only) + ", which " +
                         (only.size() == 1 ? "has" : "have") + " a median table");
             only = new TreeSet<Long>(iqr);
             only.removeAll(median);
             if (only.size() > 0)
                 wrong.add("there is no median table of " + crit + " for " + plural(only.size(), "seed") + " " + ranges(only) + ", which " +
-                        (only.size() == 1 ? "has" : "have") + " a 0.5IQR table");
+                        (only.size() == 1 ? "has" : "have") + " a " + scale + " table");
             if (task_count > 0) {
                 TreeSet<Long> all = new TreeSet<Long>(median);
                 all.addAll(iqr);
@@ -961,7 +1008,7 @@ public class InterPolateNulls {
         //what was taken and what was passed by: said for a directory that is refused, too
         for (int j = 0; j < labels.length; j++)
             if (taken[j].size() > 0)
-                System.out.println("taken for " + labels[j] + ": " + taken[j].size() + " files, seeds " + ranges(new TreeSet<Long>(seeds[j])));
+                System.out.println("taken for " + (mixed == null ? labelOf(j, words[j]) : labels[j].replace(NullScale.FULL, "scale")) + ": " + taken[j].size() + " files, seeds " + ranges(new TreeSet<Long>(seeds[j])));
         System.out.println("passed by in " + dir.getPath() + ": " + passed.size() + " names");
         for (int i = 0; i < passed.size(); i++)
             System.out.println("passed by: " + passed.get(i));
@@ -1007,13 +1054,13 @@ public class InterPolateNulls {
             countfiles[0] = 0;
             countfiles[1] = 0;
 
-            System.out.println("doDir label bf " + labels[j] + "\t" + j
+            System.out.println("doDir label bf " + labelOf(j, words[j]) + "\t" + j
                     + "\t" + (j % 2) + "\t" + meanindex + "\t" + sdindex);
 
             countfiles = doOneCrit(taken[j], countfiles, j);
             filecount[j][0] = countfiles[0];
             filecount[j][1] = countfiles[1];
-            System.out.println("doDir label af " + labels[j] + "\t" + j +
+            System.out.println("doDir label af " + labelOf(j, words[j]) + "\t" + j +
                     "\t'mean' files " + countfiles[0] + "\t'sd' files " + countfiles[1]
                     + "\t" + (j % 2) + "\t" + meanindex + "\t" + sdindex);
 
@@ -1025,12 +1072,12 @@ public class InterPolateNulls {
                     }
                     rawmean = stat.norm(rawmean, ((double) countfiles[0]));
                     String[][] strings = MoreArray.toString(rawmean, "", "");
-                    String f = averagedTable(outf, j);
+                    String f = averagedTable(outf, j, words[j]);
                     owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsd = stat.norm(rawsd, ((double) countfiles[1]));
                     String[][] strings = MoreArray.toString(rawsd, "", "");
-                    String f = averagedTable(outf, j);
+                    String f = averagedTable(outf, j, words[j]);
                     owed.add(new Object[]{f, strings});
                 }
             } else if (rawmeanspecial != null || rawsdspecial != null) {
@@ -1041,7 +1088,7 @@ public class InterPolateNulls {
                     //out[0] = strings;
                     gene_sample_indices = stat.createNaturalNumbers(1, rawmeanspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
-                    String f = averagedTable(outf, j);
+                    String f = averagedTable(outf, j, words[j]);
                     owed.add(new Object[]{f, strings});
                 } else if (countfiles[1] > 0 && j % 2 == sdindex) {
                     rawsdspecial = stat.norm(rawsdspecial, ((double) countfiles[1]));
@@ -1050,7 +1097,7 @@ public class InterPolateNulls {
                     //out[0] = strings;
                     gene_sample_indices = stat.createNaturalNumbers(1, rawsdspecial.length);
                     //out = MoreArray.insertRow(out, MoreArray.toStringArray(gene_sample_indices), 1);
-                    String f = averagedTable(outf, j);
+                    String f = averagedTable(outf, j, words[j]);
                     owed.add(new Object[]{f, strings});
                 }
             }
@@ -1059,8 +1106,38 @@ public class InterPolateNulls {
         writeAll(owed);
 
         for (int j = 0; j < labels.length; j++) {
-            System.out.println("summary " + labels[j] + "\t" + filecount[j][0] + "\t" + filecount[j][1]);
+            System.out.println("summary " + labelOf(j, words[j]) + "\t" + filecount[j][0] + "\t" + filecount[j][1]);
         }
+    }
+
+    /**
+     * Finds the word in the names of the scale tables that are taken, and sets it for every label.
+     * There must be one word only, for a criterion and for the directory: 0.5IQR tables hold the
+     * full interquartile range and halfIQR tables half of it (NullScale), so an average of both
+     * would be neither, and a directory with both holds tables of two versions of MakeNull.
+     *
+     * @param taken   the names of the tables, for each label
+     * @param word_of the word in the name of each scale table
+     * @return null, or what is wrong, with the names of all scale tables of both kinds
+     */
+    private String scaleWords(ArrayList<String>[] taken, HashMap<String, String> word_of) {
+        String said = "";
+        int kinds = 0;
+        String one = NullScale.HALF;
+        for (String word : NullScale.WORDS) {
+            ArrayList<String> names = new ArrayList<String>();
+            for (int j = sdindex; j < labels.length; j += 2)
+                for (String name : taken[j])
+                    if (word.equals(word_of.get(name)))
+                        names.add(name);
+            if (names.size() == 0)
+                continue;
+            kinds++;
+            one = word;
+            said += (kinds == 1 ? "" : " and ") + "those named " + word + ", which hold " + (word.equals(NullScale.FULL) ? "the full interquartile range" : "half of it") + ": " + names;
+        }
+        java.util.Arrays.fill(words, one);
+        return kinds < 2 ? null : "there are scale tables of two kinds, which are never averaged together: " + said;
     }
 
     /**
@@ -1414,24 +1491,25 @@ public class InterPolateNulls {
     /**
      * The rule of before for the name of a table: in upper case it holds the label, and,
      * for a criterion with a table over both sizes, the name itself holds "median" for a
-     * median label and "0.5IQR" for the other. With the prefix of the null tasks given, the
+     * median label and the word, "0.5IQR" or "halfIQR", for the other. With the prefix of the null tasks given, the
      * part of the name after the prefix and its underscore is looked at; without it the whole
      * name, as before, so that a prefix that holds a label gets the directory refused.
      *
      * @param name
      * @param j    index of the label
+     * @param word the word of a scale table to look for; not used for a median label
      * @return true if the name is that of a table with this label
      */
-    private boolean takes(String name, int j) {
+    private boolean takes(String name, int j, String word) {
         //with the prefix of the null tasks given, the label is looked for after the prefix and its
         //underscore: a prefix may hold the words of a label itself
         if (task_prefix != null && name.startsWith(task_prefix + "_"))
             name = name.substring(task_prefix.length() + 1);
-        if (name.toUpperCase().indexOf(labels[j]) == -1)
+        if (name.toUpperCase().indexOf(labelOf(j, word)) == -1)
             return false;
         if (isSpecial(j))
             return true;
-        return j % 2 == meanindex ? name.indexOf("median") != -1 : name.indexOf("0.5IQR") != -1;
+        return name.indexOf(j % 2 == meanindex ? "median" : word) != -1;
     }
 
     /**
@@ -1708,12 +1786,12 @@ public class InterPolateNulls {
      * @param j
      */
     private int[] doOneCrit(ArrayList<String> names, int[] countfiles, int j) {
-        System.out.println("doOneCrit_start " + j + "\t" + labels[j] + "\t" + names.size());
+        System.out.println("doOneCrit_start " + j + "\t" + labelOf(j, words[j]) + "\t" + names.size());
         boolean special = isSpecial(j);
         for (int i = 0; i < names.size(); i++) {
             double[][] t = tables.get(names.get(i));
             if (debug)
-                System.out.println("doOneCrit file recognized " + names.get(i) + "\t" + labels[j] + "\t" +
+                System.out.println("doOneCrit file recognized " + names.get(i) + "\t" + labelOf(j, words[j]) + "\t" +
                         (j % 2) + "\t" + meanindex + "\t" + sdindex + "\t" + (special ? "special crit" : "regular crit"));
             if (j % 2 == meanindex) {
                 if (!special)
