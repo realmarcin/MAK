@@ -233,6 +233,8 @@ def once():
         check(old.status == 0 and len(lines(old)) == 8 and len(rounds['full']) == len(rounds['pre']) == 1 and lines(old) == lines(new) == lines(ref),
               what + ' loaded four times by one object, for both criteria: the score stays, and is that of the new tables and of master with the halves', seen(old) + str(lines(old)[:3]) + str(lines(new)[:1]) + str(lines(ref)[:1]))
         check(len(halved(old)) == len(set(halved(old))) == len([k for k in t.with_data('TF') if edits]) + 3, what + ' loaded four times: each is named once', halved(old))
+        pre_ = lambda r: [l.split(' ', 2)[2] for l in r.out.split('\n') if l.startswith('PRELIMINARY ')]
+        check(len(pre_(old)) == 12 and len(set(pre_(old))) == 3 and pre_(old) == pre_(new) == pre_(ref), what + ' loaded four times: the three scale tables of the preliminary criterion stay the halves too', str(pre_(old)[:4]) + str(pre_(new)[:1]) + str(pre_(ref)[:1]))
 
     def twice(name, side, criterion, paths_of, *more):
         return t.tool(name, side, criterion, paths_of, 'Issue40Probe', ['search', 'params.txt'], *more)
@@ -265,7 +267,8 @@ def names():
                'MSEC_full.txt': 'holds none of the words', 'null_table_sd.txt': 'holds none of the words', 'x_SD_y.txt': 'holds none of the words', 'xsd_y.txt': 'holds none of the words', 'MSEC_IQR_full.txt': 'holds none of the words',
                'halfIQR/MSEC_full.txt': 'holds none of the words', 'x_0.5IQR_y/MSEC_full.txt': 'holds none of the words', 'x_sd_y/MSEC_full.txt': 'holds none of the words',
                'x_HALFIQR_y.txt': 'holds halfIQR in other upper and lower case', 'x_halfiqr_y.txt': 'holds halfIQR in other upper and lower case', 'x_0.5iqr_y.txt': 'holds 0.5IQR in other upper and lower case',
-               'x_halfIQR_sd_y.txt': 'holds sd after halfIQR', 'x_0.5IQR_sd_y.txt': 'holds sd after 0.5IQR', 'x_0.5IQR_SD_y.txt': 'holds sd after 0.5IQR', 'a_sd_b_halfIQR_sd_1.txt': 'holds sd after halfIQR'}
+               'x_halfIQR_sd_y.txt': 'holds sd after halfIQR', 'x_0.5IQR_sd_y.txt': 'holds sd after 0.5IQR', 'x_0.5IQR_SD_y.txt': 'holds sd after 0.5IQR', 'a_sd_b_halfIQR_sd_1.txt': 'holds sd after halfIQR',
+               'x_halfIQR_sd_y_halfIQR_full.txt': 'holds sd after halfIQR', 'x_0.5IQR_sd_y_0.5IQR_full.txt': 'holds sd after 0.5IQR'}
 
     def no(r, criterion, key, path, why, component='MSEC'):
         return t.loading(r, component, criterion, key, os.path.join(r.dir, path)) and 'the file name %s %s' % (os.path.basename(path), why) in r.failure and WORDS in r.failure and not halved(r)
@@ -448,8 +451,8 @@ def checker():
 CLASSES = {'MAKflow': 'DataMining.MAKflow', 'v1': 'DataMining.MAKflow_v1', 'Cori': 'DataMining.MAKflow_Cori_SLURM_v3', 'JBEI v2': 'DataMining.MAKflow_JBEI_SLURM_v2'}
 
 
-def level(name, side, cls, words, data='expr_main', level=7, label=J):
-    """One level of one variant, on smoothed tables with these words in the names of the scale tables"""
+def level(name, side, cls, words, data='expr_main', level=7, label=J, more={}):
+    """One level of one variant, on smoothed tables with these words in the names of the scale tables; more: {path: text}, other files of the workspace"""
     d = t.workspace(name, side, label, PLAIN)
     base = os.path.join(d, 'level5.1')
     for f in os.listdir(base):
@@ -465,6 +468,9 @@ def level(name, side, cls, words, data='expr_main', level=7, label=J):
                 os.rename(os.path.join(w, f), os.path.join(w, f.replace('expr_main', data)))
     for f in os.listdir(d + '/level6.1'):
         os.rename(d + '/level6.1/' + f, d + '/level6.1/' + f.replace('expr_main', data))
+    for f, text in more.items():
+        os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+        write(os.path.join(d, f), text)
     write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = %s.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n'
           % (t.JARS[side][1], level, level, data, label, d, os.path.dirname(d), os.path.basename(d)))
     r = t.java(d, t.JARS[side][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=60)
@@ -501,6 +507,32 @@ def makflow():
             check(not stop, '%s, data name %s: not refused for its name' % (c, n), str(r.errors))
         else:
             check(r.status == 1 and len(stop) == 1 and n in stop[0] and not tasks, '%s, data name %s: status 1 at the start, a message to rename the data file, and no null task is written' % (c, n), seen(r) + str(r.errors) + str(tasks[:3]))
+    # a flow that makes no null tasks, and one without calibration, go on
+    nonull = '_'.join(n + 'nonull' for n in THREE)
+    jobs = {(c, what): t.POOL.submit(level, 'data-%s-%s' % (c.replace(' ', '-'), what.replace(' ', '-')), 'new', c, ('0.5IQR',), 'ex_0.5IQR_y', *more)
+            for c in CLASSES for what, more in (('start at level 7', (7,)), ('start at level 8', (8,)), ('all nonull', (2, nonull)))}
+    for (c, what), j in jobs.items():
+        r = j.result()
+        check(not [e for e in r.errors if 'Please rename the data file ' in e], '%s, data name ex_0.5IQR_y, %s: not refused for its name' % (c, what), str(r.errors))
+        if what == 'start at level 7':
+            check(r.status == 0 and r.written.get('SDMSEC_PATH', '').startswith('ex_0.5IQR_y_nulls_') and r.written['SDMSEC_PATH'].endswith('MSEC_0.5IQR_full.txt'), '%s, old tables of such data: the parameter file of level 7 names them' % c, seen(r) + str(r.written) + str(r.errors))
+    print('== 12. Null tasks made again in the workspace of an earlier run ==')
+    P = 'expr_main_nulls_abs000_g3_6_e3_6_n4_'
+    raw = lambda *w: {'level2.1/files_of_interest/%s_%d_MSEC_%s_%d.txt' % (P, i, x, i): '1\n' for x in w for i in (1, 2, 3)}
+    averaged = lambda *w: {'level4.1/%sMSEC_%s_raw.txt' % (P, x): '1\n' for x in w}
+    jobs = {(c, l, w): t.POOL.submit(level, 'again-%s-%d-%s' % (c.replace(' ', '-'), l, '-'.join(w)), 'new', c, ('0.5IQR',), 'expr_main', l, J, files(*w))
+            for c in CLASSES for l, files in ((4, raw), (5, averaged)) for w in (('0.5IQR', 'halfIQR'), ('halfIQR',), ('0.5IQR',))}
+    for (c, l, w), j in jobs.items():
+        r = j.result()
+        two = [e for e in r.errors if 'There are scale tables of two kinds in ' in e]
+        where = 'level 4, null tables' if l == 4 else 'level 5, averaged tables'
+        if len(w) == 1:
+            check(not two, '%s, %s with %s only: not refused for two kinds' % (c, where, w[0]), str(r.errors))
+        elif (c, l) == ('MAKflow', 5):
+            check(r.status == 1 and any('Level 5 smooths the averaged tables of this run and no others' in e for e in r.errors), '%s, %s of both kinds: the flow ends with status 1' % (c, where), seen(r) + str(r.errors))
+        else:
+            made = glob.glob(r.dir + ('/level4.1/*' if l == 4 else '/level5.0/*'))
+            check(r.status == 1 and len(two) == 1 and '_halfIQR_' in two[0] and '_0.5IQR_' in two[0] and not made, '%s, %s of both kinds: the flow ends with status 1, names one of each, and nothing is averaged or smoothed' % (c, where), seen(r) + str(r.errors) + str(made))
 
 
 def main():

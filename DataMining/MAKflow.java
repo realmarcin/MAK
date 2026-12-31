@@ -481,6 +481,8 @@ public class MAKflow {
                     System.exit(1);
                 }
 
+                checkOneKind(localpath + input, nullprefix);
+
                 //the prefix, the number and the criteria of the null tasks of level 2: InterPolateNulls takes only
                 //the tables of these tasks and criteria, and writes nothing unless every task left its tables and
                 //a report with outcome ok. The null tasks may have been made with more criteria than this run has.
@@ -2445,7 +2447,7 @@ public class MAKflow {
         //naming of null distribution and starting point files
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
         if (!noNull)
-            checkTablePrefix(nullprefix, filename);
+            checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
 
         // Set local directory path and specify path for RunMiner parameter file example.
@@ -2929,19 +2931,61 @@ public class MAKflow {
 
     /**
      * Ends the flow before any null run when the start of the names of the null tables, which begins
-     * with the name of the data file, holds halfIQR or 0.5IQR: no table of the flow could then be read,
-     * because such a word in its name says which scale it holds. The older variants use this too.
+     * with the name of the data file, holds halfIQR or 0.5IQR: such a word in its name says which scale
+     * a table holds. The older variants use this too. A flow that makes no null tasks, or whose
+     * criterion is all nonull, goes on.
      *
      * @param nullprefix
      * @param data       the data file
+     * @param criterion
+     * @param start      the first level of the flow
+     * @param stop       its last level, 0 for all
      */
-    static void checkTablePrefix(String nullprefix, String data) {
+    static void checkTablePrefix(String nullprefix, String data, String criterion, double start, double stop) {
         String word = NullScale.wordIn(nullprefix);
-        if (word == null)
+        if (word == null || start > 2 || stop != 0 && stop < 2)
+            return;
+        boolean calibrated = false;
+        for (String component : criterion.split("_"))
+            calibrated |= !component.toLowerCase().contains("nonull");
+        if (!calibrated)
             return;
         System.out.println("ERROR: The names of the null tables of this run would start with " + nullprefix + ", which holds " + word +
                 ". This word in the name of a table says which scale the table holds. Please rename the data file " + data +
                 " so that its name has neither " + NullScale.HALF + " nor " + NullScale.FULL + ".\nExiting now...");
+        System.exit(1);
+    }
+
+    /**
+     * Ends the flow when a directory holds null tables with half the interquartile range and others with
+     * the full one. That happens when null tasks are made again in the workspace of an earlier run: the
+     * new tables have another name and no longer replace the old ones. InterPolateNulls and the
+     * smoothing refuse such a directory, but the older variants, which use this too, do not look at how
+     * these two end, and would go on with the averages of the earlier run.
+     *
+     * @param dir
+     * @param start only the names that start with this are looked at
+     */
+    static void checkOneKind(String dir, String start) {
+        String[] names = new File(dir).list();
+        if (names == null)
+            return;
+        java.util.Arrays.sort(names);
+        String half = null, full = null;
+        for (String name : names) {
+            //the word of the table is the last one: another can belong to the name of the data
+            int h = name.lastIndexOf("_" + NullScale.HALF + "_"), f = name.lastIndexOf("_" + NullScale.FULL + "_");
+            if (!name.startsWith(start) || h == f)
+                continue;
+            if (h > f)
+                half = name;
+            else
+                full = name;
+        }
+        if (half == null || full == null)
+            return;
+        System.out.println("ERROR: There are scale tables of two kinds in " + dir + ", such as " + half + " with half the interquartile range and " + full +
+                " with the full one. They are never averaged or smoothed together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
         System.exit(1);
     }
 

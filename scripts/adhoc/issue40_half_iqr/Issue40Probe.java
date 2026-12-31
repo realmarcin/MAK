@@ -9,7 +9,7 @@
 // Inputs:  score PARAMETER_FILE full|pre BLOCK..., or reload PARAMETER_FILE BLOCK, or search PARAMETER_FILE;
 //          a block is genes/experiments
 // Outputs: standard output: score prints lines SCORE BLOCK with the calibrated and the raw values as
-//          hexadecimal numbers; reload prints lines SCORE full|pre ROUND and the calibrated values as
+//          hexadecimal numbers; reload prints lines PRELIMINARY with the scale tables of the preliminary criterion, and lines SCORE full|pre ROUND and the calibrated values as
 //          hexadecimal numbers; search prints SEARCH 1 and SEARCH 2 after the searches, which write
 //          their files themselves
 // Usage:   java -cp CLASSES:MAK_JAR:JRI.jar Issue40Probe score|reload|search PARAMETER_FILE ...
@@ -41,6 +41,13 @@ public class Issue40Probe {
             System.out.println("SCORE " + (full ? "full" : "pre") + " " + round + " " + hex(score(b, block, full)[0]));
     }
 
+    //the scale tables of the preliminary criterion: no score uses them (issue 12), so they are looked at here
+    static void preliminary(RunMinerBack b, int round) {
+        double[][][] t = {b.irv.onv.precrit_sdMSENull, b.irv.onv.precrit_sdKendNull, b.irv.onv.precrit_sdRegNull};
+        for (int i = 0; i < t.length; i++)
+            System.out.println("PRELIMINARY " + round + " " + i + " " + t[i].length + " rows, from " + Double.toHexString(t[i][0][0]) + ", all " + java.util.Arrays.deepHashCode(t[i]));
+    }
+
     public static void main(String[] args) {
         try {
             RunMinerBack b = new RunMinerBack(args[1], util.Program.initSystemResources(), 0, false);
@@ -51,10 +58,12 @@ public class Issue40Probe {
                 }
             else if (args[0].equals("reload")) {
                 score(b, args[2], 0);
+                preliminary(b, 0);
                 for (int i = 1; i < 4; i++) {
                     b.irv.onv.setCriteriaNull();
                     b.irv.onv.setPreCriteriaNull();
                     score(b, args[2], i);
+                    preliminary(b, i);
                 }
             } else
                 for (int i = 1; i < 3; i++) {

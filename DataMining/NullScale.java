@@ -32,7 +32,7 @@ final class NullScale {
         String name = new File(path).getName();
         boolean half = holds(name, HALF), full = holds(name, FULL);
         String word = half ? HALF : FULL;
-        int at = name.lastIndexOf(word);
+        int at = name.indexOf(word);
         String wrong = null;
         if (half && full)
             wrong = "holds both " + HALF + " and " + FULL;

@@ -443,6 +443,7 @@ public class MAKflow_v1 {
                 System.exit(1);
             }
 
+            MAKflow.checkOneKind(localpath + input, "");
             String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix + " &> " + output + "InterPolateNulls.out";
             String interpolate_shell = "runInterpolate.sh";
 
@@ -474,6 +475,7 @@ public class MAKflow_v1 {
                 System.exit(1);
             }
 
+            MAKflow.checkOneKind(localpath + input, nullprefix);
             String Rsmooth_script = "library(\"fields\")\n";
             System.out.println(R_path);
             Rsmooth_script += "set.seed(" + MINER_STATIC.RANDOM_SEEDS[0] + ")\n";
@@ -2174,7 +2176,7 @@ public class MAKflow_v1 {
         // TAKE CARE OF NAMING OF NULL FILES, STARTING POINTS FILE.
 
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
-        MAKflow.checkTablePrefix(nullprefix, filename);
+        MAKflow.checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
 
         // Set local directory path and specify path for RunMiner parameter file example.
