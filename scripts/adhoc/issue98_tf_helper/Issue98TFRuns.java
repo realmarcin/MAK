@@ -334,6 +334,18 @@ public class Issue98TFRuns {
 
     // ------------------------------------------------------------------ the miner
 
+    /* The parameters of the issue 11 tests with the criterion MAXTF, number 213, as the full and
+       the preliminary criterion. Since issue 184 a TF map alone does not make a search score TF.
+       fast: KENDALL_FEM_MAXTF, number 214, as the full criterion only, with the same null tables,
+       because MinerFast makes no move with MAXTF alone, on master too. */
+    static String withMAXTF(String params, boolean fast) {
+        String full = "\nCRIT_TYPE_INDEX = 198 ", pre = "\nPRECRIT_TYPE_INDEX = 38 ";
+        if (!params.contains(full) || !params.contains(pre)) throw new IllegalStateException("the parameter template is not as expected");
+        if (!fast) return params.replace(full, "\nCRIT_TYPE_INDEX = 213 ").replace(pre, "\nPRECRIT_TYPE_INDEX = 213 ");
+        String mean = " = " + new File(fixture11, "null_table_mean.txt").getPath() + " #\n", sd = " = " + new File(fixture11, "null_table_sd.txt").getPath() + " #\n";
+        return params.replace(full, "\nMEANKEND_PATH" + mean + "SDKENDALL_PATH" + sd + "MEANFEM_PATH" + mean + "SDFEM_PATH" + sd + "CRIT_TYPE_INDEX = 214 ");
+    }
+
     /* One run of RunMiner on the fixture, with a TF map and the TF null table of the issue 11
        tests, from a starting block. */
     static Run miner(String name, String map, String start) throws Exception {
@@ -355,7 +367,7 @@ public class Issue98TFRuns {
         File d = new File(work, name);
         if (!d.mkdirs()) throw new IllegalStateException("cannot create " + d);
         String tfLine = "TFTARGETMAP_PATH =  #TF target map file", block = "INIT_BLOCKS = {1,2,3,4/1,2,3} #", data = "EXPR_DATA_PATH = __FIXDIR__/expr_main.txt";
-        String params = read(new File(fixture11, "params_main.template.txt"));
+        String params = withMAXTF(read(new File(fixture11, "params_main.template.txt")), fast);
         if (!params.contains(tfLine) || !params.contains(block) || !params.contains(data)) throw new IllegalStateException("the parameter template is not as expected");
         if (labels > 0) {
             Files.copy(new File(fixtures, "expr_main.txt").toPath(), new File(d, "expr_main.txt").toPath());
@@ -853,7 +865,7 @@ public class Issue98TFRuns {
         Files.copy(new File(fixtures, "expr_main_expids.txt").toPath(), new File(shortDir, "expr_main_expids.txt").toPath());
         String[] labelLines = read(new File(fixtures, "expr_main_geneids.txt")).split("\n");
         write(new File(shortDir, "expr_main_geneids.txt"), String.join("\n", Arrays.copyOf(labelLines, 3)) + "\n");
-        String shortParams = read(new File(fixture11, "params_main.template.txt")).replace("__OUTDIR__", shortDir.getPath())
+        String shortParams = withMAXTF(read(new File(fixture11, "params_main.template.txt")), false).replace("__OUTDIR__", shortDir.getPath())
                 .replace("EXPR_DATA_PATH = __FIXDIR__/expr_main.txt", "EXPR_DATA_PATH = " + new File(shortDir, "expr_main.txt").getPath()).replace("__FIXDIR__", fixtures.getPath()).replace("__RMETHODS__", minerR)
                 .replace("TFTARGETMAP_PATH =  #TF target map file", "TFTARGETMAP_PATH = " + mapAll + " #TF target map file\nMEANTF_PATH = " + new File(fixture11, "null_table_mean.txt").getPath() + " #\nSDTF_PATH = "
                         + new File(fixture11, "null_table_sd.txt").getPath() + " #");

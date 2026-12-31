@@ -1,0 +1,315 @@
+# Date: 2026-12-30
+# Issue: realmarcin/MAK #184 (the label of a criterion decides whether a search includes the TF
+#        score) and #187 (BootBlocks takes TF from the criterion).
+# Purpose: The tests that issue184_tf_run_tests.sh starts. Every case is a run of a MAK class in a JVM
+#          of its own, with real R and the Miner.R under test. The reference jar is master before this
+#          change. The helpers and the fixtures are those of the issue 24 tests.
+# Inputs:  environment variables ISSUE24_*, set by the runner.
+# Outputs: standard output: PASS, FAIL and OBSERVED lines and a total; ISSUE24_WORK/ with a
+#          directory per case.
+# Usage:   through issue184_tf_run_tests.sh
+import glob
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'issue24_missing_calibration'))
+import issue24_calibration_tests as t  # noqa: E402
+
+J, JTF = 'MSEC_KENDALLC_FEMC', 'MSEC_KENDALLC_FEMC_MAXTF'
+THREE = ['MSEC', 'KENDALLC', 'FEMC']
+SIX = ['MAXTF', 'KENDALL_FEM_MAXTF', JTF, J + '_inter_MAXTF', J + '_feat_MAXTF', J + '_inter_feat_MAXTF']
+MINERS = {'Miner': 'DataMining.RunMiner', 'MinerFast': 'Issue54FastRun'}
+ARGS = ['-param', 'params.txt', '-debug', '0']
+MAP = t.with_data('TF')
+UNUSED = 'the TF map is not used, because no criterion of the run has MAXTF in its label: TFTARGETMAP_PATH = '
+check, seen = t.check, t.seen
+
+
+def plain(d):
+    return t.tables(d, THREE)
+
+
+def whole(d):
+    return dict(t.tables(d, THREE), **t.columns(d, 'TF'))
+
+
+def stages(seq, moves=None):
+    return (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = %s ' % seq),) + ((('MAXMOVES = {8,8} ', 'MAXMOVES = {%d,%d} ' % (moves, moves)),) if moves else ())
+
+
+def search(name, side, miner, full, pre, paths, edits):
+    return t.POOL.submit(t.tool, name, side, full, paths, MINERS[miner], ARGS, (), pre, edits)
+
+
+def top(r):
+    return {f: x for f, x in t.outputs(r.dir).items() if 'failed' not in f}
+
+
+def same(a, b):
+    return a.status == b.status == 0 and len(top(a)) >= 3 and top(a) == top(b)
+
+
+def rows(r, word='_toplist.txt'):
+    """The blocks in the output files of a search: (block, preliminary score, full score, TF score, stage)"""
+    out = []
+    for f in sorted(glob.glob(os.path.join(r.dir, '*' + word))):
+        for line in t.read(f).split('\n')[1:]:
+            c = line.split('\t')
+            if len(c) > 20:
+                out.append((c[2], float(c[4]), float(c[5]), float(c[15]), c[-4]))
+    return out
+
+
+def lines(r, text):
+    return [x for x in r.out.split('\n') if text in x]
+
+
+def no_map(r, label, pre=False):
+    return (r.status == 1 and len(r.failures) == 1 and 'stage=loading the null tables; ' in r.failure and not [f for f in top(r) if not f.startswith('blocks_')]
+            and 'the %scriterion %s is asked for with MAXTF, and there is no TF map: TFTARGETMAP_PATH = (not given)' % ('preliminary ' if pre else '', label) in r.failure)
+
+
+def flags():
+    print('== 1. Every label: whether the criteria of the parameters include TF ==')
+    d = t.fresh('flags')
+    t.parameters(d, 'new', J, {}, J)
+    r = t.java(d, t.JARS['new'][0], ['Issue184Flags', 'params.txt', 'map.txt', str(t.number(JTF)), str(t.number(J))])
+    got = [l.split(' ')[1:] for l in r.out.split('\n') if l.startswith('FLAG ')]
+    n = len(t.LABELS)
+    check(r.status == 0 and len(got) == n * 40, 'the flags of %d labels were read' % n, seen(r) + str(len(got)))
+    has = lambda k: str('MAXTF' in t.LABELS[int(k) - 1]).lower()
+    for way, what in (('run', 'the reader of a run'), ('template', 'the reader for templates'), ('copy', 'the copy of the parameters'), ('setCrit', 'setCrit'), ('setCrit-full', 'setCrit with one criterion for both')):
+        for m in ('map', 'no-map'):
+            wrong = [g for g in got if g[0] == way and g[1] == m and g[4:] != [has(g[2]), has(g[3])]]
+            check(len(got) > 0 and not wrong, '%s, %s: a criterion includes TF when its label has MAXTF, and only then' % (what, {'map': 'with a TF map', 'no-map': 'without one'}[m]), '%d wrong, first %s' % (len(wrong), wrong[:2]))
+
+
+def table():
+    print('== 2. The table of the issue, and a TF map that is not used ==')
+    nogenes = os.path.join(t.WORK, 'nogenes')
+    os.makedirs(nogenes)
+    for f in ('expr_main.txt', 'expr_main.Rdata'):
+        shutil.copy(os.path.join(t.FIX, f), nogenes)
+    unnamed = (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % nogenes),)
+    gone = (('TFTARGETMAP_PATH =  #', 'TFTARGETMAP_PATH = no-such-map.txt #'),)
+    one = lambda d: t.without(whole(d), 'SDTF_PATH')
+    garbage = lambda d: dict(whole(d), MEANTF_PATH=t.write(os.path.join(nogenes, 'garbage.txt'), 'no\nnumber\n'), SDTF_PATH=d + '/no-such-file.txt')
+    for name in MINERS:
+        j = {}
+        for side in ('new', 'ref'):
+            j['row1', side] = search('row1-' + name, side, name, J, 'MSECnonull', plain, ())
+            j['row3', side] = search('row3-' + name, side, name, JTF, JTF, whole, MAP)
+            j['genes1', side] = search('genes1-' + name, side, name, J, 'MSECnonull', plain, unnamed)
+        j['row2', 'ref'] = search('row2-' + name, 'ref', name, J, 'MSECnonull', whole, MAP)
+        for k, paths, edits in (('row2', whole, MAP), ('no TF table', plain, MAP), ('one TF table', one, MAP), ('TF tables that cannot be read', garbage, MAP), ('a map that is not there', whole, gone), ('no gene labels', plain, MAP + unnamed)):
+            j[k, 'new'] = search(k.replace(' ', '-') + '-' + name, 'new', name, J, 'MSECnonull', paths, edits)
+        j = {k: v.result() for k, v in j.items()}
+        a, b = j['row1', 'new'], j['row1', 'ref']
+        check(same(a, b) and not lines(a, UNUSED), name + ', no map and no MAXTF: the search of master', seen(a) + seen(b))
+        r = j['row2', 'new']
+        check(same(r, a) and len(rows(r)) > 3 and len(lines(r, UNUSED)) == 1, name + ', a TF map and no MAXTF: the search without a map, and one line that the map is not used', seen(r) + str(rows(r)))
+        q = rows(j['row2', 'ref'])
+        print('OBSERVED master, %s, a TF map and no MAXTF: first block %.4f with TF %.4f, last block %s' % (name, q[0][2], q[0][3], q[-1][0]))
+        for k in ('no TF table', 'one TF table', 'TF tables that cannot be read', 'a map that is not there'):
+            r = j[k, 'new']
+            check(same(r, a) and len(lines(r, UNUSED)) == 1, '%s, a TF map, no MAXTF and %s: the same search' % (name, k), seen(r))
+        r = j['no gene labels', 'new']
+        check(same(r, j['genes1', 'new']) and same(r, j['genes1', 'ref']), name + ', a TF map, no MAXTF and a matrix without a file of gene labels: the search without a map', seen(r) + seen(j['genes1', 'new']))
+        a, b = j['row3', 'new'], j['row3', 'ref']
+        check(same(a, b) and rows(a)[0][3] > 0 and not lines(a, UNUSED), name + ', MAXTF in both labels, with map and tables: the search of master', seen(a) + seen(b))
+
+
+def every_stage():
+    print('== 3. Every stage of both miners: each criterion includes TF by its own label ==')
+    pairs = [(f, p) for f in (J, JTF) for p in (J, JTF)]
+    word = {J: 'none', JTF: 'TF'}
+    j, ref = {}, {}
+    for name in MINERS:
+        for q in 'sbmno' if name == 'Miner' else 'sbmn':
+            Q = q.upper()
+            for seq in (q, Q, q + Q, Q + q):
+                # two moves for each stage, so that the later stage has moves to make
+                edits = stages(seq, 2)
+                for f, p in pairs:
+                    c = 'stage-%s-%s%s-%s-%s' % (name, 'then'.join('up' + x if x.isupper() else 'low' + x for x in seq), '', word[f], word[p])
+                    j[name, seq, f, p] = search(c, 'new', name, f, p, whole, edits + MAP)
+                    if f == p:
+                        ref[name, seq, f] = search(c, 'ref', name, f, p, plain if f == J else whole, edits + (() if f == J else MAP))
+    j, ref = {k: v.result() for k, v in j.items()}, {k: v.result() for k, v in ref.items()}
+    # the score of every block that a search met, by master, with a criterion and a map that agree
+    alone = {(name, f): search('alone-%s-%s' % (name, f), 'new', name, f, p, whole, MAP + stages('s', 2)) for name in MINERS for f, p in (('MAXTF', 'MSECnonull'), (J, 'MAXTF'))}
+    alone = {k: v.result() for k, v in alone.items()}
+    blocks = sorted({x[0] for r in list(j.values()) + list(alone.values()) for w in ('_toplist.txt', '_top100.txt') for x in rows(r, w)})
+
+    def scores(name, criterion, paths, edits):
+        d = t.fresh(name)
+        t.parameters(d, 'ref', criterion, paths(d), criterion, edits)
+        return t.java(d, t.JARS['ref'][0], ['Issue184Score', 'params.txt'] + blocks)
+
+    a, b, c = scores('scores-none', J, plain, ()), scores('scores-TF', JTF, whole, MAP), scores('scores-raw', 'MSECnonull', lambda d: {}, ())
+    score, tf, raw = {}, {}, {}
+    for x, y, z in zip(a.scores, b.scores, c.scores):
+        v, w = t.numbers(x[1]), t.numbers(y[1])
+        tf[x[0]], raw[x[0]] = w[9], t.numbers(z[2])[1]
+        score[x[0], J] = (v[1] + v[2] + v[3]) / 3
+        score[x[0], JTF] = score[x[0], J] / 2 + w[9] / 2
+    check(len(blocks) > 10 and len(tf) == len(blocks) and min(tf.values()) > 0, 'master scored the %d blocks of the searches, with and without TF' % len(blocks), seen(a) + seen(b))
+    near = lambda p, q: abs(p - q) < 1e-9
+    met = {}
+    for (name, seq, f, p), r in j.items():
+        wrong = []
+        for w in ('_toplist.txt', '_top100.txt'):
+            for block, pre, full, x, stage in rows(r, w):
+                # after an upper-case stage the preliminary criterion does not come back (issue 13)
+                own = f if stage[0].isupper() or seq[0].isupper() else p
+                if name == 'MinerFast' and f == own == JTF and x == 0:
+                    continue  # its candidates have no TF score then, see below
+                met.setdefault((name, stage[0], f, p), set()).add(block)
+                if not (near(pre, score.get((block, own), 9)) and near(full, score.get((block, f), 9)) and near(x, tf.get(block, 9) if f == JTF else 0)):
+                    wrong.append((w, stage, block, pre, full, x))
+        back = len(seq) == 2 and seq[0].isupper()
+        check(r.status == 0 and len(rows(r)) > 0 and not wrong, '%s, stages %s, full criterion %s TF and preliminary criterion %s TF: %s' % (
+            name, seq, 'with' if f == JTF else 'without', 'with' if p == JTF else 'without',
+            'after the upper-case stage the lower-case one ranks by the full criterion, as on master, and TF follows the label of that one (#13)' if back
+            else 'every block is scored so, by the stage'), seen(r) + '%d wrong, first %s' % (len(wrong), wrong[:2]))
+        if f == p:
+            q = ref[name, seq, f]
+            check(same(r, q), '%s, stages %s, both criteria %s TF: the search of master%s' % (name, seq, 'with' if f == JTF else 'without', '' if f == JTF else ' without a map'), seen(r) + seen(q))
+    # An upper-case stage alone is the search with the full criterion in both places. MinerFast takes the TF
+    # score of a candidate from the wrong slot when the two criteria are one, on master too: it is 0 and no
+    # move is made. So such stages are only compared with master.
+    for name in MINERS:
+        for q in 'SBMNO' if name == 'Miner' else 'SBMN':
+            for f, p in ((J, JTF), (JTF, J)):
+                check(same(j[name, q, f, p], ref[name, q, f]), '%s, stage %s, only the %s criterion with TF: the search of master with the full criterion in both places' % (name, q, 'full' if f == JTF else 'preliminary'), seen(j[name, q, f, p]))
+    for name in MINERS:
+        few = [k[1:] for k, v in met.items() if k[0] == name and len(v) < 2 and not (name == 'MinerFast' and k[2] == JTF)]
+        check(not few, name + ': there were moves to compare in every stage and pair%s' % (' without TF in the full criterion' if name == 'MinerFast' else ''), few)
+    for name in MINERS:
+        a, b = (search('back-%s' % name, side, name, J, 'MSECnonull', plain, stages('Ss', 2)).result() for side in ('new', 'ref'))
+        low = [x for x in rows(a, '_top100.txt') if x[4][0] == 's']
+        check(same(a, b) and len(low) > 1 and all(x[1] == x[2] for x in low), name + ', stages Ss, two criteria without TF and no map: the search of master, whose lower-case stage ranks by the full criterion (#13)', seen(a) + seen(b) + str(low[:3]))
+    for (name, f), r in alone.items():
+        # as in every search, the candidates are weighed by the components of the full criterion (issue 12), but for TF
+        got = rows(r)[1:] + rows(r, '_top100.txt')
+        wrong = [x for x in got if not near(x[1], (raw[x[0]] if f == 'MAXTF' else tf[x[0]] / 2 if x[4][0] == 's' and x[1] != tf[x[0]] else tf[x[0]]))]
+        check(r.status == 0 and len(got) > 1 and not wrong, '%s, full criterion %s and preliminary criterion %s: the candidates are ranked by the preliminary one' % (name, f, 'MSECnonull' if f == 'MAXTF' else 'MAXTF'), seen(r) + str(wrong[:3]) + str(got[:3]))
+
+
+def refusals():
+    print('== 4. MAXTF without a TF map ends the run at the start ==')
+    j = {}
+    for name in MINERS:
+        for l in SIX:
+            j[name, l, 'MSECnonull', 'no TF table'] = search('nomap-%s-%s' % (name, l), 'new', name, l, 'MSECnonull', plain, ())
+        j[name, 'MSECnonull', JTF, 'no TF table'] = search('nomap-pre-' + name, 'new', name, 'MSECnonull', JTF, plain, ())
+        for k in ('MEANTF_PATH', 'SDTF_PATH'):
+            j[name, JTF, 'MSECnonull', 'only ' + k] = search('nomap-%s-%s' % (name, k), 'new', name, JTF, 'MSECnonull', lambda d, k=k: dict(plain(d), **{k: t.columns(d, 'TF')[k]}), ())
+    j['RunMinerFast', JTF, 'MSECnonull', 'no TF table'] = t.POOL.submit(t.tool, 'nomap-RunMinerFast', 'new', JTF, plain, 'DataMining.RunMinerFast', ARGS, (), 'MSECnonull')
+    for (name, f, p, what), r in j.items():
+        r = r.result()
+        pre = 'MAXTF' in p
+        check(no_map(r, p if pre else f, pre), '%s, criterion %s and preliminary criterion %s, no TF map and %s: status 1, criterion and path named, no result' % (name, f, p, what), seen(r) + str(t.files(r.dir)))
+    for name in MINERS:
+        q = search('nomap-master-' + name, 'ref', name, JTF, 'MSECnonull', plain, stages('sS')).result()
+        print('OBSERVED master, %s with MAXTF and no TF map: status %s, TF scores %s' % (name, q.status, sorted({x[3] for x in rows(q)})))
+        r = search('notable-' + name, 'new', name, JTF, 'MSECnonull', plain, MAP).result()
+        check(t.loading(r, 'TF', JTF, 'MEANTF_PATH', '(not given)') and 'one without MAXTF' in r.failure, name + ', MAXTF with a map and no TF table: refused as before, and the message says how to score without TF', seen(r))
+
+
+def tools():
+    print('== 5. The scoring tools: their own criterion decides, not those of the file ==')
+    SB = ('DataMining.util.ScoreBlocks', ['-bic', 'blocks_trajectory.txt', '-param', 'params.txt', '-crits', None], ('blocks_trajectory.txt',))
+    LM = ('DataMining.ListMergeMembers', ['-dir', 'blocks_groups.txt', '-crit', None, '-param', 'params.txt', '-out', 'merged.txt'], ('blocks_groups.txt',))
+    PRE = ('DataMining.ListMergeMembersPreComputed',) + LM[1:]
+    TREE = ('DataMining.TreeMergeMembers', ['tree_levels.txt', 'blocks_groups.txt', 'treeout', None, 'params.txt', '0.001'], ('tree_levels.txt', 'blocks_groups.txt'))
+    j = {}
+    for name, (main, args, inputs), limit in (('ScoreBlocks', SB, 150), ('ListMergeMembers', LM, 150), ('ListMergeMembersPreComputed', PRE, 150), ('TreeMergeMembers', TREE, 25)):
+        for own in (J, JTF):
+            a = [own if x is None else x for x in args]
+            for side, paths, edits in (('new', whole, MAP), ('ref', plain if own == J else whole, () if own == J else MAP)):
+                j[name, own, side] = t.POOL.submit(t.tool, 'tool-%s-%s' % (name, 'TF' if own == JTF else 'none'), side, 'MSECnonull', paths, main, a, inputs, 'MSECnonull', edits, limit)
+    for (name, own, side), r in j.items():
+        if side == 'new':
+            r, q = r.result(), j[name, own, 'ref'].result()
+            check(r.status == q.status and not r.failures and top(q) and top(r) == top(q) and (len(lines(r, UNUSED)) > 0) == (own == J),
+                  '%s with %s, a TF map, and a file whose criteria have no MAXTF: the results of master%s' % (name, own, ' without a map' if own == J else ''), seen(r) + seen(q) + str(t.files(r.dir)))
+
+
+def boot():
+    print('== 6. BootBlocks takes TF from the criterion of the file (issue 187) ==')
+    # the tool looks the genes up by the labels of the matrix as they stand, with their quotes, on master too
+    unquoted = os.path.join(t.WORK, 'unquoted')
+    shutil.copytree(t.FIX, unquoted)
+    t.write(os.path.join(unquoted, 'expr_main.txt'), t.read(os.path.join(t.FIX, 'expr_main.txt')).replace('"', ''))
+    matrix = (('EXPR_DATA_PATH = %s/expr_main.txt ' % t.FIX, 'EXPR_DATA_PATH = %s/expr_main.txt ' % unquoted),)
+    only = lambda key: lambda d: dict(plain(d), **{key: t.columns(d, 'TF')[key]})
+    CASES = {'none': (J, plain, ()), 'map': (J, whole, MAP), 'map-no-tables': (J, plain, MAP), 'MEANTF': (J, only('MEANTF_PATH'), ()), 'SDTF': (J, only('SDTF_PATH'), ()),
+             'TF': (JTF, whole, MAP), 'TF-no-map': (JTF, plain, ()), 'TF-MEANTF': (JTF, only('MEANTF_PATH'), ()), 'both-tables': (J, whole, ())}
+    j = {(k, side): t.POOL.submit(t.tool, 'boot-' + k, side, c, paths, 'DataMining.BootBlocks', ['blocks_two.txt', 'params.txt'], ('blocks_two.txt',), c, matrix + edits, 90)
+         for k, (c, paths, edits) in CASES.items() for side in ('new', 'ref')}
+    j = {k: v.result() for k, v in j.items()}
+    # the tool does not end by itself after its work, so it is stopped by the test; its lines and its file say what it did
+    done = lambda r: [re.sub(r'^\.+', '', x) for x in r.out.split('\n') if re.match(r'\.*(ref1|done \d+\t[\d.]+\tratio)', x)] + [t.read(f) for f in sorted(glob.glob(r.dir + '/*_bootblocks.txt'))]
+    good = done(j['none', 'ref'])
+    check(len(good) == 5, 'master scores two blocks without TF, to compare with', seen(j['none', 'ref']) + str(good)[:300])
+    for k, what in (('none', 'no map and no table'), ('map', 'a map and both tables'), ('map-no-tables', 'a map and no table'), ('MEANTF', 'only MEANTF_PATH'), ('SDTF', 'only SDTF_PATH')):
+        check(done(j[k, 'new']) == good and not j[k, 'new'].failures, 'a criterion without MAXTF, %s: the results of master without TF' % what, seen(j[k, 'new']) + str(done(j[k, 'new']))[:300])
+        if k != 'none':
+            print('OBSERVED master, BootBlocks, %s: %s; %s' % (what, seen(j[k, 'ref'])[:200], done(j[k, 'ref'])[:1]))
+    a, b = j['TF', 'new'], j['TF', 'ref']
+    check(done(a) == done(b) and len(done(a)) > 0 and done(a)[0] != good[0] and a.failure == b.failure, 'MAXTF, map and both tables: the results of master', seen(a) + seen(b) + str(done(a))[:300])
+    for k in ('TF-no-map', 'TF-MEANTF'):
+        check(no_map(j[k, 'new'], JTF) and not done(j[k, 'new']), 'MAXTF and no map%s: refused at the start' % (', only MEANTF_PATH' if k == 'TF-MEANTF' else ''), seen(j[k, 'new']))
+    r = j['both-tables', 'new']
+    check(r.status == 1 and 'null tables of TF are given, and no data: TFTARGETMAP_PATH = (not given)' in r.failure and not done(r) and j['both-tables', 'ref'].status == 1, 'both tables and no map: refused at the start, as on master', seen(r))
+
+
+def flows():
+    print('== 7. MAKflow with a TF file ==')
+    template = t.read(os.path.join(t.F11, 'params_main.template.txt')).replace('__OUTDIR__', t.WORK).replace('__FIXDIR__', t.F11).replace('__RMETHODS__', t.JARS['new'][1])
+    # flow writes "crit = LABEL"; a second line in the label gives the preliminary criterion
+    for pre in (None, J, JTF):
+        w = {side: t.flow('tf-pre-%s' % {None: 'not-given', J: 'none', JTF: 'TF'}[pre], side, JTF + ('' if pre is None else '\nprecrit = ' + pre), template, keep=True) for side in ('new', 'ref')}
+        for k in (7, 15):
+            got = {}
+            for side in ('new', 'ref'):
+                # level 15 takes the matrix beside level1.1, and a miner with TF needs the gene labels beside the matrix
+                work = w[side][k][4].split('/level')[0]
+                for f in ('expr_main_geneids.txt', 'expr_main_expids.txt'):
+                    shutil.copy(os.path.join(t.FIX, f), work)
+                d = t.fresh('flow-%s-%d-%s' % (pre, k, side))
+                p = re.sub(r'(?m)^RUN_SEQUENCE = [^#]*#', 'RUN_SEQUENCE = sS #', re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, t.read(w[side][k][4])))
+                t.write(d + '/params.txt', p)
+                got[side] = t.java(d, t.JARS[side][0], ['DataMining.RunMiner', '-param', 'params.txt', '-debug', '0']), int(re.search(r'(?m)^PRECRIT_TYPE_INDEX = (\d+)', p).group(1))
+            (r, a), (q, b) = got['new'], got['ref']
+            want = t.number(pre or JTF)
+            strip = lambda r: {f[f.index('RC_'):] if 'RC_' in f else f: v for f, v in t.outputs(r.dir).items()}
+            low = [v for v in rows(r) if v[4][0] == 's'], [v for v in rows(q) if v[4][0] == 's']
+            if pre == J:
+                check(a == b == want and r.status == q.status == 0 and low[0] and low[1] and all(v[3] > 0 for v in low[0]) and low[0][0][1] != low[1][0][1],
+                      'level %d, a preliminary criterion without MAXTF: the file names it as before, and the lower-case stage ranks without TF' % k, seen(r) + str(low))
+            else:
+                check(a == b == want and r.status == q.status == 0 and rows(r) and strip(r) == strip(q), 'level %d, preliminary criterion %s: the search of master' % (k, pre or 'not given, so the full one'), seen(r) + seen(q))
+
+
+def main():
+    r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
+    t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
+    for n, a in (('median', 0.4), ('0.5IQR', 0.1)):
+        t.table(os.path.join(t.WORK, n + '.txt'), a, 0.01, genes=4, experiments=4)
+    flags()
+    table()
+    every_stage()
+    refusals()
+    tools()
+    boot()
+    flows()
+    print('ISSUE184 TF LABEL TOTAL pass=%d fail=%d' % (t.passed, t.failed), flush=True)
+    return 1 if t.failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

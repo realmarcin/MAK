@@ -297,7 +297,7 @@ def joined():
         r = probe('binary-' + crit, 'new', crit, lambda d: {}, [B43])
         check(loading(r, comp, crit, key, '(not given)'), crit + ' without a table is refused with status 1' + ('' if crit == 'Binary' else ' and asks for the table of Binary (issue 174)'), seen(r))
     # TF, features and interactions
-    for crit, comp, key, data in (('MSECnonull_KENDALLCnonull_FEMCnonull', 'MAXTF', 'MEANTF_PATH', {'TFTARGETMAP_PATH': 'tf_map.txt'}), ('feat', 'feat', 'MEANFEAT_PATH', {'FEAT_DATA_PATH': 'feat_main.txt'}),
+    for crit, comp, key, data in (('MAXTF', 'MAXTF', 'MEANTF_PATH', {'TFTARGETMAP_PATH': 'tf_map.txt'}), ('feat', 'feat', 'MEANFEAT_PATH', {'FEAT_DATA_PATH': 'feat_main.txt'}),
                                   ('inter', 'inter', 'MEANINTERACT_PATH', {'INTERACT_DATA_PATH': 'feat_main.txt'})):
         name = 'other-' + comp
         ed = tuple((k + ' =  #', k + ' = %s #' % os.path.join(F11, v)) for k, v in data.items())
@@ -543,9 +543,9 @@ def makflow():
 
 
 # TF, features and interactions: the word in the path names, the data, a criterion that is calibrated
-# with the table and nothing else, and one that is nonull. A TF map makes every criterion score TF, so
-# TF has no nonull criterion.
-OTHER = {'TF': ('TFTARGETMAP_PATH', 'tf_map.txt', 'MSECnonull_KENDALLCnonull_FEMCnonull', None), 'feat': ('FEAT_DATA_PATH', 'feat_main.txt', 'feat', 'featnonull'),
+# with the table and nothing else, and one that is nonull. TF has no nonull criterion: no label with MAXTF
+# is one, and without MAXTF in its label a criterion does not include TF (issue 184).
+OTHER = {'TF': ('TFTARGETMAP_PATH', 'tf_map.txt', 'MAXTF', None), 'feat': ('FEAT_DATA_PATH', 'feat_main.txt', 'feat', 'featnonull'),
          'inter': ('INTERACT_DATA_PATH', 'feat_main.txt', 'inter', 'internonull')}
 
 
@@ -589,9 +589,9 @@ def round_one():
             a = tool('unused-%s-%d%s' % (q.lower(), len(q), name), 'new', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', s + with_data('feat', 'inter'))
             b = tool('unused-%s-%d%s' % (q.lower(), len(q), name), 'ref', 'MSEC_KENDALLC_FEMC', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', s)
             check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), '%s, stages %s: feature and interaction data without tables change nothing for a criterion without them' % (name, q), seen(a) + seen(b))
-    for word, crit in (('feat', 'MSEC_KENDALLC_FEMC_feat'), ('feat', 'feat'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF'), ('TF', 'MAXTF'), ('TF', 'MSEC_KENDALLC_FEMC'), ('inter', 'inter'), ('inter', 'MSEC_FEMC_inter')):
+    for word, crit in (('feat', 'MSEC_KENDALLC_FEMC_feat'), ('feat', 'feat'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF'), ('TF', 'MAXTF'), ('TF', 'KENDALL_FEM_MAXTF'), ('inter', 'inter'), ('inter', 'MSEC_FEMC_inter')):
         for which, key in enumerate(keys_of(word)):
-            r = tool('no-table-%s-%s-%d' % (word, crit, which), 'new', crit, lambda d: without(dict(tables(d, four), **columns(d, word)), key), MINER, ARGS, (), 'MSECnonull', with_data(word) + lower)
+            r = tool('no-table-%s-%s-%d' % (word, crit, which), 'new', crit, lambda d: without(dict(tables(d, four + ['KENDALL', 'FEM']), **columns(d, word)), key), MINER, ARGS, (), 'MSECnonull', with_data(word) + lower)
             check(loading(r, word, crit, key, '(not given)') and not top(r), '%s with %s data and without %s: status 1, component, criterion and path, no result' % (crit, word, key), seen(r) + str(files(r.dir)))
     r = probe('internonull-no-table', 'new', 'internonull', lambda d: {}, [], edits=with_data('inter'))
     check(r.status == 0 and 'READY' in r.out, 'internonull with interaction data and no table: the run starts', seen(r))
@@ -670,12 +670,12 @@ def round_one():
             r = probe('%s-cell-%s' % (word, what.replace(' ', '-')), 'new', crit, lambda d: columns(d, word, {(which, 5): cell}), [B53], edits=with_data(word))
             check(r.status == 1 and not r.scores and re.search(r'no calibration for %s in the criterion %s at 5 genes: ' % (word, crit), r.failure) and 'covers 2 to 10 genes' in r.failure and WAY_OUT in r.failure,
                   '%s, %s: the message names the component, the number of genes and the range' % (word, what), seen(r))
-    for word, crit in (('feat', 'feat'), ('feat', 'MSEC_KENDALLC_FEMC_feat'), ('TF', 'MAXTF'), ('TF', 'MSEC_KENDALLC_FEMC'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF')):
-        good = lambda d: dict(tables(d, four), **columns(d, word))
+    for word, crit in (('feat', 'feat'), ('feat', 'MSEC_KENDALLC_FEMC_feat'), ('TF', 'MAXTF'), ('TF', 'KENDALL_FEM_MAXTF'), ('TF', 'MSEC_KENDALLC_FEMC_MAXTF')):
+        good = lambda d: dict(tables(d, four + ['KENDALL', 'FEM']), **columns(d, word))
         for name, main in (('Miner', MINER), ('MinerFast', FAST)):
             a, b = (tool('complete-%s-%s-%s' % (word, crit, name), s, crit, good, main, ARGS, (), crit, with_data(word) + (lower if name == 'MinerFast' else ())) for s in ('new', 'ref'))
             check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), '%s, %s with %s data and complete tables: the search of master' % (name, crit, word), seen(a) + seen(b))
-        r = tool('hole-%s-%s' % (word, crit), 'new', crit, lambda d: dict(tables(d, four), **columns(d, word, {(1, g): '0' for g in (3, 5, 6)})), MINER, ARGS, (), crit, with_data(word))
+        r = tool('hole-%s-%s' % (word, crit), 'new', crit, lambda d: dict(tables(d, four + ['KENDALL', 'FEM']), **columns(d, word, {(1, g): '0' for g in (3, 5, 6)})), MINER, ARGS, (), crit, with_data(word))
         check(r.status == 1 and len(r.failures) == 1 and 'no calibration for %s in the criterion %s at ' % (word, crit) in r.failure and not top(r), '%s with %s data: a search that meets a scale of zero ends with the calibration message and no result' % (crit, word), seen(r) + str(files(r.dir)))
 
     print('== 12. Small things (issue 180) ==')
@@ -691,13 +691,18 @@ def round_one():
 
     print('== 13. A criterion with TF, features or interactions, and no data for it (issue 185) ==')
     joined = 'MSEC_KENDALLC_FEMC'
+    # since issue 184 the message names the map that is missing, and the miners are refused too
+    def no_map(r, criterion):
+        return (r.status == 1 and len(r.failures) == 1 and not r.scores and not top(r) and 'stage=loading the null tables; ' in r.failure
+                and 'the criterion %s is asked for with MAXTF, and there is no TF map: TFTARGETMAP_PATH = (not given)' % criterion in r.failure)
     for name in ('ScoreBlocks', 'ListMergeMembers', 'ListMergeMembersPreComputed', 'TreeMergeMembers'):
         (main, args, inputs), own, _, _ = tools[name]
         r = tool('no-map-' + name, 'new', 'MSECnonull', lambda d: tables(d, three), main, [joined + '_MAXTF' if x == own else x for x in args], inputs, 'MSECnonull', (), 25)
-        check(loading(r, 'TF', joined, 'MEANTF_PATH', '(not given)') and not top(r), name + ' with a MAXTF criterion and no TF map: status 1, no result', seen(r) + str(files(r.dir)))
+        check(no_map(r, joined), name + ' with a MAXTF criterion and no TF map: status 1, no result', seen(r) + str(files(r.dir)))
     for name, main in (('Miner', MINER), ('MinerFast', FAST)):
         a, b = (tool('no-map-' + name, s, joined + '_MAXTF', lambda d: tables(d, three), main, ARGS, (), 'MSECnonull', lower if name == 'MinerFast' else ()) for s in ('new', 'ref'))
-        check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), name + ' with a MAXTF criterion and no TF map: the search of master', seen(a) + seen(b))
+        check(no_map(a, joined + '_MAXTF'), name + ' with a MAXTF criterion and no TF map: status 1, no result', seen(a) + str(files(a.dir)))
+        print('OBSERVED master, %s with a MAXTF criterion and no TF map: %s' % (name, seen(b)))
     for word, crit in (('feat', 'feat'), ('feat', joined + '_feat'), ('inter', 'inter')):
         r = tool('no-data-for-' + crit, 'new', crit, lambda d: tables(d, three), MINER, ARGS, (), 'MSECnonull')
         check(loading(r, word, crit, keys_of(word)[0], '(not given)') and not top(r), '%s without %s data and tables: status 1, no result' % (crit, word), seen(r) + str(files(r.dir)))
