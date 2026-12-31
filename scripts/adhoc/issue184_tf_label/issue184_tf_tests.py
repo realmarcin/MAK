@@ -61,7 +61,7 @@ def whole(d):
 
 
 def stages(seq, moves=None):
-    return (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = %s ' % seq),) + ((('MAXMOVES = {8,8} ', 'MAXMOVES = {%d,%d} ' % (moves, moves)),) if moves else ())
+    return (('RUN_SEQUENCE = sS ', 'RUN_SEQUENCE = %s ' % seq),) + ((('MAXMOVES = {60,60} ', 'MAXMOVES = {%d,%d} ' % (moves, moves)),) if moves else ())
 
 
 def search(name, side, miner, full, pre, paths, edits):
@@ -156,8 +156,9 @@ def every_stage():
         for q in 'sbmnopr' if name == 'Miner' else 'sbmnpr':
             Q = q.upper()
             for seq in (q, Q, q + Q, Q + q) if q not in 'pr' else ('s' + q,):
-                # two moves for each stage, so that the later stage has moves to make
-                edits = stages(seq, 2)
+                # Two moves are enough for one stage. The limit is for the whole search, and a stage after the limit
+                # proposes nothing, so two stages get a limit that the first does not reach.
+                edits = stages(seq, 2 if len(seq) == 1 else 60)
                 for f, p in pairs:
                     c = 'stage-%s-%s%s-%s-%s' % (name, 'then'.join('up' + x if x.isupper() else 'low' + x for x in seq), '', word[f], word[p])
                     j[name, seq, f, p] = search(c, 'new', name, f, p, whole, edits + MAP)
@@ -216,6 +217,10 @@ def every_stage():
         for q in 'SBMNO' if name == 'Miner' else 'SBMN':
             for f, p in ((J, JTF), (JTF, J)):
                 check(same(j[name, q, f, p], ref[name, q, f]), '%s, stage %s, only the %s criterion with TF: the search of master with the full criterion in both places' % (name, q, 'full' if f == JTF else 'preliminary'), seen(j[name, q, f, p]))
+    # the rows of the second stage: the blocks it scored, or for p and r the block it made
+    for name in MINERS:
+        empty = [k[1:] for k, r in j.items() if k[0] == name and len(k[1]) == 2 and not [x for w in ('_toplist.txt', '_top100.txt') for x in rows(r, w) if x[4][0] == k[1][1]]]
+        check(not empty, name + ': every second stage has blocks to compare', empty)
     for name in MINERS:
         few = [k[1:] for k, v in met.items() if k[0] == name and len(v) < (2 if k[1] not in 'pr' else 1) and not (name == 'MinerFast' and k[2] == JTF and (k[1].isupper() or k[3] == JTF))]
         check(not few, name + ': there were moves to compare in every stage and pair%s' % (', but for the stages of MinerFast that rank by a full criterion with TF' if name == 'MinerFast' else ''), few)
