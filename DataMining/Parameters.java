@@ -27,7 +27,8 @@ public class Parameters {
             R_DATA_PATH, MOVES_PATH = "", param_path,
             R_METHODS_PATH, OUTDIR = "", OUTPREFIX, ANNOTATION_PATH, TFTARGETMAP_PATH;
 
-    //The current code uses the median instead of mean and 0.5IQR instead of sd, so variable names are not exactly reflective.
+    //The current code uses the median instead of mean and half the IQR instead of sd, so variable names are not exactly reflective.
+    //The file name of a scale table (SD..._PATH) says what it holds, see NullScale.
     public String MEANKEND_PATH, MEANKENDR_PATH, MEANKENDC_PATH, MEANCORR_PATH, MEANCORC_PATH, MEANMADR_PATH, MEANMSE_PATH, MEANMSER_PATH, MEANMSEC_PATH, MEANINTERACT_PATH,
             MEANFEM_PATH, MEANFEMR_PATH, MEANFEMC_PATH, MEANLARSRE_PATH, MEANLARSCE_PATH, MEANCOR_PATH, MEANLARS_PATH, MEANEUC_PATH, MEANSPEAR_PATH,
             SDMADR_PATH, SDMSE_PATH, SDMSER_PATH, SDMSEC_PATH, SDKEND_PATH, SDKENDR_PATH, SDKENDC_PATH, SDCORR_PATH, SDCORC_PATH, SDINTERACT_PATH,

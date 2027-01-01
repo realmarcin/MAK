@@ -47,7 +47,7 @@ import java.util.regex.Pattern;
 
 public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
 
-    static final String[] KINDS = {"median", "0.5IQR", "mean", "sd"};
+    static final String[] KINDS = {"median", "halfIQR", "mean", "sd"};
     /*the criteria R scores on the fixture*/
     static final String[] SCORED = {"MSER", "MSE", "MSEC", "MADR", "KENDALLR", "KENDALLC", "FEMR", "FEMC", "CORR", "CORC", "EUCR", "EUCC", "MEAN", "MEDRMEAN", "MEDCMEAN",
             "SPEARMAN", "SPEARMANR", "SPEARMANC", "Binary", "BinaryR", "BinaryC"};
@@ -100,7 +100,7 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
         //the tables of a criterion by the start of their names, with their number and the lines of each
         Map<String, List<Integer>> stems = new TreeMap<String, List<Integer>>();
         for (String f : r.filesIn("tables")) {
-            String stem = f.substring("tables/".length()).replaceAll("_(median|0\\.5IQR|mean|sd)_[0-9]+\\.txt$", "_*");
+            String stem = f.substring("tables/".length()).replaceAll("_(median|halfIQR|mean|sd)_[0-9]+\\.txt$", "_*");
             if (!stems.containsKey(stem)) stems.put(stem, new ArrayList<Integer>());
             stems.get(stem).add(lines(new File(r.dir, f)).length);
         }
@@ -125,11 +125,11 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
     }
 
     /*The four tables of an ordinary criterion against a direct calculation in R from the
-    scores R returned for the samples of each cell: median() and IQR() exactly; the mean of
+    scores R returned for the samples of each cell: median() and half of IQR() exactly; the mean of
     the absolute values and the standard deviation, which MakeNull sums itself, to twelve
     digits. cells is the number of cells the tables must have.*/
     static void directOrdinary(final Run r, final String crit, final int cells) {
-        check(r, "every cell of the four tables of " + crit + " equals a direct calculation in R from the scores of its own samples: median() and IQR() exactly, the mean and the standard deviation to twelve digits (" + cells + " cells)", new Test() {
+        check(r, "every cell of the four tables of " + crit + " equals a direct calculation in R from the scores of its own samples: median() and half of IQR() exactly, the mean and the standard deviation to twelve digits (" + cells + " cells)", new Test() {
             public String run() throws Exception {
                 List<List<Call>> byCrit = byCriterion(r);
                 int k = ordinary(r).indexOf(crit);
@@ -142,9 +142,9 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
                     Map<String, Double> has = table(f);
                     if (has.size() != cells) return "the table named " + KINDS[kind] + " has " + has.size() + " cells";
                     for (String cell : direct.keySet()) {
-                        double d = direct.get(cell)[kind];
+                        double d = direct.get(cell)[kind] / (KINDS[kind].equals("halfIQR") ? 2 : 1);
                         if (kind < 2 ? !same(d, has.get(cell)) : !close(d, has.get(cell)))
-                            return "cell " + cell + " (genes x experiments): the table named " + KINDS[kind] + " holds " + has.get(cell) + ", R gives " + d;
+                            return "cell " + cell + " (genes x experiments): the table named " + KINDS[kind] + " holds " + has.get(cell) + ", a direct calculation gives " + d;
                     }
                 }
                 return null;
@@ -216,9 +216,9 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
                     if (has == null) return f.getName() + " has " + lines(f).length + " lines";
                     if (has.size() != sizes.length) return f.getName() + " has " + has.size() + " values";
                     for (int g : sizes) {
-                        double d = direct.get(g + "x" + exps)[kind];
+                        double d = direct.get(g + "x" + exps)[kind] / (KINDS[kind].equals("halfIQR") ? 2 : 1);
                         if (kind < 2 ? !same(d, has.get("" + g)) : !close(d, has.get("" + g)))
-                            return "gene size " + g + ": the table named " + KINDS[kind] + " holds " + has.get("" + g) + ", R gives " + d;
+                            return "gene size " + g + ": the table named " + KINDS[kind] + " holds " + has.get("" + g) + ", a direct calculation gives " + d;
                     }
                 }
                 return null;
@@ -297,9 +297,9 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
                     return null;
                 }
             });
-            check(c, "its tables named median and 0.5IQR are those of the unchunked run, byte for byte", new Test() {
+            check(c, "its tables named median and halfIQR are those of the unchunked run, byte for byte", new Test() {
                 public String run() throws Exception {
-                    return sameTables(c, u, crit, "median", "0.5IQR");
+                    return sameTables(c, u, crit, "median", "halfIQR");
                 }
             });
             check(c, "its tables named mean and sd agree with those of the unchunked run in every cell to twelve digits", new Test() {
@@ -441,9 +441,9 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
                 return recorded(interC, "inter", 6);
             }
         });
-        check(interC, "its tables named median and 0.5IQR are those of the unchunked run, byte for byte", new Test() {
+        check(interC, "its tables named median and halfIQR are those of the unchunked run, byte for byte", new Test() {
             public String run() throws Exception {
-                return sameTables(interC, interU, "inter", "median", "0.5IQR");
+                return sameTables(interC, interU, "inter", "median", "halfIQR");
             }
         });
         reportIs(interC, "ok", new String[0]);
@@ -501,9 +501,9 @@ public class Issue75ChunkedTables extends Issue4165MakeNullRuns {
             });
             directOrdinary(c, "MSER", cells);
             directOrdinary(c, "FEMR", cells);
-            check(c, "the tables named median and 0.5IQR of the first criterion are those of the unchunked run, byte for byte", new Test() {
+            check(c, "the tables named median and halfIQR of the first criterion are those of the unchunked run, byte for byte", new Test() {
                 public String run() throws Exception {
-                    return sameTables(c, u, "MSER", "median", "0.5IQR");
+                    return sameTables(c, u, "MSER", "median", "halfIQR");
                 }
             });
             noFailureLine(c);

@@ -886,7 +886,7 @@ public class Issue11ScoreProbe {
         final String keepMean = irv.prm.MEANFEAT_PATH, keepSd = irv.prm.SDFEAT_PATH;
         try {
             irv.prm.MEANFEAT_PATH = fixtureDir + "/null_table_mean.txt";
-            irv.prm.SDFEAT_PATH = fixtureDir + "/null_table_sd.txt";
+            irv.prm.SDFEAT_PATH = fixtureDir + "/null_table_halfIQR.txt";
             // The constructor loads the table. The expression null tables of the run's own
             // criteria are not needed here and are not looked up again.
             irv.onv = new ObtainNullValues(irv.Rengine, irv.prm, false) {

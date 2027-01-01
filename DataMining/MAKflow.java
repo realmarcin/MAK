@@ -481,6 +481,8 @@ public class MAKflow {
                     System.exit(1);
                 }
 
+                checkOneKind(nullprefix, localpath + input);
+
                 //the prefix, the number and the criteria of the null tasks of level 2: InterPolateNulls takes only
                 //the tables of these tasks and criteria, and writes nothing unless every task left its tables and
                 //a report with outcome ok. The null tasks may have been made with more criteria than this run has.
@@ -2444,6 +2446,8 @@ public class MAKflow {
         }
         //naming of null distribution and starting point files
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        if (!noNull)
+            checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
 
         // Set local directory path and specify path for RunMiner parameter file example.
@@ -2855,7 +2859,7 @@ public class MAKflow {
      * Sets the paths of the null tables, and of the data that goes with them, in the parameters of
      * the miner runs. Levels 7 and 15 both call it, so the two cannot name different tables. A table
      * is named after its component: SPEARMAN takes SPEARMAN_median_full.txt and
-     * SPEARMAN_0.5IQR_full.txt. A nonull component gets no table. The tables of MAXTF, feat and inter
+     * SPEARMAN_halfIQR_full.txt (scaleTable). A nonull component gets no table. The tables of MAXTF, feat and inter
      * go with their data files, also for featnonull and internonull. The flow ends when a table is
      * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true.
      *
@@ -2906,14 +2910,112 @@ public class MAKflow {
     }
 
     /**
-     * The paths of the median and the 0.5IQR of one component. Ends the flow when a file is missing.
+     * The smoothed scale table of one component: the one with halfIQR in its name, or an old one
+     * with 0.5IQR where there is no new one. The older variants of MAKflow use this too. Where both
+     * are in one place nothing says which belongs to the median table, so the flow ends. It also ends
+     * when the name of the table does not say which scale it holds (NullScale): every miner run would
+     * refuse the table.
+     *
+     * @param start the path up to the label of the component
+     * @return the path; that of the new name when there is neither
+     */
+    static String scaleTable(String start) {
+        String half = start + "_" + NullScale.HALF + "_full.txt", full = start + "_" + NullScale.FULL + "_full.txt";
+        boolean old = new File(full).exists();
+        if (old && new File(half).exists()) {
+            System.out.println("ERROR: There are two scale tables for one component: " + half + " with half the interquartile range, and " + full +
+                    " with the full one. Please keep only the one that was made with the median table beside them.\nExiting now...");
+            System.exit(1);
+        }
+        String table = old ? full : half;
+        if (new File(table).exists())
+            try {
+                NullScale.isFull(table);
+            } catch (IllegalArgumentException e) {
+                System.out.println("ERROR: No miner run can use the scale table " + table + ", because " + e.getMessage() +
+                        ". Please use a data file with neither " + NullScale.HALF + " nor " + NullScale.FULL + " in its name, and null tables named after it.\nExiting now...");
+                System.exit(1);
+            }
+        return table;
+    }
+
+    /**
+     * Ends the flow before any null run when the start of the names of the null tables, which begins
+     * with the name of the data file, holds halfIQR or 0.5IQR: such a word in its name says which scale
+     * a table holds. The older variants use this too. A flow that neither makes nor runs null tasks
+     * (levels 2 and 3), or whose criterion is all nonull, goes on.
+     *
+     * @param nullprefix
+     * @param data       the data file
+     * @param criterion
+     * @param start      the first level of the flow
+     * @param stop       its last level, 0 for all
+     */
+    static void checkTablePrefix(String nullprefix, String data, String criterion, double start, double stop) {
+        String word = NullScale.wordIn(nullprefix);
+        if (word == null || start > 3 || stop != 0 && stop < 2)
+            return;
+        boolean calibrated = false;
+        String[] parts = criterion.toLowerCase(Locale.ROOT).split("_");
+        //a nonull component is one word or two, as in setNullPaths; noninvert is no component
+        for (int i = 0; i < parts.length; i++)
+            calibrated |= !parts[i].contains("nonull") && !parts[i].equals("noninvert") && !(i + 1 < parts.length && parts[i + 1].equals("nonull"));
+        if (!calibrated)
+            return;
+        System.out.println("ERROR: The names of the null tables of this run would start with " + nullprefix + ", which holds " + word +
+                ". This word in the name of a table says which scale the table holds. Please rename the data file " + data +
+                " so that its name has neither " + NullScale.HALF + " nor " + NullScale.FULL + ".\nExiting now...");
+        System.exit(1);
+    }
+
+    /**
+     * Ends the flow when its directories hold null tables with half the interquartile range and others
+     * with the full one. That happens when null tasks are made again in the workspace of an earlier run: the
+     * new tables have another name and no longer replace the old ones. InterPolateNulls and the
+     * smoothing refuse such a directory, but the older variants, which use this too, do not look at how
+     * these two end, and would go on with the averages of the earlier run. Before the smoothing they
+     * give the directory of the smoothed tables too: a new table would replace the median table of the
+     * earlier run there, and stand beside its scale table.
+     *
+     * @param start only the names that start with this are looked at
+     * @param dirs
+     */
+    static void checkOneKind(String start, String... dirs) {
+        String half = null, full = null;
+        for (String dir : dirs) {
+            String[] names = new File(dir).list();
+            if (names == null)
+                continue;
+            Arrays.sort(names);
+            for (String name : names) {
+                //as in InterPolateNulls, a file without .txt is no table, such as a copy that was put aside
+                if (!name.startsWith(start) || !name.endsWith(".txt"))
+                    continue;
+                //the word of the table stands before the seed, raw or full at the end: another can belong to the name of the data
+                String[] parts = name.split("_");
+                String word = parts.length < 2 ? "" : parts[parts.length - 2];
+                if (word.equals(NullScale.HALF))
+                    half = dir + name;
+                else if (word.equals(NullScale.FULL))
+                    full = dir + name;
+            }
+        }
+        if (half == null || full == null)
+            return;
+        System.out.println("ERROR: There are scale tables of two kinds in " + String.join(" and ", dirs) + ", such as " + half + " with half the interquartile range and " + full +
+                " with the full one. The two kinds are never used together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
+        System.exit(1);
+    }
+
+    /**
+     * The paths of the median and the scale of one component. Ends the flow when a file is missing.
      *
      * @param tables
      * @param component
      * @return
      */
     private static String[] nullTables(String tables, String component) {
-        String[] t = {tables + component + "_median_full.txt", tables + component + "_0.5IQR_full.txt"};
+        String[] t = {tables + component + "_median_full.txt", scaleTable(tables + component)};
         if (!new File(t[0]).exists() || !new File(t[1]).exists()) {
             System.out.println("ERROR: The paths to the null files for the " + component + " criteria are incorrect. " +
                     "Please check that these null files exist in level5.1/\nExiting now...");
@@ -2925,7 +3027,7 @@ public class MAKflow {
     /**
      * @param prm
      * @param component one of CALIBRATED
-     * @param t         the paths of the median and the 0.5IQR
+     * @param t         the paths of the median and the scale
      */
     private static void setNullPaths(Parameters prm, String component, String[] t) {
         switch (component) {
@@ -3173,7 +3275,7 @@ public class MAKflow {
      */
     private String checkSmoothed(String dir) {
         String missing = "", unusable = "";
-        for (String name : InterPolateNulls.averagedTables(nullprefix, criterion)) {
+        for (String name : InterPolateNulls.averagedTables(nullprefix, criterion, scaleWord(dir))) {
             String full = name.substring(0, name.length() - "raw.txt".length()) + "full.txt";
             File f = new File(dir + full);
             if (!f.exists())
@@ -3184,6 +3286,23 @@ public class MAKflow {
         String wrong = (missing.length() == 0 ? "" : "; does not hold " + missing) +
                 (unusable.length() == 0 ? "" : "; holds as an empty file, or as something that is not a file, " + unusable);
         return wrong.length() == 0 ? null : wrong.substring(2);
+    }
+
+    /**
+     * The word in the names of the averaged scale tables of this run. InterPolateNulls keeps the word
+     * of the null tasks: 0.5IQR for old ones. With both words in the directory it is halfIQR, and
+     * checkAveraged names the other tables as not of this run.
+     *
+     * @param dir ends in a slash
+     * @return
+     */
+    private String scaleWord(String dir) {
+        boolean half = false, full = false;
+        for (String name : InterPolateNulls.averagedTables(nullprefix, criterion, NullScale.HALF))
+            half |= name.endsWith("_" + NullScale.HALF + "_raw.txt") && new File(dir + name).exists();
+        for (String name : InterPolateNulls.averagedTables(nullprefix, criterion, NullScale.FULL))
+            full |= name.endsWith("_" + NullScale.FULL + "_raw.txt") && new File(dir + name).exists();
+        return full && !half ? NullScale.FULL : NullScale.HALF;
     }
 
     /**
@@ -3198,7 +3317,7 @@ public class MAKflow {
         String[] taken = smoothedNames(dir);
         if (taken == null)
             return "cannot be listed";
-        ArrayList<String> needed = InterPolateNulls.averagedTables(nullprefix, criterion);
+        ArrayList<String> needed = InterPolateNulls.averagedTables(nullprefix, criterion, scaleWord(dir));
         String missing = "", unusable = "", others = "";
         for (String name : needed) {
             File f = new File(dir + name);

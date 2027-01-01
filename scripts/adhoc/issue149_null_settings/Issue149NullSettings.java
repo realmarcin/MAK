@@ -237,18 +237,47 @@ public class Issue149NullSettings {
     }
 
     /* The same run with the reference jar leaves the same files, byte for byte: the tables, the
-       values file and the ranking files. The report is not compared here. */
+       values file and the ranking files. Only the scale tables differ since issue 40: they are named
+       halfIQR and hold half of what the reference jar writes. The report is not compared here. */
     static void asReference(final Run r, String crits, String... more) throws Exception {
         compared(r, makeNull(referenceJar, r.label + "-reference", crits, more));
     }
 
     static void compared(final Run r, final Run ref) throws Exception {
-        check(r.label, "the tables, the values file and the ranking file are, byte for byte, those of the reference jar", () -> {
+        check(r.label, "the tables, the values file and the ranking file are, byte for byte, those of the reference jar, and each value of a scale table is half of the one there", () -> {
             if (!ref.ok() || !r.ok()) return "the reference run: " + ref.ending() + "; this run: " + r.ending();
-            if (ref.outputs().isEmpty() || !ref.outputs().equals(r.outputs())) return r.outputs() + " against " + ref.outputs();
-            for (String f : ref.outputs()) if (!Arrays.equals(Files.readAllBytes(new File(ref.dir, f).toPath()), Files.readAllBytes(new File(r.dir, f).toPath()))) return f + " differs";
+            List<String> want = new ArrayList<String>();
+            for (String f : ref.outputs()) want.add(f.replace("_0.5IQR_", "_halfIQR_"));
+            java.util.Collections.sort(want);
+            List<String> got = new ArrayList<String>(r.outputs());
+            java.util.Collections.sort(got);
+            if (want.isEmpty() || !want.equals(got)) return got + " against " + want;
+            for (String f : ref.outputs()) {
+                File a = new File(ref.dir, f), b = new File(r.dir, f.replace("_0.5IQR_", "_halfIQR_"));
+                if (f.contains("_0.5IQR_")) {
+                    String wrong = halves(read(a), read(b));
+                    if (wrong != null) return b.getName() + ": " + wrong;
+                } else if (!Arrays.equals(Files.readAllBytes(a.toPath()), Files.readAllBytes(b.toPath()))) return f + " differs";
+            }
             return null;
         });
+    }
+
+    /* null when every value of the second table is half of the one in the first, else the first that is not. The
+       first line holds the gene sizes, and in a table over both sizes, whose lines are as long as the first one, the
+       first cell of each other line is the experiment size: those are the same. */
+    static String halves(String full, String half) {
+        String[] a = full.split("\n"), b = half.split("\n");
+        if (a.length != b.length) return b.length + " lines, not " + a.length;
+        for (int i = 0; i < a.length; i++) {
+            String[] x = a[i].split("\t", -1), y = b[i].split("\t", -1);
+            if (x.length != y.length) return "line " + (i + 1) + " has " + y.length + " cells, not " + x.length;
+            for (int j = 0; j < x.length; j++)
+                if (i == 0 || j == 0 && x.length == a[0].split("\t", -1).length) {
+                    if (!x[j].equals(y[j])) return "the size " + y[j] + ", not " + x[j];
+                } else if (Double.compare(Double.parseDouble(x[j]) / 2, Double.parseDouble(y[j])) != 0) return y[j] + " is not half of " + x[j];
+        }
+        return null;
     }
 
     /* the rows of a report: what stands after the line with the column names */
@@ -405,7 +434,7 @@ public class Issue149NullSettings {
     static void sameTables(final Run a, final Run b, final String crit, final String what) {
         check(a.label, what, () -> {
             if (!a.ok() || !b.ok()) return a.ending() + " and " + b.ending();
-            for (String kind : new String[]{"median", "0.5IQR"}) if (!read(tableOf(a, crit, kind)).equals(read(tableOf(b, crit, kind)))) return kind + ": " + read(tableOf(a, crit, kind)) + " against " + read(tableOf(b, crit, kind));
+            for (String kind : new String[]{"median", "halfIQR"}) if (!read(tableOf(a, crit, kind)).equals(read(tableOf(b, crit, kind)))) return kind + ": " + read(tableOf(a, crit, kind)) + " against " + read(tableOf(b, crit, kind));
             return null;
         });
     }
@@ -447,15 +476,15 @@ public class Issue149NullSettings {
         //MSE slot beside the TF score of a label that joins a Binary criterion and MAXTF.
         final Run first = twoSlots(jar, "two-slots-MEAN-first", "10", "MEAN"), later = twoSlots(jar, "two-slots-MEAN-later", "10", "FEMR_MEAN");
         final Run chunkedFirst = twoSlots(jar, "two-slots-MEAN-first-chunked", "10", "MEAN", "-chunked", "T");
-        sameTables(first, later, "MEAN", "the median and the 0.5IQR table of MEAN as the first criterion are, byte for byte, those of MEAN as the second, which has the same blocks");
-        sameTables(chunkedFirst, first, "MEAN", "the median and the 0.5IQR table of the chunked run are, byte for byte, those of the unchunked run");
+        sameTables(first, later, "MEAN", "the median and the halfIQR table of MEAN as the first criterion are, byte for byte, those of MEAN as the second, which has the same blocks");
+        sameTables(chunkedFirst, first, "MEAN", "the median and the halfIQR table of the chunked run are, byte for byte, those of the unchunked run");
         check(first.label, "the ranking file of the unchunked run is, byte for byte, that of the chunked run", () -> ranking(first, "MEAN").equals(ranking(chunkedFirst, "MEAN")) ? null : ranking(first, "MEAN") + " against " + ranking(chunkedFirst, "MEAN"));
         final Run laterChunked = twoSlots(jar, "two-slots-MEAN-later-chunked", "10", "FEMR_MEAN", "-chunked", "T"), laterPlain = makeNull(jar, "one-slot-MEAN-later-chunked", "FEMR_MEAN", "-chunked", "T");
         sameTables(laterChunked, laterPlain, "MEAN", "chunked and second, the TF slot does not enter MEAN: its two tables are those of the run with the real methods file");
         final Run plain = makeNull(jar, "one-slot-MEAN-first", "MEAN");
         sameTables(first, plain, "MEAN", "unchunked and first, the TF slot does not enter MEAN: its two tables are those of the run with the real methods file");
         final Run binary = twoSlots(jar, "two-slots-BinaryRMAXTF", "2", "BinaryRMAXTF"), binaryChunked = twoSlots(jar, "two-slots-BinaryRMAXTF-chunked", "2", "BinaryRMAXTF", "-chunked", "T");
-        sameTables(binaryChunked, binary, "BinaryR", "the median and the 0.5IQR table of the joined label are, byte for byte, those of the unchunked run");
+        sameTables(binaryChunked, binary, "BinaryR", "the median and the halfIQR table of the joined label are, byte for byte, those of the unchunked run");
 
         //nothing that finishes today changes: the criteria whose mask or weighting is now another
         for (String crits : new String[]{"MEAN", "MEDRMEAN", "MEDCMEAN", "Binary", "BinaryR", "BinaryC", "BinaryRMAXTF", "MEAN_MEDRMEAN_MEDCMEAN_MSER_FEMR", "MAXTF_MEAN", SCORED_IN_R + "_MAXTF_feat"}) {
@@ -581,6 +610,29 @@ public class Issue149NullSettings {
         return child(d.getName(), d, cmd, null, new File(d, out + ".log"), new File(d, out + ".err"));
     }
 
+    /* The reference jar averages the same tables. It knows a scale table only by its name of before
+       issue 40, so it is given a copy of the directory with that name in the place of halfIQR, and
+       its averages get the name halfIQR again. No value is changed. */
+    static Run averageAsBefore(File d, String... more) throws Exception {
+        boolean renamed = false;
+        for (String s : new String[]{"", "_out"}) {
+            File from = new File(d, "nulls" + s), to = new File(d, "nulls-as-before" + s);
+            if (!from.isDirectory()) continue;
+            if (!to.mkdirs()) throw new IllegalStateException("cannot make " + to);
+            for (String n : from.list()) {
+                renamed |= n.contains("_halfIQR_");
+                Files.copy(new File(from, n).toPath(), new File(to, n.replace("_halfIQR_", "_0.5IQR_")).toPath());
+            }
+        }
+        if (!new File(d, "out-reference").mkdirs()) throw new IllegalStateException("cannot make out-reference");
+        List<String> cmd = new ArrayList<String>(Arrays.asList(javaBin, "-cp", referenceJar, "DataMining.InterPolateNulls", "nulls-as-before/", "out-reference/fx_"));
+        cmd.addAll(Arrays.asList(more));
+        Run r = child(d.getName(), d, cmd, null, new File(d, "out-reference.log"), new File(d, "out-reference.err"));
+        if (renamed) for (String n : written(d, "out-reference"))
+            Files.move(new File(d, "out-reference/" + n).toPath(), new File(d, "out-reference/" + n.replace("_0.5IQR_", "_halfIQR_")).toPath());
+        return r;
+    }
+
     static List<String> written(File d, String out) {
         List<String> l = new ArrayList<String>(Arrays.asList(new File(d, out).list()));
         java.util.Collections.sort(l);
@@ -601,7 +653,7 @@ public class Issue149NullSettings {
     /* The directory is averaged, and the files are those of the reference jar. says: lines of
        standard output, each there once. */
     static Run averaged(final File d, final int files, final String... says) throws Exception {
-        final Run r = average(jar, d, "out"), ref = average(referenceJar, d, "out-reference");
+        final Run r = average(jar, d, "out"), ref = averageAsBefore(d);
         System.out.println("RUN " + d.getName() + ": InterPolateNulls, " + r.ending() + ", files " + written(d, "out").size());
         System.out.println(portable("OBSERVED " + d.getName() + ": " + r.ending() + "; reason: " + r.reason()));
         check(d.getName(), "the tasks are averaged: status 0, nothing on standard error, " + files + " files, byte for byte those of the reference jar", () -> {
@@ -679,7 +731,7 @@ public class Issue149NullSettings {
                 "the null tasks of MAXTF, FEAT differ in experiment_sizes: 3,4,5,6 for seed 1 and 3,4,5,7 for seed 2");
         File sizes = tasks("differ-gene-sizes", new String[]{"new", "1", "MSER"}, new String[]{"new", "2", "MSER"}, new String[]{"new", "3", "MSER", "-gmin", "4", "-gmax", "7"});
         refused(sizes, "the null tasks of MSER differ in gene_sizes: 3,4,5,6 for the seeds 1-2 and 4,5,6,7 for seed 3",
-                otherSizes(sizes, "median"), otherSizes(sizes, "0.5IQR"));
+                otherSizes(sizes, "median"), otherSizes(sizes, "halfIQR"));
 
         //another content, for each input file
         Map<String, String> changed = new LinkedHashMap<String, String>();
@@ -740,8 +792,11 @@ public class Issue149NullSettings {
 
         //reports from before
         String mixed = "some redraw reports say how their task was made and some do not: ", tail = ". Null tasks from before MakeNull recorded its settings cannot be averaged with later ones";
-        refused(tasks("mix-with-an-old-report", one, new String[]{"old", "2", three}, third), mixed + "2 do, of the seeds 1, 3, and 1 does not, of seed 2" + tail);
-        refused(tasks("one-seed-with-an-old-and-a-new-report", new String[]{"old", "1", "FEMR"}, new String[]{"new", "1", "MSER"}, new String[]{"old", "2", "FEMR"}, new String[]{"new", "2", "MSER"}),
+        //since issue 40 the tables of the two jars are of two kinds as well, which is said first
+        File mix = tasks("mix-with-an-old-report", one, new String[]{"old", "2", three}, third);
+        refused(mix, twoKinds(mix), mixed + "2 do, of the seeds 1, 3, and 1 does not, of seed 2" + tail);
+        File oneSeed = tasks("one-seed-with-an-old-and-a-new-report", new String[]{"old", "1", "FEMR"}, new String[]{"new", "1", "MSER"}, new String[]{"old", "2", "FEMR"}, new String[]{"new", "2", "MSER"});
+        refused(oneSeed, twoKinds(oneSeed),
                 mixed + "2 do, of the seeds 1-2, and 2 do not, of the seeds 1-2" + tail);
         averaged(tasks("old-reports-only", new String[]{"old", "1", three}, new String[]{"old", "2", three}), 6, NOT_COMPARED + "their redraw reports are from before MakeNull recorded them", AGAIN);
         for (String what : new String[]{"no-reports-directory", "empty-reports-directory"}) {
@@ -853,7 +908,7 @@ public class Issue149NullSettings {
                 for (String s : names) if (!s.matches("fxp+_abs000_redraws_7criteria-[0-9a-f]{16}_[12]\\.txt") || s.startsWith(start + "_")) return s;
                 return null;
             });
-            final Run r = average(jar, d, "out", "-prefix", start, "-tasks", "2"), ref = average(referenceJar, d, "out-reference", "-prefix", start, "-tasks", "2");
+            final Run r = average(jar, d, "out", "-prefix", start, "-tasks", "2"), ref = averageAsBefore(d, "-prefix", start, "-tasks", "2");
             System.out.println(portable("OBSERVED " + d.getName() + ": " + r.ending() + "; reason: " + r.reason()));
             if (second.equals("4"))
                 check(d.getName(), "the tasks are averaged: 14 files, those of the reference jar, and the shared settings are said once", () -> {
@@ -865,6 +920,17 @@ public class Issue149NullSettings {
                 check(d.getName(), "the tasks are refused: status 2, nothing written, and the samples for a cell are what differs", () ->
                         r.exit == 2 && written(d, "out").isEmpty() && ("" + r.reason()).startsWith("1 thing is wrong ") && r.reason().endsWith(" differ in samples_per_cell: 4 for seed 1 and 5 for seed 2") ? null : r.ending() + ", " + r.reason());
         }
+    }
+
+    /* what is said of a directory with scale tables named 0.5IQR and others named halfIQR */
+    static String twoKinds(File d) {
+        List<String> full = new ArrayList<String>(), half = new ArrayList<String>();
+        String[] names = new File(d, "nulls").list();
+        Arrays.sort(names);
+        for (String n : names) if (n.contains("_0.5IQR_")) full.add(n);
+        else if (n.contains("_halfIQR_")) half.add(n);
+        return "there are scale tables of two kinds, which are never averaged together: those named 0.5IQR, which hold the full interquartile range: " + full
+                + " and those named halfIQR, which hold half of it: " + half;
     }
 
     static String otherSizes(File d, String kind) {

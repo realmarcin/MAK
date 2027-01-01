@@ -175,7 +175,11 @@ public class MakeNull extends Program {
 
     /*The number of the form of the tables, which the redraw report records and InterPolateNulls
     compares. It is raised by one when what a table holds changes: its layout, or the rule of
-    a score. Tables of two forms are never averaged together.*/
+    a score. Tables of two forms are never averaged together.
+    It was not raised when the scale tables went from the full interquartile range to half of it
+    (issue 40), because old null tasks can still be averaged with each other. Which of the two a
+    scale table holds is told by the word in its file name, 0.5IQR or halfIQR (NullScale), and
+    InterPolateNulls keeps the two apart by that word.*/
     final static int TABLE_FORM = 1;
     /*The names of the settings in the redraw report. The digest of an input file has the name
     INPUT_DIGEST and the option after it.*/
@@ -677,7 +681,7 @@ public class MakeNull extends Program {
      * EXPR_MSER_MEDIAN; it does not look at the ending. A temporary file that kept the name of
      * its table, left behind by a run that was killed, would be added into the table and
      * counted as one more seed. A name of hexadecimal digits and .part holds no label, no
-     * "median" and no "0.5IQR", in any case of the letters. It is the same for one run every
+     * "median", no "halfIQR" and no "0.5IQR", in any case of the letters. It is the same for one run every
      * time, so what a killed run left is replaced when the run is made again, and it fits
      * wherever a file name of 37 bytes fits.
      *
@@ -714,7 +718,7 @@ public class MakeNull extends Program {
 
     /**
      * @param label   criterion
-     * @param kind    median, 0.5IQR, mean or sd
+     * @param kind    median, halfIQR, mean or sd
      * @param special true for the tables of a special criterion, whose names carry no abs
      *                setting
      * @return the path of a table
@@ -749,7 +753,7 @@ public class MakeNull extends Program {
      * by. Refusing here costs no computed table, and no run ends with some of its files.
      */
     private void checkOutputNames() {
-        String[] kinds = {"median", "0.5IQR", "mean", "sd"};
+        String[] kinds = {"median", NullScale.HALF, "mean", "sd"};
         for (int i = 0; i < SELECT_CRIT_LABELS.length; i++) {
             if (isPassedBy(i))
                 continue;
@@ -932,7 +936,7 @@ public class MakeNull extends Program {
             double[][] retmean = new double[rows][genesteps_ind.length];
             double[][] retsd = new double[rows][genesteps_ind.length];
             double[][] retmedian = new double[rows][genesteps_ind.length];
-            double[][] retIQR = new double[rows][genesteps_ind.length];
+            double[][] rethalfIQR = new double[rows][genesteps_ind.length];
 
             for (int gcount = 0; gcount < genesteps_ind.length; gcount++) {
                 int j = genesteps_ind[gcount];
@@ -949,7 +953,7 @@ public class MakeNull extends Program {
                     atCell(j, i);
                     assignVals(vals);
                     retmedian[ecount - firstExp][gcount] = summaryValue("median(vals)");
-                    retIQR[ecount - firstExp][gcount] = summaryValue("IQR(vals)");
+                    rethalfIQR[ecount - firstExp][gcount] = scaleValue();
                     //the count the unchunked path divides by: the samples of a cell
                     double mean = finiteSummary("mean", stat.avgABSOverSamp(vals, num_samples));
                     retmean[ecount - firstExp][gcount] = mean;
@@ -962,17 +966,17 @@ public class MakeNull extends Program {
             ArrayList one = new ArrayList();
             if (special) {
                 two.add(retmedian[0]);
-                two.add(retIQR[0]);
+                two.add(rethalfIQR[0]);
                 one.add(retmean[0]);
                 one.add(retsd[0]);
-                outputSpecial(two, "median", "0.5IQR");
+                outputSpecial(two, "median", NullScale.HALF);
                 outputSpecial(one, "mean", "sd");
             } else {
                 two.add(retmedian);
-                two.add(retIQR);
+                two.add(rethalfIQR);
                 one.add(retmean);
                 one.add(retsd);
-                output(two, "median", "0.5IQR");
+                output(two, "median", NullScale.HALF);
                 output(one, "mean", "sd");
             }
         }
@@ -1426,9 +1430,9 @@ public class MakeNull extends Program {
         //a criterion with no value for any cell cannot have its tables: the run ends
         ArrayList retexp1 = meanAndSDExpCrit(true);
         if (retexp1 != null)
-            output(retexp1, "median", "0.5IQR");
+            output(retexp1, "median", NullScale.HALF);
         else
-            throw noValues("median and 0.5IQR");
+            throw noValues("median and " + NullScale.HALF);
 
         ArrayList retexp2 = meanAndSDExpCrit(false);
         if (retexp2 != null)
@@ -1454,9 +1458,9 @@ public class MakeNull extends Program {
     private void doSummaryStatSpecial() {
         ArrayList retexp1 = meanAndSDExpCritSpecial(true);
         if (retexp1 != null)
-            outputSpecial(retexp1, "median", "0.5IQR");
+            outputSpecial(retexp1, "median", NullScale.HALF);
         else
-            throw noValues("median and 0.5IQR");
+            throw noValues("median and " + NullScale.HALF);
 
         ArrayList retexp2 = meanAndSDExpCritSpecial(false);
         if (retexp2 != null)
@@ -2235,6 +2239,17 @@ public class MakeNull extends Program {
     }
 
     /**
+     * The scale of a table cell: half the interquartile range of its values, which is the scale of
+     * the Cauchy distribution that has it. It is halved here and nowhere else, and the tables have
+     * halfIQR in their names.
+     *
+     * @return
+     */
+    private double scaleValue() {
+        return summaryValue("IQR(vals)") / 2;
+    }
+
+    /**
      * A mean or a standard deviation computed here for a table cell. An undefined one ends
      * the run, as an undefined median or IQR does.
      *
@@ -2582,7 +2597,7 @@ public class MakeNull extends Program {
                         //a failed assign or summary ends the run: nothing stands in for a table value
                         assignVals(vals);
                         mean[j][i] = summaryValue("median(vals)");
-                        sd[j][i] = summaryValue("IQR(vals)");
+                        sd[j][i] = scaleValue();
                     }
                     if (debug)
                         System.out.println("meanAndSDExpCrit median exp " + i + "\tgene " + j + "\t" + mean[j][i] + "\tsd " + sd[j][i]);
@@ -2688,7 +2703,7 @@ public class MakeNull extends Program {
                     //a failed assign or summary ends the run: nothing stands in for a table value
                     assignVals(vals);
                     mean[i] = summaryValue("median(vals)");
-                    sd[i] = summaryValue("IQR(vals)");
+                    sd[i] = scaleValue();
                 }
                 if (debug)
                     System.out.println("meanAndSDExpCritSpecial median gene " + i + "\t" + mean[i] + "\tsd " + sd[i]);

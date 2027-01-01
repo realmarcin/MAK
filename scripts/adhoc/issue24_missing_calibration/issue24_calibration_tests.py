@@ -118,6 +118,11 @@ def number(label):
     return LABELS.index(label) + 1
 
 
+def named(directory, key):
+    """The file of a path of the parameter file. A scale table has halfIQR in its name: its values are used as they are (issue 40)."""
+    return os.path.join(directory, ('halfIQR_' if key.startswith('SD') else '') + key + '.txt')
+
+
 def table(path, start, step, cells=None, genes=9, experiments=7, first=(2, 2)):
     """A made-up table: a line for each number of experiments, a column for each number of genes.
     cells replaces single cells, by (genes, experiments)."""
@@ -156,7 +161,7 @@ def tables(directory, names, cells=None):
     for n in names:
         k = sorted(C).index(n)
         for which, (key, start, step) in enumerate(((C[n][2], 0.30 + 0.01 * k, 0.003), (C[n][3], 0.10 + 0.005 * k, 0.002))):
-            paths[key] = table(os.path.join(directory, key + '.txt'), start, step, (cells or {}).get((n, which)))
+            paths[key] = table(named(directory, key), start, step, (cells or {}).get((n, which)))
     return paths
 
 
@@ -277,7 +282,7 @@ def joined():
     q = probe('two-blocks', 'ref', 'MSEC', hole, [B43, B53])
     print('OBSERVED master, the same two blocks: %s; the second block: calibrated %s, raw %s' % ((seen(q),) + tuple(numbers(q.scores[1][k])[1] for k in (1, 2)) if len(q.scores) == 2 else (seen(q), None, None)))
     small = (('IMIN = 2 ', 'IMIN = 4 '),)
-    low = lambda d: {k: table(os.path.join(d, k + '.txt'), a, 0.002, first=(4, 2), genes=7) for k, a in (('MEANMSEC_PATH', 0.4), ('SDMSEC_PATH', 0.1))}
+    low = lambda d: {k: table(named(d, k), a, 0.002, first=(4, 2), genes=7) for k, a in (('MEANMSEC_PATH', 0.4), ('SDMSEC_PATH', 0.1))}
     r = probe('small', 'new', 'MSEC', low, ['1,2,3/1,2,3,5'], edits=small)
     check(r.status == 1 and not r.scores and 'no calibration for MSEC in the criterion MSEC at 3 genes and 4 experiments: ' in r.failure and 'covers 4 to 10 genes' in r.failure,
           'a block below the smallest size has no cell and is not scored', seen(r))
@@ -414,6 +419,8 @@ PREFIX = 'expr_main_nulls_abs000_g3_6_e3_6_n4_'
 
 
 def workspace(i, side, label, template, drop=()):
+    # MAKflow of master knows a scale table only by its name of before issue 40; the values are the same
+    scale = 'halfIQR' if side == 'new' else '0.5IQR'
     d = os.path.join(WORK, 'flow', '%s-%s' % (side, i))
     for s in ('level1.1', 'level5.1', 'level6.0', 'level6.1', 'level14.1'):
         os.makedirs(os.path.join(d, s))
@@ -423,8 +430,8 @@ def workspace(i, side, label, template, drop=()):
         os.link(os.path.join(FIX, f), os.path.join(d, 'level1.1', f))
     for n in NAMES:
         if n not in drop:
-            for t in ('median', '0.5IQR'):
-                os.link(os.path.join(WORK, t + '.txt'), os.path.join(d, 'level5.1', PREFIX + n + '_' + t + '_full.txt'))
+            for t, name in (('median', 'median'), ('halfIQR', scale)):
+                os.link(os.path.join(WORK, t + '.txt'), os.path.join(d, 'level5.1', PREFIX + n + '_' + name + '_full.txt'))
     for f in ('level6.1/expr_main_STARTS_abs0_I10_100_J10_50_RC.txt', 'level14.1/refinement_input.txt'):
         shutil.copy(os.path.join(F56, 'blocks_two.txt'), os.path.join(d, f))
     write(os.path.join(d, 'template.txt'), template)
@@ -476,7 +483,7 @@ def expected(label):
         base = {'INTERNONULL': 'INTER', 'FEATNONULL': 'FEAT'}.get(w, w)  # their tables go with the data file, as before
         keys = C[base][2:4] if base in C else BINARY.get(base) or {'MAXTF': ('MEANTF_PATH', 'SDTF_PATH'), 'FEAT': ('MEANFEAT_PATH', 'SDFEAT_PATH'), 'INTER': ('MEANINTERACT_PATH', 'SDINTERACT_PATH')}.get(base)
         if keys:
-            want[keys[0]], want[keys[1]] = base + '_median', base + '_0.5IQR'
+            want[keys[0]], want[keys[1]] = base + '_median', base + '_halfIQR'
     return want
 
 
@@ -496,7 +503,7 @@ def makflow():
     check(not wrong, 'all 232 labels: every calibrated component has the table of its own name, and no path of the template is left', '%d, first %s' % (len(wrong), wrong[:2]))
 
     r = flow('spearman-alone', 'new', 'SPEARMAN', full, ('SPEARMANC',))
-    want = {'MEANSPEAR_PATH': 'SPEARMAN_median', 'SDSPEAR_PATH': 'SPEARMAN_0.5IQR'}
+    want = {'MEANSPEAR_PATH': 'SPEARMAN_median', 'SDSPEAR_PATH': 'SPEARMAN_halfIQR'}
     check(r[7][0] == r[15][0] == 0 and r[7][3] == r[15][3] == want, 'SPEARMAN without tables of SPEARMANC: both levels take the tables of SPEARMAN', r)
     r = done[number('SPEARMAN') - 1]
     check(r[7][3] == r[15][3] == want, 'SPEARMAN with tables of SPEARMANC beside it: the same', r)
@@ -506,7 +513,7 @@ def makflow():
         check(all(r[k][0] == 1 and r[k][4] is None and any(text in e for e in r[k][1]) for k in (7, 15)), l + ' without the tables of %s: both levels end with status 1 and name it' % n, r)
 
     # USE_MEAN: the levels before make no table of the mean for these criteria, so the template names its own
-    own = {k: os.path.join(WORK, t + '.txt') for k, t in (('MEANMEAN_PATH', 'median'), ('SDMEAN_PATH', '0.5IQR'), ('MEANRMEAN_PATH', 'median'), ('SDRMEAN_PATH', '0.5IQR'), ('MEANCMEAN_PATH', 'median'), ('SDCMEAN_PATH', '0.5IQR'))}
+    own = {k: os.path.join(WORK, t + '.txt') for k, t in (('MEANMEAN_PATH', 'median'), ('SDMEAN_PATH', 'halfIQR'), ('MEANRMEAN_PATH', 'median'), ('SDRMEAN_PATH', 'halfIQR'), ('MEANCMEAN_PATH', 'median'), ('SDCMEAN_PATH', 'halfIQR'))}
     with_mean = full.replace('\nUSE_MEAN = false ', '\nUSE_MEAN = true ')
     for k, v in own.items():
         with_mean = with_mean.replace('\n%s = old_%s.txt #' % (k, k), '\n%s = %s #' % (k, v))
@@ -526,7 +533,7 @@ def makflow():
     r = flow('empty-path', 'new', 'MSEC_KENDALLC_FEMC', plain)
     check(r[15][0] == 0 and r[15][3] == expected('MSEC_KENDALLC_FEMC'), 'level 15 with a template that leaves paths empty ends with status 0 and writes its parameter file', r[15])
     r = done[number('BinaryC') - 1]
-    check(r[7][3].get('SDBINARYC_PATH') == r[15][3].get('SDBINARYC_PATH') == 'BINARYC_0.5IQR', 'the scale path of BINARYC is written under the name that is read', r)
+    check(r[7][3].get('SDBINARYC_PATH') == r[15][3].get('SDBINARYC_PATH') == 'BINARYC_halfIQR', 'the scale path of BINARYC is written under the name that is read', r)
 
     print('== 8. From MAKflow to the miner ==')
     for l in ('MSEC_KENDALLC_FEMC', 'SPEARMAN', 'SPEARMAN_nonull', 'SPEARMANC_nonull', 'SPEARMANR_nonull', 'MADR', 'MEDRMEAN', 'MEDCMEAN', 'Binary'):
@@ -555,7 +562,7 @@ def keys_of(word):
 
 def columns(directory, word, cells=None):
     """Good tables with one column, a line for each number of genes from 2 to 10; cells: {(0 or 1, genes): text}"""
-    return {key: write(os.path.join(directory, key + '.txt'), ''.join((cells or {}).get((which, g), '%.4f' % (start + step * g)) + '\n' for g in range(2, 11)))
+    return {key: write(named(directory, key), ''.join((cells or {}).get((which, g), '%.4f' % (start + step * g)) + '\n' for g in range(2, 11)))
             for which, (key, start, step) in enumerate(zip(keys_of(word), (0.40, 0.10), (0.01, 0.004)))}
 
 
@@ -712,7 +719,7 @@ def main():
     global LABELS
     r = java(fresh('names'), JARS['new'][0], ['Issue24Labels'])
     LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
-    for t, a in (('median', 0.4), ('0.5IQR', 0.1)):
+    for t, a in (('median', 0.4), ('halfIQR', 0.1)):
         table(os.path.join(WORK, t + '.txt'), a, 0.01, genes=4, experiments=4)
     components()
     joined()

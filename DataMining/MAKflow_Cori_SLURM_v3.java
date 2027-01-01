@@ -458,6 +458,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 System.exit(1);
             }
 
+            MAKflow.checkOneKind("", localpath + input);
             String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix + " &> " + output + "InterPolateNulls.out";
             String interpolate_shell = "runInterpolate.sh";
 
@@ -489,6 +490,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 System.exit(1);
             }
 
+            MAKflow.checkOneKind(nullprefix, localpath + input, localpath + output);
             String Rsmooth_script = "library(\"fields\")\n";
             System.out.println(R_path);
             Rsmooth_script += "set.seed(" + MINER_STATIC.RANDOM_SEEDS[0] + ")\n";
@@ -745,7 +747,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Transcription Factor Criterion Data/Null Locations
                 if (TF_file != null) {
                     prm.MEANTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_median_full.txt";
-                    prm.SDTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_0.5IQR_full.txt";
+                    prm.SDTF_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MAXTF");
                     if (!doesFileExist(prm.MEANTF_PATH) || !doesFileExist(prm.SDTF_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MAXTF criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -756,7 +758,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Features Criterion Data/Null Locations
                 if (feat_file != null) {
                     prm.MEANFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_median_full.txt";
-                    prm.SDFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_0.5IQR_full.txt";
+                    prm.SDFEAT_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEAT");
                     if (!doesFileExist(prm.MEANFEAT_PATH) || !doesFileExist(prm.SDFEAT_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the feat criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -767,7 +769,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Protein-Protein Interaction Criterion Data/Null Locations
                 if (inter_file != null) {
                     prm.MEANINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_median_full.txt";
-                    prm.SDINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_0.5IQR_full.txt";
+                    prm.SDINTERACT_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "INTER");
                     prm.INTERACT_DATA_PATH = inter_file;
                     if (!doesFileExist(prm.MEANINTERACT_PATH) || !doesFileExist(prm.SDINTERACT_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the inter criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
@@ -778,7 +780,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Expression Criterion
                 if (criterion.contains("FEM") && !criterion.contains("FEMC") && !criterion.contains("FEMR")) {
                     prm.MEANFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_median_full.txt";
-                    prm.SDFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_0.5IQR_full.txt";
+                    prm.SDFEM_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEM");
                     if (!doesFileExist(prm.MEANFEM_PATH) || !doesFileExist(prm.SDFEM_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEM criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -786,7 +788,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("FEMC")) {
                     prm.MEANFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_median_full.txt";
-                    prm.SDFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_0.5IQR_full.txt";
+                    prm.SDFEMC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEMC");
                     if (!doesFileExist(prm.MEANFEMC_PATH) || !doesFileExist(prm.SDFEMC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEMC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -794,7 +796,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("FEMR")) {
                     prm.MEANFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_median_full.txt";
-                    prm.SDFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_0.5IQR_full.txt";
+                    prm.SDFEMR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEMR");
                     if (!doesFileExist(prm.MEANFEMR_PATH) || !doesFileExist(prm.SDFEMR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEMR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -802,7 +804,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSE") && !criterion.contains("MSEC") && !criterion.contains("MSER")) {
                     prm.MEANMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_median_full.txt";
-                    prm.SDMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_0.5IQR_full.txt";
+                    prm.SDMSE_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSE");
                     if (!doesFileExist(prm.MEANMSE_PATH) || !doesFileExist(prm.SDMSE_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSE criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -810,7 +812,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSEC")) {
                     prm.MEANMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_median_full.txt";
-                    prm.SDMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_0.5IQR_full.txt";
+                    prm.SDMSEC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSEC");
                     if (!doesFileExist(prm.MEANMSEC_PATH) || !doesFileExist(prm.SDMSEC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSEC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -818,7 +820,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSER")) {
                     prm.MEANMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_median_full.txt";
-                    prm.SDMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_0.5IQR_full.txt";
+                    prm.SDMSER_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSER");
                     if (!doesFileExist(prm.MEANMSER_PATH) || !doesFileExist(prm.SDMSER_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSER criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -826,7 +828,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALL") && !criterion.contains("KENDALLC") && !criterion.contains("KENDALLR")) {
                     prm.MEANKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_median_full.txt";
-                    prm.SDKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_0.5IQR_full.txt";
+                    prm.SDKEND_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALL");
                     if (!doesFileExist(prm.MEANKEND_PATH) || !doesFileExist(prm.SDKEND_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALL criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -834,7 +836,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALLR")) {
                     prm.MEANKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_median_full.txt";
-                    prm.SDKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_0.5IQR_full.txt";
+                    prm.SDKENDR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALLR");
                     if (!doesFileExist(prm.MEANKENDR_PATH) || !doesFileExist(prm.SDKENDR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALLR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -842,7 +844,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALLC")) {
                     prm.MEANKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_median_full.txt";
-                    prm.SDKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_0.5IQR_full.txt";
+                    prm.SDKENDC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALLC");
                     if (!doesFileExist(prm.MEANKENDC_PATH) || !doesFileExist(prm.SDKENDC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALLC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -850,7 +852,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARY") && !criterion.contains("BINARYC") && !criterion.contains("BINARYR")) {
                     prm.MEANBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_median_full.txt";
-                    prm.SDBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_0.5IQR_full.txt";
+                    prm.SDBINARY_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARY");
                     if (!doesFileExist(prm.MEANBINARY_PATH) || !doesFileExist(prm.SDBINARY_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARY criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -858,7 +860,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARYR")) {
                     prm.MEANBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_median_full.txt";
-                    prm.SDBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_0.5IQR_full.txt";
+                    prm.SDBINARYR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARYR");
                     if (!doesFileExist(prm.MEANBINARYR_PATH) || !doesFileExist(prm.SDBINARYR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARYR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -866,7 +868,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARYC")) {
                     prm.MEANBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_median_full.txt";
-                    prm.SDBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_0.5IQR_full.txt";
+                    prm.SDBINARYC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARYC");
                     if (!doesFileExist(prm.MEANBINARYC_PATH) || !doesFileExist(prm.SDBINARYC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARYC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -874,7 +876,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.equalsIgnoreCase("MEAN")) {
                     prm.MEANMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_median_full.txt";
-                    prm.SDMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_0.5IQR_full.txt";
+                    prm.SDMEAN_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MEAN");
                     if (!doesFileExist(prm.MEANMEAN_PATH) || !doesFileExist(prm.SDMEAN_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MEAN criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1498,7 +1500,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Transcription Factor Criterion Data/Null Locations
                 if (TF_file != null) {
                     prm.MEANTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_median_full.txt";
-                    prm.SDTF_PATH = localpath + "level5.1/" + nullprefix + "MAXTF_0.5IQR_full.txt";
+                    prm.SDTF_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MAXTF");
                     if (!doesFileExist(prm.MEANTF_PATH) || !doesFileExist(prm.SDTF_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MAXTF criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1509,7 +1511,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Features Criterion Data/Null Locations
                 if (feat_file != null) {
                     prm.MEANFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_median_full.txt";
-                    prm.SDFEAT_PATH = localpath + "level5.1/" + nullprefix + "FEAT_0.5IQR_full.txt";
+                    prm.SDFEAT_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEAT");
                     if (!doesFileExist(prm.MEANFEAT_PATH) || !doesFileExist(prm.SDFEAT_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the feat criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1520,7 +1522,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Protein-Protein Interaction Criterion Data/Null Locations
                 if (inter_file != null) {
                     prm.MEANINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_median_full.txt";
-                    prm.SDINTERACT_PATH = localpath + "level5.1/" + nullprefix + "INTER_0.5IQR_full.txt";
+                    prm.SDINTERACT_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "INTER");
                     prm.INTERACT_DATA_PATH = inter_file;
                     if (!doesFileExist(prm.MEANINTERACT_PATH) || !doesFileExist(prm.SDINTERACT_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the inter criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
@@ -1531,7 +1533,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // Specify Expression Criterion
                 if (criterion.contains("FEM") && !criterion.contains("FEMC") && !criterion.contains("FEMR")) {
                     prm.MEANFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_median_full.txt";
-                    prm.SDFEM_PATH = localpath + "level5.1/" + nullprefix + "FEM_0.5IQR_full.txt";
+                    prm.SDFEM_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEM");
                     if (!doesFileExist(prm.MEANFEM_PATH) || !doesFileExist(prm.SDFEM_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEM criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1539,7 +1541,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("FEMC")) {
                     prm.MEANFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_median_full.txt";
-                    prm.SDFEMC_PATH = localpath + "level5.1/" + nullprefix + "FEMC_0.5IQR_full.txt";
+                    prm.SDFEMC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEMC");
                     if (!doesFileExist(prm.MEANFEMC_PATH) || !doesFileExist(prm.SDFEMC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEMC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1547,7 +1549,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("FEMR")) {
                     prm.MEANFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_median_full.txt";
-                    prm.SDFEMR_PATH = localpath + "level5.1/" + nullprefix + "FEMR_0.5IQR_full.txt";
+                    prm.SDFEMR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "FEMR");
                     if (!doesFileExist(prm.MEANFEMR_PATH) || !doesFileExist(prm.SDFEMR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the FEMR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1555,7 +1557,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSE") && !criterion.contains("MSEC") && !criterion.contains("MSER")) {
                     prm.MEANMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_median_full.txt";
-                    prm.SDMSE_PATH = localpath + "level5.1/" + nullprefix + "MSE_0.5IQR_full.txt";
+                    prm.SDMSE_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSE");
                     if (!doesFileExist(prm.MEANMSE_PATH) || !doesFileExist(prm.SDMSE_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSE criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1563,7 +1565,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSEC")) {
                     prm.MEANMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_median_full.txt";
-                    prm.SDMSEC_PATH = localpath + "level5.1/" + nullprefix + "MSEC_0.5IQR_full.txt";
+                    prm.SDMSEC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSEC");
                     if (!doesFileExist(prm.MEANMSEC_PATH) || !doesFileExist(prm.SDMSEC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSEC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1571,7 +1573,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("MSER")) {
                     prm.MEANMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_median_full.txt";
-                    prm.SDMSER_PATH = localpath + "level5.1/" + nullprefix + "MSER_0.5IQR_full.txt";
+                    prm.SDMSER_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MSER");
                     if (!doesFileExist(prm.MEANMSER_PATH) || !doesFileExist(prm.SDMSER_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MSER criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1579,7 +1581,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALL") && !criterion.contains("KENDALLC") && !criterion.contains("KENDALLR")) {
                     prm.MEANKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_median_full.txt";
-                    prm.SDKEND_PATH = localpath + "level5.1/" + nullprefix + "KENDALL_0.5IQR_full.txt";
+                    prm.SDKEND_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALL");
                     if (!doesFileExist(prm.MEANKEND_PATH) || !doesFileExist(prm.SDKEND_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALL criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1587,7 +1589,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALLR")) {
                     prm.MEANKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_median_full.txt";
-                    prm.SDKENDR_PATH = localpath + "level5.1/" + nullprefix + "KENDALLR_0.5IQR_full.txt";
+                    prm.SDKENDR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALLR");
                     if (!doesFileExist(prm.MEANKENDR_PATH) || !doesFileExist(prm.SDKENDR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALLR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1595,7 +1597,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("KENDALLC")) {
                     prm.MEANKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_median_full.txt";
-                    prm.SDKENDC_PATH = localpath + "level5.1/" + nullprefix + "KENDALLC_0.5IQR_full.txt";
+                    prm.SDKENDC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "KENDALLC");
                     if (!doesFileExist(prm.MEANKENDC_PATH) || !doesFileExist(prm.SDKENDC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the KENDALLC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1603,7 +1605,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARY") && !criterion.contains("BINARYC") && !criterion.contains("BINARYR")) {
                     prm.MEANBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_median_full.txt";
-                    prm.SDBINARY_PATH = localpath + "level5.1/" + nullprefix + "BINARY_0.5IQR_full.txt";
+                    prm.SDBINARY_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARY");
                     if (!doesFileExist(prm.MEANBINARY_PATH) || !doesFileExist(prm.SDBINARY_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARY criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1611,7 +1613,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARYR")) {
                     prm.MEANBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_median_full.txt";
-                    prm.SDBINARYR_PATH = localpath + "level5.1/" + nullprefix + "BINARYR_0.5IQR_full.txt";
+                    prm.SDBINARYR_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARYR");
                     if (!doesFileExist(prm.MEANBINARYR_PATH) || !doesFileExist(prm.SDBINARYR_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARYR criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1619,7 +1621,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.contains("BINARYC")) {
                     prm.MEANBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_median_full.txt";
-                    prm.SDBINARYC_PATH = localpath + "level5.1/" + nullprefix + "BINARYC_0.5IQR_full.txt";
+                    prm.SDBINARYC_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "BINARYC");
                     if (!doesFileExist(prm.MEANBINARYC_PATH) || !doesFileExist(prm.SDBINARYC_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the BINARYC criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -1627,7 +1629,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 }
                 if (criterion.equalsIgnoreCase("MEAN")) {
                     prm.MEANMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_median_full.txt";
-                    prm.SDMEAN_PATH = localpath + "level5.1/" + nullprefix + "MEAN_0.5IQR_full.txt";
+                    prm.SDMEAN_PATH = MAKflow.scaleTable(localpath + "level5.1/" + nullprefix + "MEAN");
                     if (!doesFileExist(prm.MEANMEAN_PATH) || !doesFileExist(prm.SDMEAN_PATH)) {
                         System.out.println("ERROR: The paths to the null files for the MEAN criteria are incorrect. Please check that these null files exist in level5.1/\nExiting now...");
                         System.exit(1);
@@ -2401,6 +2403,7 @@ public class MAKflow_Cori_SLURM_v3 {
         // TAKE CARE OF NAMING OF NULL FILES, STARTING POINTS FILE.
 
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        MAKflow.checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
 
         // Set local directory path and specify path for RunMiner parameter file example.

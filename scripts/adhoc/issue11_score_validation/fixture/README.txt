@@ -39,7 +39,7 @@ tf_map.txt
     14 genes by 3 transcription factors, values between 0 and 1, in the layout MAK reads for
     TFTARGETMAP_PATH. Used by the two runs with a TF map.
 
-null_table_mean.txt, null_table_sd.txt
+null_table_mean.txt, null_table_halfIQR.txt
     A null table of twelve rows, one value per row: MAK reads the first column, and row k is
     for a block of IMIN + k - 1 genes. The mean values lie between 0.30 and 0.41, the standard
     deviations between 0.05 and 0.072.

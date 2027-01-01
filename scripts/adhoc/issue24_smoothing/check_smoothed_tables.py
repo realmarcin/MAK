@@ -9,7 +9,7 @@ What is compared: a smoothed table and the averaged tables of the same name in t
     directory that holds level4.1 and level5.1, or one directory with both kinds of tables. Two averaged tables
     of one name, such as in level4.1 and in a copy of it beside it, are both named, and both must fit.
     Only the smoothed values at the sizes that have averages are compared. Of the values between them the check
-    knows only whether they are finite and, in a 0.5IQR table, above zero.
+    knows only whether they are finite and, in a scale table (halfIQR or 0.5IQR), above zero.
 How: both fits, over both sizes (Tps) and over one (sreg), are smoothing splines. At the sizes of the averaged
     table the differences between such a fit and the values it was made from add up to zero, also when each is
     multiplied by its size, whatever the noise. So a table can be told to be the fit of its averaged table, or
@@ -25,7 +25,7 @@ Verdicts:
     WRONG FIT        not the fit of its averaged table, moved or not: the second fit, which a fitted value below 0
                      or above 1 started; or one of the two tables is of another run
     UNREADABLE       a smoothed table that is empty, cut off or not a table of numbers
-    SCALE<=0         a smoothed 0.5IQR table with a value at or below zero, which gives no valid score
+    SCALE<=0         a smoothed halfIQR or 0.5IQR table with a value at or below zero, which gives no valid score
     NOT FINITE       a smoothed value that is not a finite number
     -                not compared; the reason follows
 Output: one line for each smoothed table, how often each smoothing log says the second fit was used, a summary.
@@ -33,8 +33,8 @@ Output: one line for each smoothed table, how often each smoothing log says the 
     damaged, but some could not be compared, or there is none."""
 import math, os, re, sys
 
-NAME = re.compile(r'^(.*_(median|0\.5IQR))_(raw|full)\.txt$')
-ONE_ROW = re.compile(r'_(MAXTF|FEAT|INTER)_(median|0\.5IQR)$')
+NAME = re.compile(r'^(.*_(median|halfIQR|0\.5IQR))_(raw|full)\.txt$')
+ONE_ROW = re.compile(r'_(MAXTF|FEAT|INTER)_(median|halfIQR|0\.5IQR)$')
 LIMIT = 0.001
 
 
@@ -165,7 +165,7 @@ def judge(name, path, raws):
     values = [x for r in q for x in r]
     if not all(map(math.isfinite, values)):
         return ['NOT FINITE in %d of %d values' % (sum(not math.isfinite(x) for x in values), len(values))], '-', ''
-    if name.endswith('0.5IQR') and min(values) <= 0:
+    if name.endswith(('halfIQR', '0.5IQR')) and min(values) <= 0:
         found.append('SCALE<=0 in %d of %d values' % (sum(x <= 0 for x in values), len(values)))
     if not raws:
         return found, '-', 'not compared: no averaged table of this name in the same run'
@@ -215,10 +215,10 @@ def main(dirs):
     count = sum(map(len, raw.values()))
     print('%d smoothed tables, %d averaged tables: %d damaged, %d not compared' % (len(full), count, damaged, open_))
     if not full:
-        print('NOTHING TO CHECK: no smoothed table (*_median_full.txt, *_0.5IQR_full.txt) was found')
+        print('NOTHING TO CHECK: no smoothed table (*_median_full.txt, *_halfIQR_full.txt, *_0.5IQR_full.txt) was found')
     elif not count:
-        print('NO AVERAGED TABLE was found, so nothing could be compared; only values that are not finite and 0.5IQR values at or below zero were looked for')
-    print('Compared were the smoothed values at the sizes that have averages; of the values between them only whether they are finite and, in 0.5IQR tables, above zero')
+        print('NO AVERAGED TABLE was found, so nothing could be compared; only values that are not finite and scales at or below zero were looked for')
+    print('Compared were the smoothed values at the sizes that have averages; of the values between them only whether they are finite and, in scale tables, above zero')
     return 1 if damaged else 2 if open_ or not full else 0
 
 

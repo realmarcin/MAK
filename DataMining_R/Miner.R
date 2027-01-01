@@ -2190,11 +2190,11 @@ FindCut <- function(hcout, maxSize) {
 tpsSmoothed <- new.env()
 tpsSmoothed$files <- character(0)
 
-#The criterion of each file whose name is the prefix, a criterion and _median_ or _0.5IQR_ with the
-#ending, and NA for every other file. The prefix holds the data name, so it is compared as text.
+#The criterion of each file whose name is the prefix, a criterion and _median_, _halfIQR_ or _0.5IQR_
+#with the ending, and NA for every other file. The prefix holds the data name, so it is compared as text.
 tpsSmoothCrit <- function(prefix, files, ending) {
   rest <- substring(files, nchar(prefix) + 1)
-  mine <- startsWith(files, prefix) & grepl(paste("^[^_]+_(median|0[.]5IQR)_", ending, "[.]txt$", sep = ""), rest)
+  mine <- startsWith(files, prefix) & grepl(paste("^[^_]+_(median|halfIQR|0[.]5IQR)_", ending, "[.]txt$", sep = ""), rest)
   ifelse(mine, sub("_.*", "", rest), NA)
 }
 
@@ -2204,6 +2204,19 @@ tpsSmoothFiles <- function(prefix, oned) {
   files <- list.files("./")
   crit <- tpsSmoothCrit(prefix, files, "raw")
   files[!is.na(crit) & if (oned) crit %in% c("MAXTF", "FEAT", "INTER") else !crit %in% c("PPI", "MAXTF", "FEAT", "INTER")]
+}
+
+#What is wrong with the averaged tables of this prefix in the working directory when some have halfIQR
+#in their names, which is half the interquartile range, and some 0.5IQR, which is all of it (issue 40).
+#The smoothing keeps the word of a table and changes no value for it, so the two stay apart.
+tpsSmoothMixed <- function(prefix) {
+  files <- list.files("./")
+  files <- files[!is.na(tpsSmoothCrit(prefix, files, "raw"))]
+  full <- grepl("_0[.]5IQR_raw[.]txt$", files)
+  half <- grepl("_halfIQR_raw[.]txt$", files)
+  if (!any(full) || !any(half))
+    return(NULL)
+  paste(files[full | half], ": there are scale tables of two kinds, named halfIQR and 0.5IQR, and only one kind belongs to a run", sep = "")
 }
 
 #Takes the smoothed tables of this prefix in the working directory off the list of this session, and
@@ -2301,6 +2314,7 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
   on.exit(if (!done) tpsSmoothForget(prefix, TRUE))
   problemsOf <- function(tabs) unlist(lapply(tabs, function(tab) tab$problem))
   
+  tpsSmoothStop(tpsSmoothMixed(prefix))
   tabs <- lapply(files, tpsSmoothRead, oned)
   tpsSmoothStop(c(problemsOf(tabs), problemsOf(lapply(others, tpsSmoothRead, !oned))))
   tabs <- lapply(tabs, tpsSmoothPrepare, usePseudo, useLog)
@@ -2323,8 +2337,8 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
     if (!all(is.finite(smoothed))) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(!is.finite(smoothed)), " of its ", length(smoothed), " smoothed values are not finite numbers", sep = "")
     }
-    #the 0.5IQR is the scale of the null distribution: at or below zero it gives no score
-    else if (grepl("_0[.]5IQR_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
+    #the scale of the null distribution, halfIQR or 0.5IQR: at or below zero it gives no score
+    else if (grepl("_(halfIQR|0[.]5IQR)_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
                                   if (tab$shift > 0) "; its averaged table holds a negative value", sep = "")
       if (!useLog && tab$shift == 0)
