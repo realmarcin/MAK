@@ -524,10 +524,15 @@ def makflow():
     # a flow that makes no null tasks, and one without calibration, go on
     nonull = '_'.join(n + 'nonull' for n in THREE)
     jobs = {(c, what): t.POOL.submit(level, 'data-%s-%s' % (c.replace(' ', '-'), what.replace(' ', '-')), 'new', c, ('0.5IQR',), 'ex_0.5IQR_y', *more)
-            for c in CLASSES for what, more in (('start at level 7', (7,)), ('start at level 8', (8,)), ('all nonull', (2, nonull)))}
+            for c in CLASSES for what, more in (('start at level 3', (3,)), ('start at level 7', (7,)), ('start at level 8', (8,)), ('all nonull', (2, nonull)), ('nonull as a word', (2, 'SPEARMAN_nonull')), ('nonull and noninvert', (2, 'MSECnonull_noninvert')))}
     for (c, what), j in jobs.items():
         r = j.result()
-        check(not [e for e in r.errors if 'Please rename the data file ' in e], '%s, data name ex_0.5IQR_y, %s: not refused for its name' % (c, what), str(r.errors))
+        stop = [e for e in r.errors if 'Please rename the data file ' in e]
+        if what == 'start at level 3':
+            # level 3 runs the null tasks that an earlier run has written
+            check(r.status == 1 and len(stop) == 1 and 'LEVEL 3' not in r.out, '%s, data name ex_0.5IQR_y, %s: status 1 before the null tasks are run' % (c, what), seen(r) + str(r.errors))
+            continue
+        check(not stop, '%s, data name ex_0.5IQR_y, %s: not refused for its name' % (c, what), str(r.errors))
         if what == 'start at level 7':
             check(r.status == 0 and r.written.get('SDMSEC_PATH', '').startswith('ex_0.5IQR_y_nulls_') and r.written['SDMSEC_PATH'].endswith('MSEC_0.5IQR_full.txt'), '%s, old tables of such data: the parameter file of level 7 names them' % c, seen(r) + str(r.written) + str(r.errors))
     print('== 12. Null tasks made again in the workspace of an earlier run ==')
@@ -547,6 +552,12 @@ def makflow():
         else:
             made = glob.glob(r.dir + ('/level4.1/*' if l == 4 else '/level5.0/*'))
             check(r.status == 1 and len(two) == 1 and '_halfIQR_' in two[0] and '_0.5IQR_' in two[0] and not made, '%s, %s of both kinds: the flow ends with status 1, names one of each, and nothing is averaged or smoothed' % (c, where), seen(r) + str(r.errors) + str(made))
+    # old tables that were put aside in the same directory, which InterPolateNulls does not read either
+    files = dict(raw('halfIQR'), **{'level2.1/files_of_interest/%s_1_MSEC_0.5IQR_1.txt.bak' % P: '1\n', 'level2.1/files_of_interest/old_0.5IQR_tables/%s_1_MSEC_0.5IQR_1.txt' % P: '1\n'})
+    jobs = {c: t.POOL.submit(level, 'aside-%s' % c.replace(' ', '-'), 'new', c, ('0.5IQR',), 'expr_main', 4, J, files) for c in CLASSES}
+    for c, j in jobs.items():
+        r = j.result()
+        check('LEVEL 4' in r.out and not [e for e in r.errors if 'There are scale tables of two kinds in ' in e], '%s, level 4, old tables as .bak and in a directory of their own: not refused for two kinds' % c, seen(r) + str(r.errors))
     # a word in the name of the data, which the median tables have too, is not that of a table
     for w, other in (('halfIQR', '0.5IQR'), ('0.5IQR', 'halfIQR')):
         data = 'ex_%s_y' % other

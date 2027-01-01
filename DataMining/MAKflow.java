@@ -2932,8 +2932,8 @@ public class MAKflow {
     /**
      * Ends the flow before any null run when the start of the names of the null tables, which begins
      * with the name of the data file, holds halfIQR or 0.5IQR: such a word in its name says which scale
-     * a table holds. The older variants use this too. A flow that makes no null tasks, or whose
-     * criterion is all nonull, goes on.
+     * a table holds. The older variants use this too. A flow that neither makes nor runs null tasks
+     * (levels 2 and 3), or whose criterion is all nonull, goes on.
      *
      * @param nullprefix
      * @param data       the data file
@@ -2943,11 +2943,13 @@ public class MAKflow {
      */
     static void checkTablePrefix(String nullprefix, String data, String criterion, double start, double stop) {
         String word = NullScale.wordIn(nullprefix);
-        if (word == null || start > 2 || stop != 0 && stop < 2)
+        if (word == null || start > 3 || stop != 0 && stop < 2)
             return;
         boolean calibrated = false;
-        for (String component : criterion.split("_"))
-            calibrated |= !component.toLowerCase().contains("nonull");
+        String[] parts = criterion.toLowerCase().split("_");
+        //a nonull component is one word or two, as in setNullPaths; noninvert is no component
+        for (int i = 0; i < parts.length; i++)
+            calibrated |= !parts[i].contains("nonull") && !parts[i].equals("noninvert") && !(i + 1 < parts.length && parts[i + 1].equals("nonull"));
         if (!calibrated)
             return;
         System.out.println("ERROR: The names of the null tables of this run would start with " + nullprefix + ", which holds " + word +
@@ -2973,7 +2975,8 @@ public class MAKflow {
         java.util.Arrays.sort(names);
         String half = null, full = null;
         for (String name : names) {
-            if (!name.startsWith(start))
+            //as in InterPolateNulls, a file without .txt is no table, such as a copy that was put aside
+            if (!name.startsWith(start) || !name.endsWith(".txt"))
                 continue;
             //the word of the table stands before the seed, raw or full at the end: another can belong to the name of the data
             String[] parts = name.split("_");
