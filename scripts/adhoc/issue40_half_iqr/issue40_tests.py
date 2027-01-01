@@ -547,6 +547,14 @@ def makflow():
         else:
             made = glob.glob(r.dir + ('/level4.1/*' if l == 4 else '/level5.0/*'))
             check(r.status == 1 and len(two) == 1 and '_halfIQR_' in two[0] and '_0.5IQR_' in two[0] and not made, '%s, %s of both kinds: the flow ends with status 1, names one of each, and nothing is averaged or smoothed' % (c, where), seen(r) + str(r.errors) + str(made))
+    # a word in the name of the data, which the median tables have too, is not that of a table
+    for w, other in (('halfIQR', '0.5IQR'), ('0.5IQR', 'halfIQR')):
+        data = 'ex_%s_y' % other
+        files = {'level2.1/files_of_interest/%s_%d_MSEC_%s_%d.txt' % (P.replace('expr_main', data), i, x, i): '1\n' for x in ('median', w) for i in (1, 2, 3)}
+        jobs = {c: t.POOL.submit(level, 'data-word-%s-%s' % (c.replace(' ', '-'), w), 'new', c, ('0.5IQR',), data, 4, J, files) for c in CLASSES}
+        for c, j in jobs.items():
+            r = j.result()
+            check('LEVEL 4' in r.out and not [e for e in r.errors if 'There are scale tables of two kinds in ' in e], '%s, level 4, data name %s and only tables named %s: not refused for two kinds' % (c, data, w), seen(r) + str(r.errors))
     # averaged tables of one kind are smoothed under their own name, old ones too
     whole = 'NaN\t3\t4\t5\t6\n' + ''.join('%d\t%s\n' % (x, '\t'.join(repr(0.3 * math.exp(-(x + g) / 5)) for g in range(3, 7))) for x in range(3, 7))
     jobs = {(c, w): t.POOL.submit(level, 'smooth-%s-%s' % (c.replace(' ', '-'), w), 'new', c, (), 'expr_main', 5, J, {'level4.1/%s%s_%s_raw.txt' % (P, n, k): whole for n in THREE for k in ('median', w)})

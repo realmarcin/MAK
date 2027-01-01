@@ -2973,13 +2973,14 @@ public class MAKflow {
         java.util.Arrays.sort(names);
         String half = null, full = null;
         for (String name : names) {
-            //the word of the table is the last one: another can belong to the name of the data
-            int h = name.lastIndexOf("_" + NullScale.HALF + "_"), f = name.lastIndexOf("_" + NullScale.FULL + "_");
-            if (!name.startsWith(start) || h == f)
+            if (!name.startsWith(start))
                 continue;
-            if (h > f)
+            //the word of the table stands before the seed, raw or full at the end: another can belong to the name of the data
+            String[] parts = name.split("_");
+            String word = parts.length < 2 ? "" : parts[parts.length - 2];
+            if (word.equals(NullScale.HALF))
                 half = name;
-            else
+            else if (word.equals(NullScale.FULL))
                 full = name;
         }
         if (half == null || full == null)
