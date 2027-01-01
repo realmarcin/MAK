@@ -329,6 +329,15 @@ def without():
     (m, s), slot = t.pair('MSEC', 4, 3), t.C['MSER'][4]
     check(r.status == 0 and len(r.scores) == 1 and abs(t.numbers(r.scores[0][1])[slot] - 0.5 - math.atan((t.numbers(r.scores[0][2])[slot] - m) / (s / 2)) / math.pi) < 1e-12 and said(r, ['SDMSEC_PATH', 'SDMSER_PATH']),
           'MSECnonull with the preliminary criterion MSER and old scale tables: the preliminary score is calibrated with the table of MSEC, and a line names each of the two', seen(r) + str(r.scores) + str(halved(r)))
+    r = t.probe('calibrated-MSEC-pre-nonull', 'new', 'MSEC', lambda d: scaled(t.tables(d, ['MSEC']), '0.5IQR_%s.txt', 1.0), [t.B43], 'MSECnonull')
+    check(r.status == 0 and said(r, ['SDMSEC_PATH']), 'MSEC with the preliminary criterion MSECnonull and an old scale table: one line names the table', seen(r) + str(halved(r)))
+
+    def loaded(name, side, criterion, paths_of):
+        d = t.fresh(name + '-' + side)
+        return t.java(d, t.JARS[side][0], ['Issue40Probe', 'loaded', t.parameters(d, side, criterion, paths_of(d), None, t.with_data('TF'))])
+    old, new, ref = results(three(loaded, 'loaded-unused', lambda d: dict(t.tables(d, ['MSEC']), **t.columns(d, 'TF')), criterion='MSECnonull'))
+    lines = lambda r: [l for l in r.out.split('\n') if l.startswith('LOADED [[')]
+    check(old.status == 0 and len(lines(old)) == 1 and 'null' not in lines(old)[0] and lines(old) == lines(new) == lines(ref) and not halved(old), 'MSECnonull with old scale tables of MSEC and TF: what is loaded is half of them, as with the new ones and on master with the halves, and no line is written', seen(old) + str(halved(old)) + str([l[:120] for r in (old, new, ref) for l in lines(r)]))
     for full, pre in (('MAXTF', 'MSEC'), ('MSEC', 'MAXTF')):
         r = scoring('column-%s-%s' % (full, pre), 'new', full, lambda d: scaled(dict(t.tables(d, ['MSEC']), **t.columns(d, 'TF')), '0.5IQR_%s.txt', 1.0), [t.B43], 'full', t.with_data('TF'), pre=pre)
         check(r.status == 0 and said(r, ['SDMSEC_PATH', 'SDTF_PATH']), 'the full criterion %s and the preliminary one %s with old scale tables: a line names each of the two' % (full, pre), seen(r) + str(halved(r)))
@@ -350,11 +359,11 @@ SIZES = (('IMIN = 2 ', 'IMIN = 3 '), ('IMAX = 10 ', 'IMAX = 6 '), ('JMIN = 2 ', 
 FLOW = 'MSEC_KENDALLC_FEMC_feat'
 
 
-def average(d, side, prefix, tasks='3', nulls='nulls', out='avg', properties=()):
+def average(d, side, prefix, tasks='3', nulls='nulls', out='avg', properties=(), more=()):
     os.makedirs(os.path.join(d, out))
     logs = os.path.join(d, 'logs-' + out)
     os.makedirs(logs)
-    a = [t.JAVA, *properties, '-cp', t.JARS[side][0], 'DataMining.InterPolateNulls', nulls + '/', out + '/' + prefix + '_', '-prefix', prefix, '-tasks', tasks]
+    a = [t.JAVA, *properties, '-cp', t.JARS[side][0], 'DataMining.InterPolateNulls', nulls + '/', out + '/' + prefix + '_', '-prefix', prefix, *(['-tasks', tasks] if tasks else []), *more]
     p = subprocess.run(a, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
     write(logs + '/stdout.log', p.stdout)
     write(logs + '/stderr.log', p.stderr)
@@ -467,6 +476,14 @@ def flow():
         q = smooth(d, 'fx', vectors=False, sizes='2,40,2,40')
         check(q.returncode != 0 and not glob.glob(d + '/avg/*_full.txt') and 'fx_MSEC_%s_raw.txt: ' % word in q.stdout and 'smoothed values are at or below zero' in q.stdout,
               'a smoothed %s table with a value at or below zero is refused by the smoothing' % word, '%s %s' % (q.returncode, q.stdout[-500:]))
+
+    # a task whose only table is a median table that -crits does not ask for: its report is not one without tables
+    d = makes('passed-by', 'fx', ['new'] * 3)
+    r = makenull(d, 'new', 'FEMC', '4', 'fx_4', 'nulls')
+    os.remove(d + '/nulls/fx_4_abs000_expr_FEMC_halfIQR_4.txt')
+    for language, properties in (('English', ()), ('Turkish', TURKISH)):
+        p = average(d, 'new', 'fx', None, out=language, properties=properties, more=('-crits', 'MSEC_KENDALLC'))
+        check(r.status == p.returncode == 0 and len(os.listdir(d + '/' + language)) == 4, 'InterPolateNulls in %s, a fourth task with a median table of another criterion only: it is passed by' % language, '%s %s' % (p.returncode, p.stderr[-400:]))
 
 
 def checker():

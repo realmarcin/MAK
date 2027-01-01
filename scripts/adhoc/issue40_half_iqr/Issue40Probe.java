@@ -3,6 +3,7 @@
 // Purpose: Shows that a scale table is halved once, however often it is read.
 //          score: scores blocks with the full or the preliminary criterion of the file.
 //          binary: prints the loaded scale tables of a binary criterion.
+//          loaded: prints the loaded scale tables of MSE and TF, which a nonull criterion does not use.
 //          reload: scores a block with the full and the preliminary criterion, then has all tables
 //          loaded again three times, as the stages and starts of a search do, and scores it again.
 //          search: runs two searches with one RunMinerBack.
@@ -13,7 +14,7 @@
 //          hexadecimal numbers; reload prints lines PRELIMINARY with the scale tables of the preliminary criterion, and lines SCORE full|pre ROUND and the calibrated values as
 //          hexadecimal numbers; search prints SEARCH 1 and SEARCH 2 after the searches, which write
 //          their files themselves
-// Usage:   java -cp CLASSES:MAK_JAR:JRI.jar Issue40Probe score|binary|reload|search PARAMETER_FILE ...
+// Usage:   java -cp CLASSES:MAK_JAR:JRI.jar Issue40Probe score|binary|loaded|reload|search PARAMETER_FILE ...
 import DataMining.ComputeCrit;
 import DataMining.MinerFailure;
 import DataMining.RunMinerBack;
@@ -56,6 +57,8 @@ public class Issue40Probe {
                 //every block has the score 0 with a binary criterion (issue 103), so the loaded tables are looked at
                 for (double[][] t : new double[][][]{b.irv.onv.sdBinaryNull, b.irv.onv.precrit_sdBinaryNull})
                     System.out.println("BINARY " + t.length + " rows, from " + Double.toHexString(t[0][0]) + ", all " + java.util.Arrays.deepHashCode(t));
+            else if (args[0].equals("loaded"))
+                System.out.println("LOADED " + java.util.Arrays.deepToString(b.irv.onv.sdMSENull) + " " + java.util.Arrays.toString(b.irv.onv.sdTFNull));
             else if (args[0].equals("score"))
                 for (int i = 3; i < args.length; i++) {
                     double[][] d = score(b, args[i], args[2].equals("full"));
