@@ -250,7 +250,6 @@ def smoothing():
         job('clean-%s-reference' % setting(p, l), text(clean), pseudo=p, log=l, miner=ENV['ISSUE24_REF_MINER'])
     alone = {'MEAN_median': RISING}
     job('negative-alone', text(alone))
-    job('negative-alone-reference', text(alone), miner=ENV['ISSUE24_REF_MINER'])
     job('signed-in-log', text(pairs(MEAN=SIGNED, MSER=MEDIAN)), log=True)
 
     good = text(dict(pairs(FEMR=MEDIAN, MSER=MEDIAN), **{'FEAT_median': MEDIAN, 'FEAT_0.5IQR': SPREAD}))
@@ -319,11 +318,16 @@ def smoothing():
     for n, s in cases.items():
         q = r[n.replace(' ', '-').replace(',', '')]
         check('smooth ' + n, 'status 0, and each of the %d smoothed tables is within 2 percent of the range of its surface' % len(s), q.good(s))
+    # Issue 219 changed the fit over both sizes, and issue 221 took out the constant that pseudo = y added to every table.
+    # What is left of master is the fit of the vectors, which pseudo = n shows.
+    vectors = [n for n in clean if n.startswith(('FEAT', 'MAXTF'))]
     for p, l in four:
         c = 'clean, pseudo %s, log %s' % ('ny'[p], 'ny'[l])
-        check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes of master', r['clean-' + setting(p, l)].as_reference(r['clean-%s-reference' % setting(p, l)]))
+        if p:
+            check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes that pseudo n gives: no table holds a zero', r['clean-' + setting(p, l)].as_reference(r['clean-' + setting(False, l)]))
+        else:
+            check('smooth ' + c, 'status 0 and the 4 vectors have the bytes of master', r['clean-' + setting(p, l)].as_reference(r['clean-%s-reference' % setting(p, l)], vectors))
         check('smooth ' + c, 'they lie within 2 percent of their surfaces', r['clean-' + setting(p, l)].good(clean))
-    check('smooth negative-alone', 'a negative table by itself that did not start the second fit has the bytes of master', r['negative-alone'].as_reference(r['negative-alone-reference']))
     check('smooth negative-alone', 'it lies within 2 percent of its surface', r['negative-alone'].good(alone))
     # In log the shifted table has one cell at the pseudocount, a thousandth of the next: the fit is bent around it, on master too.
     q = r['vector-negative']
@@ -512,7 +516,9 @@ class Flow:
 def flow():
     print('== 2. MAKflow, levels 4 and 5 ==')
     tasks, mean = null_tasks('tasks', 'MSER_FEMR_feat'), null_tasks('tasks-mean', 'MEDRMEAN', (1,))
-    ref = Flow('reference', tasks).run(jar=ENV['ISSUE24_REF_JAR'], miner=ENV['ISSUE24_REF_MINER'])
+    # MAKflow of master with the Miner.R under test: the tables are compared for what MAKflow does with them, and the
+    # fit itself has changed since (issues 219 and 221)
+    ref = Flow('reference', tasks).run(jar=ENV['ISSUE24_REF_JAR'])
     want = {n: b for n, b in tree(ref.at('level5.1')).items() if n.endswith('full.txt')}
     if ref.exit or sorted(want) != names(THREE):
         raise SystemExit('the reference run: ' + ref.ending())
@@ -526,7 +532,7 @@ def flow():
                 h.write(b)
 
     f = Flow('normal', tasks).run()
-    check('flow normal', 'levels 4 and 5 complete, level5.1 holds the six smoothed tables with the bytes of master, and nothing is set aside', f.completed(THREE, want) or ('SET ASIDE' if 'SET ASIDE' in f.out else None))
+    check('flow normal', 'levels 4 and 5 complete, level5.1 holds the six smoothed tables with the bytes that MAKflow of master gets from the same Miner.R, and nothing is set aside', f.completed(THREE, want) or ('SET ASIDE' if 'SET ASIDE' in f.out else None))
     f = Flow('stdout-off', tasks).run(stdout=False)
     check('flow stdout off', 'the same with standard output off, and the output of R is in level5.0/Rsmooth_shell.sh.out', f.completed(THREE, want) or (None if os.path.isfile(f.at('level5.0/Rsmooth_shell.sh.out')) and 'wrote' in read(f.at('level5.0/Rsmooth_shell.sh.out')) else 'no output of R'))
     Flow('mean-reference', mean).run(crit='MEDRMEAN', jobs=1, jar=ENV['ISSUE24_REF_JAR'], miner=ENV['ISSUE24_REF_MINER'])
@@ -599,7 +605,7 @@ def flow():
     f = Flow('narrower', tasks).run()
     before = {n: b for n, b in tree(f.at('level5.1')).items() if n.endswith('full.txt')}
     f.run(crit='MSER')
-    check('flow a narrower run', 'after a run of three criteria one of MSER alone leaves only its two tables in level5.1, with the bytes of master', f.completed(ONE, want))
+    check('flow a narrower run', 'after a run of three criteria one of MSER alone leaves only its two tables in level5.1, with the same bytes as MAKflow of master', f.completed(ONE, want))
     check('flow a narrower run', 'the six of before are in level5.1/set_aside_1, byte for byte, and standard output says so once', f.holds('level5.1/set_aside_1', before) or (None if f.out.count('SET ASIDE: the smoothed tables') == 1 and f.at('level5.1/set_aside_1/') in f.out else 'it is not said'))
     f = Flow('left-in-both', tasks).run()
     put(f, 5, marked('left in level5.1'))
@@ -613,7 +619,7 @@ def flow():
         ok = ok or f.completed(crits, want)
         put(f, 5, {n: ('run %d %s' % (i, n)).encode() for n in names(crits)})  # so that the runs can be told apart
         kept.append({n: ('run %d %s' % (i, n)).encode() for n in names(crits)})
-    check('flow three runs', 'three runs of levels 4 and 5 one after another, the second narrower: each leaves its own smoothed tables in level5.1, with the bytes of master', ok)
+    check('flow three runs', 'three runs of levels 4 and 5 one after another, the second narrower: each leaves its own smoothed tables in level5.1, with the same bytes as MAKflow of master', ok)
     check('flow three runs', 'the smoothed tables of the first are in level5.1/set_aside_1 and those of the second in set_aside_2', f.holds('level5.1/set_aside_1', kept[0]) or f.holds('level5.1/set_aside_2', kept[1]))
     asides = [sorted(tree(f.at('level4.1', 'set_aside_%d' % i))) for i in (1, 2)]
     check('flow three runs', 'the averaged tables of the first two are in the set_aside directories of level4.1', None if asides == [names(THREE, 'raw'), names(ONE, 'raw')] else asides)

@@ -151,7 +151,7 @@ public class MAKflow {
     double cutpercent = 66.0;
 
     boolean usePseudo = true;
-    boolean useLog = false;
+    boolean useLog = true;
 
 
     long period = 60000; // 60000 = 1 min.

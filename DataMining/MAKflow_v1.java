@@ -145,7 +145,7 @@ public class MAKflow_v1 {
     int percent = 66;
 
     boolean usePseudo = true;
-    boolean useLog = false;
+    boolean useLog = true;
 
     String nullJobID = null;
 

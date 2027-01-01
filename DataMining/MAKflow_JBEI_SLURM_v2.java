@@ -168,7 +168,7 @@ public class MAKflow_JBEI_SLURM_v2 {
     double cutpercent = 66.0;
 
     boolean usePseudo = true;
-    boolean useLog = false;
+    boolean useLog = true;
 
     //String nullJobID = null;
 

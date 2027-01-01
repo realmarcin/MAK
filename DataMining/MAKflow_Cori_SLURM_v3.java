@@ -145,7 +145,7 @@ public class MAKflow_Cori_SLURM_v3 {
     int percent = 66;
 
     boolean usePseudo = true;
-    boolean useLog = false;
+    boolean useLog = true;
 
     String nullJobID = null;
 

@@ -2266,19 +2266,23 @@ tpsSmoothRead <- function(file, oned) {
   tab
 }
 
-#Shifts a table with a negative value up by its own smallest value, adds the pseudocount and takes
-#the log, where they are asked for. Adds to the table the values to fit and the shift.
+#Shifts a table with a negative value up by its own smallest value and takes the log, where it is asked
+#for. A zero has no log, so with usePseudo a table that holds one after the shift gets a small constant
+#first, a thousandth of its smallest other value. Adds to the table the values to fit, the shift and the
+#constant, which tpsSmoothTables takes off again after the fit.
 tpsSmoothPrepare <- function(tab, usePseudo, useLog) {
   findmin1 <- min(tab$values)
   tab$shift <- if (findmin1 < 0) abs(findmin1) else 0
   tab$fit <- if (findmin1 < 0) tab$values + tab$shift else tab$values
-  #if usePseudo then add arbitrary pseudocount
-  if (usePseudo) {
-    nonzero <- tab$fit
-    nonzero[nonzero == 0] <- Inf
-    pseudo <- min(nonzero) / 1000
-    print(paste("pseudocount", tab$file, pseudo))
-    tab$fit <- tab$fit + pseudo
+  tab$pseudo <- 0
+  if (all(tab$fit == 0)) {
+    tab$problem <- paste(tab$file, ": every value is the same negative number, which leaves only zeros after the shift", sep = "")
+    return(tab)
+  }
+  if (usePseudo && useLog && any(tab$fit == 0)) {
+    tab$pseudo <- min(tab$fit[tab$fit > 0]) / 1000
+    print(paste("pseudocount", tab$file, tab$pseudo))
+    tab$fit <- tab$fit + tab$pseudo
   }
   else {
     print(paste("no pseudocount", tab$file))
@@ -2286,8 +2290,7 @@ tpsSmoothPrepare <- function(tab, usePseudo, useLog) {
   if (useLog)
     tab$fit <- log(tab$fit)
   if (!all(is.finite(tab$fit)))
-    tab$problem <- paste(tab$file, if (usePseudo) ": every value is the same negative number, which leaves only zeros after the shift"
-                         else ": it has a zero, or a negative value that is shifted to zero, and no log without a pseudocount (the setting \"pseudo\" of the MAKflow parameter file)", sep = "")
+    tab$problem <- paste(tab$file, ": it has a zero, or a negative value that is shifted to zero, and no log without a pseudocount (the setting \"pseudo\" of the MAKflow parameter file)", sep = "")
   tab
 }
 
@@ -2330,7 +2333,7 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
       next
     }
     if (useLog)
-      smoothed <- exp(smoothed)
+      smoothed <- exp(smoothed) - tab$pseudo
     #deshift smoothed values back to negative
     if (tab$shift > 0)
       smoothed <- smoothed - tab$shift
@@ -2340,9 +2343,9 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
     #the scale of the null distribution, halfIQR or 0.5IQR: at or below zero it gives no score
     else if (grepl("_(halfIQR|0[.]5IQR)_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
-                                  if (tab$shift > 0) "; its averaged table holds a negative value", sep = "")
-      if (!useLog && tab$shift == 0)
-        hint <- ". Set log = y in the MAKflow parameter file to fit the tables in log, which keeps them above zero"
+                                  if (tab$shift > 0) "; its averaged table holds a negative value" else if (min(tab$values) == 0) "; its averaged table holds a zero", sep = "")
+      if (!useLog && min(tab$values) > 0)
+        hint <- ". Set log = y in the MAKflow parameter file, or leave the setting out, to fit the tables in log, which keeps them above zero"
     }
     tabs[[fi]]$smoothed <- smoothed
   }
@@ -2376,6 +2379,8 @@ tpsSmooth <- function(prefix,
   #takes the averaged tables of this prefix in the working directory, without the vectors
   #writes a file with the same name but with "raw.txt" at its end replaced with "full.txt"
   #the written matrix has coordinates as specified by fullCors
+  #The fit is over the logarithms of both sizes. The tables change fast at small sizes and hardly at large
+  #ones, and over the sizes themselves the fit makes peaks of its own, on which searches end (issue 219).
   
   fullCors = expand.grid(x1 = min1:max1, x2 = min2:max2)
   
@@ -2383,9 +2388,9 @@ tpsSmooth <- function(prefix,
   print(filesN)
   #require(fields)
   tpsSmoothTables(prefix, filesN, character(0), F, usePseudo, useLog, function(tab) {
-    tps1 = Tps(expand.grid(tab$y, tab$x), as.vector(tab$fit), scale.type = "unscaled")
+    tps1 = Tps(as.matrix(expand.grid(log(tab$y), log(tab$x))), as.vector(tab$fit), scale.type = "unscaled")
     #also is at the limit of the bandwidth range
-    matrix(predict(tps1, x = fullCors), ncol = length(unique(fullCors[, 2])))
+    matrix(predict(tps1, x = as.matrix(log(fullCors))), ncol = length(unique(fullCors[, 2])))
   })
   #the smoothing of this prefix is finished: a later call does not remove its tables
   tpsSmoothForget(prefix, FALSE)
