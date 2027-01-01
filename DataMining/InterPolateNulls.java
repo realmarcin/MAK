@@ -11,6 +11,7 @@ import java.io.*;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -608,7 +609,7 @@ public class InterPolateNulls {
      * @return the label; that of a scale table with the word
      */
     private static String labelOf(int j, String word) {
-        return j % 2 == 0 ? labels[j] : labels[j].substring(0, labels[j].length() - NullScale.FULL.length()) + word.toUpperCase();
+        return j % 2 == 0 ? labels[j] : labels[j].substring(0, labels[j].length() - NullScale.FULL.length()) + word.toUpperCase(Locale.ROOT);
     }
 
     /**
@@ -777,7 +778,7 @@ public class InterPolateNulls {
             }
             if (label == -1) {
                 passed.add(name + " (a table of " + critlabels[other] + ", which -crits does not ask for)");
-                Long seed = seedAfter(name.toUpperCase(), labelOf(other, other_word), ".TXT");
+                Long seed = seedAfter(name.toUpperCase(Locale.ROOT), labelOf(other, other_word), ".TXT");
                 if (seed != null)
                     seeds_passed.add(seed);
                 continue;
@@ -786,7 +787,7 @@ public class InterPolateNulls {
                 wrong.add("the name of " + name + " holds more than one table label");
                 continue;
             }
-            Long seed = seedAfter(name.toUpperCase(), labelOf(label, word), ".TXT");
+            Long seed = seedAfter(name.toUpperCase(Locale.ROOT), labelOf(label, word), ".TXT");
             if (seed == null) {
                 wrong.add("the seed of the table " + name + " cannot be read: its name does not end in " + labelOf(label, word) + ", an underscore, the seed and .txt");
                 continue;
@@ -1506,7 +1507,7 @@ public class InterPolateNulls {
         //underscore: a prefix may hold the words of a label itself
         if (task_prefix != null && name.startsWith(task_prefix + "_"))
             name = name.substring(task_prefix.length() + 1);
-        if (name.toUpperCase().indexOf(labelOf(j, word)) == -1)
+        if (name.toUpperCase(Locale.ROOT).indexOf(labelOf(j, word)) == -1)
             return false;
         if (isSpecial(j))
             return true;

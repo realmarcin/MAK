@@ -1,6 +1,7 @@
 package DataMining;
 
 import java.io.File;
+import java.util.Locale;
 
 /**
  * Which scale a null table holds, told by the name of its file and by nothing else. pcauchy takes
@@ -9,7 +10,8 @@ import java.io.File;
  * - halfIQR: half the IQR, as MakeNull writes it now;
  * - 0.5IQR: the full IQR, in spite of the name. Every table with this name was written so;
  * - sd, between two underscores: a standard deviation.
- * Only the name of the file counts, not its directory, and upper and lower case differ. The class
+ * Only the name of the file counts, not its directory, and upper and lower case differ. They are
+ * told apart by Locale.ROOT, because in Turkish the small letter of I is another one. The class
  * needs neither R nor JRI, because InterPolateNulls and MAKflow run without them.
  */
 final class NullScale {
@@ -39,7 +41,7 @@ final class NullScale {
         else if (half || full) {
             if (at == -1)
                 wrong = "holds " + word + " in other upper and lower case";
-            else if (name.toLowerCase().indexOf(SD, at) != -1)
+            else if (name.toLowerCase(Locale.ROOT).indexOf(SD, at) != -1)
                 wrong = "holds sd after " + word;
         } else if (name.indexOf(SD) == -1)
             wrong = "holds none of the words that say which scale it has";
@@ -58,6 +60,6 @@ final class NullScale {
     }
 
     private static boolean holds(String text, String word) {
-        return text.toLowerCase().contains(word.toLowerCase());
+        return text.toLowerCase(Locale.ROOT).contains(word.toLowerCase(Locale.ROOT));
     }
 }

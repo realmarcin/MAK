@@ -568,7 +568,7 @@ public class ObtainNullValues {
                 refuse(prm.precrit, false, t[0], t[1], t[2]);
             }
             try {
-                sd = readScale(t[3], t[4]);
+                sd = readScale(t[3], t[4], true);
             } catch (Exception e) {
                 refuse(prm.precrit, false, t[0], t[3], t[4]);
             }
@@ -621,18 +621,32 @@ public class ObtainNullValues {
     }
 
     /**
+     * Reads the scale table that the full criterion has for a component. It is in use when either
+     * criterion is calibrated with the component: a preliminary criterion is scored with the tables of
+     * the full criterion (issue 12).
+     *
+     * @param component
+     * @param path
+     * @return
+     */
+    private double[][] readScale(int component, String path) {
+        return readScale(tableOf(prm.crit, component)[3], path, prm.crit.neednull[component] || prm.precrit.neednull[component]);
+    }
+
+    /**
      * Reads a scale table by the rules of readTable. The name of the file says whether its values
      * have to be halved (NullScale). It is done here, on the values just read from the file, and
      * nowhere else, so a table that is read again or for two criteria is never halved twice.
      *
      * @param name of the path in the parameter file
      * @param path
+     * @param used false for a table that is loaded and that no criterion is calibrated with
      * @return
      * @throws IllegalArgumentException also when the name of the file does not say what it holds
      */
-    private double[][] readScale(String name, String path) {
+    private double[][] readScale(String name, String path, boolean used) {
         double[][] t = readTable(path);
-        if (isHalved(name, path))
+        if (isHalved(name, path, used))
             for (double[] row : t)
                 halve(row);
         return t;
@@ -643,25 +657,28 @@ public class ObtainNullValues {
      *
      * @param name
      * @param path
+     * @param used
      * @return
      */
-    private double[] readScaleColumn(String name, String path) {
+    private double[] readScaleColumn(String name, String path, boolean used) {
         double[] t = readColumn(path);
-        if (isHalved(name, path))
+        if (isHalved(name, path, used))
             halve(t);
         return t;
     }
 
     /**
-     * Says once for each parameter and file that the values are halved.
+     * Says once for each parameter and file that the values are halved, when a criterion is
+     * calibrated with them.
      *
      * @param name
      * @param path
+     * @param used
      * @return true if the values of the file have to be halved
      */
-    private boolean isHalved(String name, String path) {
+    private boolean isHalved(String name, String path, boolean used) {
         boolean full = NullScale.isFull(path);
-        if (full && saidHalved.add(name + "\t" + path))
+        if (full && used && saidHalved.add(name + "\t" + path))
             System.out.println("halved: " + name + " = " + path + " holds full interquartile ranges, as its name with " + NullScale.FULL +
                     " says, and the scale is half of them");
         return full;
@@ -747,7 +764,7 @@ public class ObtainNullValues {
         double[][] ret = new double[2][];
         for (int i = 0; i < 2; i++) {
             try {
-                ret[i] = i == 0 ? readColumn(t[2]) : readScaleColumn(t[3], t[4]);
+                ret[i] = i == 0 ? readColumn(t[2]) : readScaleColumn(t[3], t[4], calibrated(prm.crit, component) || calibrated(prm.precrit, component));
             } catch (Exception e) {
                 System.out.println("WARNING no " + (i == 0 ? "mean" : "sd") + word + "Null");
             }
@@ -813,7 +830,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdMSENull = readScale(tableOf(prm.crit, MSE)[3], b);
+            sdMSENull = readScale(MSE, b);
             System.out.println("loadExprNulls sd " + sdMSENull.length + "\t" + sdMSENull[0].length);
         } catch (Exception e) {
             System.out.println("loadExprNulls sd _path failed " + b);
@@ -839,7 +856,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdRegNull = readScale(tableOf(prm.crit, REG)[3], b);
+            sdRegNull = readScale(REG, b);
             System.out.println("loadRegNulls sd " + sdRegNull.length + "\t" + sdRegNull[0].length);
         } catch (Exception e) {
             System.out.println("loadRegNulls sd _path failed " + b);
@@ -861,7 +878,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdMeanNull = readScale(tableOf(prm.crit, MEAN)[3], b);
+            sdMeanNull = readScale(MEAN, b);
             System.out.println("loadMeanNulls sd " + sdMeanNull.length + "\t" + sdMeanNull[0].length);
         } catch (Exception e) {
             System.out.println("loadMeanNulls sd nullpath failed " + b);
@@ -886,7 +903,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdKendNull = readScale(tableOf(prm.crit, KENDALL)[3], b);
+            sdKendNull = readScale(KENDALL, b);
             System.out.println("loadKendallNulls sd " + sdKendNull.length + "\t" + sdKendNull[0].length);
         } catch (Exception e) {
             System.out.println("loadKendallNulls sd nullpath failed " + b);
@@ -913,7 +930,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdBinaryNull = readScale(tableOf(prm.crit, BINARY)[3], b);
+            sdBinaryNull = readScale(BINARY, b);
             System.out.println("loadBinaryNulls sd " + sdBinaryNull.length + "\t" + sdBinaryNull[0].length);
         } catch (Exception e) {
             System.out.println("loadBinaryNulls sd nullpath failed " + b);
@@ -940,7 +957,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdCorNull = readScale(tableOf(prm.crit, COR)[3], b);
+            sdCorNull = readScale(COR, b);
             System.out.println("loadCorNulls sd " + sdCorNull.length + "\t" + sdCorNull[0].length);
         } catch (Exception e) {
             System.out.println("loadCorNulls sd nullpath failed " + b);
@@ -965,7 +982,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdEucNull = readScale(tableOf(prm.crit, EUC)[3], b);
+            sdEucNull = readScale(EUC, b);
             System.out.println("loadEucNulls sd " + sdEucNull.length + "\t" + sdEucNull[0].length);
         } catch (Exception e) {
             System.out.println("loadEucNulls sd nullpath failed " + b);
@@ -990,7 +1007,7 @@ public class ObtainNullValues {
             //e.printStackTrace();
         }
         try {
-            sdSpearNull = readScale(tableOf(prm.crit, SPEARMAN)[3], b);
+            sdSpearNull = readScale(SPEARMAN, b);
             System.out.println("loadSpearNulls sd " + sdSpearNull.length + "\t" + sdSpearNull[0].length);
         } catch (Exception e) {
             System.out.println("loadSpearNulls sd nullpath failed " + b);

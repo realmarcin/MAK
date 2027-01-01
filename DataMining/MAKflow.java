@@ -481,7 +481,7 @@ public class MAKflow {
                     System.exit(1);
                 }
 
-                checkOneKind(localpath + input, nullprefix);
+                checkOneKind(nullprefix, localpath + input);
 
                 //the prefix, the number and the criteria of the null tasks of level 2: InterPolateNulls takes only
                 //the tables of these tasks and criteria, and writes nothing unless every task left its tables and
@@ -2912,21 +2912,31 @@ public class MAKflow {
     /**
      * The smoothed scale table of one component: the one with halfIQR in its name, or an old one
      * with 0.5IQR where there is no new one. The older variants of MAKflow use this too. Where both
-     * are in one place nothing says which belongs to the median table, so the flow ends.
+     * are in one place nothing says which belongs to the median table, so the flow ends. It also ends
+     * when the name of the table does not say which scale it holds (NullScale): every miner run would
+     * refuse the table.
      *
      * @param start the path up to the label of the component
      * @return the path; that of the new name when there is neither
      */
     static String scaleTable(String start) {
         String half = start + "_" + NullScale.HALF + "_full.txt", full = start + "_" + NullScale.FULL + "_full.txt";
-        if (!new File(full).exists())
-            return half;
-        if (new File(half).exists()) {
+        boolean old = new File(full).exists();
+        if (old && new File(half).exists()) {
             System.out.println("ERROR: There are two scale tables for one component: " + half + " with half the interquartile range, and " + full +
                     " with the full one. Please keep only the one that was made with the median table beside them.\nExiting now...");
             System.exit(1);
         }
-        return full;
+        String table = old ? full : half;
+        if (new File(table).exists())
+            try {
+                NullScale.isFull(table);
+            } catch (IllegalArgumentException e) {
+                System.out.println("ERROR: No miner run can use the scale table " + table + ", because " + e.getMessage() +
+                        ". Please use a data file with neither " + NullScale.HALF + " nor " + NullScale.FULL + " in its name, and null tables named after it.\nExiting now...");
+                System.exit(1);
+            }
+        return table;
     }
 
     /**
@@ -2946,7 +2956,7 @@ public class MAKflow {
         if (word == null || start > 3 || stop != 0 && stop < 2)
             return;
         boolean calibrated = false;
-        String[] parts = criterion.toLowerCase().split("_");
+        String[] parts = criterion.toLowerCase(Locale.ROOT).split("_");
         //a nonull component is one word or two, as in setNullPaths; noninvert is no component
         for (int i = 0; i < parts.length; i++)
             calibrated |= !parts[i].contains("nonull") && !parts[i].equals("noninvert") && !(i + 1 < parts.length && parts[i + 1].equals("nonull"));
@@ -2959,37 +2969,41 @@ public class MAKflow {
     }
 
     /**
-     * Ends the flow when a directory holds null tables with half the interquartile range and others with
-     * the full one. That happens when null tasks are made again in the workspace of an earlier run: the
+     * Ends the flow when its directories hold null tables with half the interquartile range and others
+     * with the full one. That happens when null tasks are made again in the workspace of an earlier run: the
      * new tables have another name and no longer replace the old ones. InterPolateNulls and the
      * smoothing refuse such a directory, but the older variants, which use this too, do not look at how
-     * these two end, and would go on with the averages of the earlier run.
+     * these two end, and would go on with the averages of the earlier run. Before the smoothing they
+     * give the directory of the smoothed tables too: a new table would replace the median table of the
+     * earlier run there, and stand beside its scale table.
      *
-     * @param dir
      * @param start only the names that start with this are looked at
+     * @param dirs
      */
-    static void checkOneKind(String dir, String start) {
-        String[] names = new File(dir).list();
-        if (names == null)
-            return;
-        java.util.Arrays.sort(names);
+    static void checkOneKind(String start, String... dirs) {
         String half = null, full = null;
-        for (String name : names) {
-            //as in InterPolateNulls, a file without .txt is no table, such as a copy that was put aside
-            if (!name.startsWith(start) || !name.endsWith(".txt"))
+        for (String dir : dirs) {
+            String[] names = new File(dir).list();
+            if (names == null)
                 continue;
-            //the word of the table stands before the seed, raw or full at the end: another can belong to the name of the data
-            String[] parts = name.split("_");
-            String word = parts.length < 2 ? "" : parts[parts.length - 2];
-            if (word.equals(NullScale.HALF))
-                half = name;
-            else if (word.equals(NullScale.FULL))
-                full = name;
+            Arrays.sort(names);
+            for (String name : names) {
+                //as in InterPolateNulls, a file without .txt is no table, such as a copy that was put aside
+                if (!name.startsWith(start) || !name.endsWith(".txt"))
+                    continue;
+                //the word of the table stands before the seed, raw or full at the end: another can belong to the name of the data
+                String[] parts = name.split("_");
+                String word = parts.length < 2 ? "" : parts[parts.length - 2];
+                if (word.equals(NullScale.HALF))
+                    half = dir + name;
+                else if (word.equals(NullScale.FULL))
+                    full = dir + name;
+            }
         }
         if (half == null || full == null)
             return;
-        System.out.println("ERROR: There are scale tables of two kinds in " + dir + ", such as " + half + " with half the interquartile range and " + full +
-                " with the full one. They are never averaged or smoothed together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
+        System.out.println("ERROR: There are scale tables of two kinds in " + String.join(" and ", dirs) + ", such as " + half + " with half the interquartile range and " + full +
+                " with the full one. The two kinds are never used together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
         System.exit(1);
     }
 

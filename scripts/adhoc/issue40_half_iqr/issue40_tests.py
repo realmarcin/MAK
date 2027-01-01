@@ -26,6 +26,7 @@ J, THREE = 'MSEC_KENDALLC_FEMC', ['MSEC', 'KENDALLC', 'FEMC']
 ARGS = ['-param', 'params.txt', '-debug', '0']
 WORDS = 'accepted are halfIQR (half the interquartile range, used as it is), 0.5IQR (the full interquartile range, halved when it is read) and sd between two underscores'
 MIXED = 'there are scale tables of two kinds'
+TURKISH = ('-Duser.language=tr', '-Duser.country=TR')
 
 
 def halved(r):
@@ -142,12 +143,12 @@ def make_null():
 
 # ------------------------------------------------------------------ the score
 
-def scoring(name, side, criterion, paths_of, blocks, which, edits=(), methods=None):
+def scoring(name, side, criterion, paths_of, blocks, which, edits=(), methods=None, pre=None):
     """Blocks scored with one criterion of the parameter file, with the gene labels, which the TF score needs, and the features"""
     d = t.fresh(name + '-' + side)
     if methods:
         edits = tuple(edits) + (('R_METHODS_PATH = %s ' % t.JARS[side][1], 'R_METHODS_PATH = %s ' % os.path.join(HERE, methods)),)
-    return t.java(d, t.JARS[side][0], ['Issue40Probe', 'score', t.parameters(d, side, criterion, paths_of(d), None, edits), which] + blocks)
+    return t.java(d, t.JARS[side][0], ['Issue40Probe', 'score', t.parameters(d, side, criterion, paths_of(d), pre, edits), which] + blocks)
 
 
 def score():
@@ -287,6 +288,11 @@ def names():
     for i, (path, why) in enumerate(refused.items()):
         r = t.probe('name-refused-%d' % i, 'new', 'MSEC', one(path), [B])
         check(no(r, 'MSEC', KEY, path, why), 'a scale table %s ends the run: %s, and the message says which words are accepted' % (path, why), r.failure)
+    # in Turkish the small letter of I is not i (issue 216)
+    for path, why in (('x_0.5iqr_y_halfIQR.txt', 'holds both halfIQR and 0.5IQR'), ('x_halfiqr_y.txt', 'holds halfIQR in other upper and lower case')):
+        d = t.fresh('name-turkish-' + path[:-4])
+        r = t.java(d, t.JARS['new'][0], ['Issue24Probe', t.parameters(d, 'new', 'MSEC', one(path)(d)), B], ('-Dissue24.criterion=full',) + TURKISH)
+        check(no(r, 'MSEC', KEY, path, why), 'a scale table %s ends the run in Turkish too: %s' % (path, why), r.failure)
     q = t.probe('name-refused-master', 'ref', 'MSEC', one('null_table_sd.txt'), [B])
     print('OBSERVED master, a scale table null_table_sd.txt: ' + seen(q))
     r = t.probe('name-median', 'new', 'MSEC', lambda d: dict(t.tables(d, ['MSEC']), MEANMSEC_PATH=write(d + '/x_0.5IQR_y.txt', read(d + '/MEANMSEC_PATH.txt'))), [B])
@@ -312,6 +318,25 @@ def without():
         check(a.status == b.status == 0 and len(a.scores) == 2 and a.scores == b.scores, nonull + ' without tables: the scores of master', seen(a) + seen(b))
         c = t.probe('nonull-%s-name' % n, 'new', nonull, lambda d: dict(t.tables(d, [n]), **{key: write(d + '/other.txt', '1\n')}), [t.B43, t.B34])
         check(c.status == 0 and c.scores == a.scores, nonull + ' with a scale table whose name says nothing: the table is not needed and ends nothing', seen(c))
+        # loaded, but no criterion is calibrated with it (issue 215)
+        old = lambda d: scaled(t.tables(d, [n]), '0.5IQR_%s.txt', 1.0)
+        e = t.probe('nonull-%s-old' % n, 'new', nonull, old, [t.B43, t.B34])
+        check(e.status == 0 and e.scores == a.scores and re.search(r'(?m)^load\w+Nulls sd \d+\t\d+$', e.out) is not None and not halved(e), nonull + ' with an old scale table: it is loaded, no line says that it is halved, and the scores stay', seen(e) + str(halved(e)))
+        f, g = scoring('nonull-%s-pre' % n, 'new', nonull, old, [t.B43], 'pre', pre=t.C[n][0]), scoring('nonull-%s-calibrated' % n, 'new', t.C[n][0], old, [t.B43], 'full')
+        check(f.status == g.status == 0 and f.scores == g.scores and len(f.scores) == 1 and f.scores != a.scores[:1] and said(f, [key]), '%s with the preliminary criterion %s and an old scale table: the preliminary score is calibrated with half of it, and one line says so' % (nonull, t.C[n][0]), seen(f) + str(halved(f)))
+    # a preliminary criterion is scored with the tables of the full one (issue 12), so the table of MSEC is in use for MSER
+    r = scoring('nonull-MSEC-pre-MSER', 'new', 'MSECnonull', lambda d: scaled(t.tables(d, ['MSEC', 'MSER']), '0.5IQR_%s.txt', 1.0), [t.B43], 'pre', pre='MSER')
+    (m, s), slot = t.pair('MSEC', 4, 3), t.C['MSER'][4]
+    check(r.status == 0 and len(r.scores) == 1 and abs(t.numbers(r.scores[0][1])[slot] - 0.5 - math.atan((t.numbers(r.scores[0][2])[slot] - m) / (s / 2)) / math.pi) < 1e-12 and said(r, ['SDMSEC_PATH', 'SDMSER_PATH']),
+          'MSECnonull with the preliminary criterion MSER and old scale tables: the preliminary score is calibrated with the table of MSEC, and a line names each of the two', seen(r) + str(r.scores) + str(halved(r)))
+    for full, pre in (('MAXTF', 'MSEC'), ('MSEC', 'MAXTF')):
+        r = scoring('column-%s-%s' % (full, pre), 'new', full, lambda d: scaled(dict(t.tables(d, ['MSEC']), **t.columns(d, 'TF')), '0.5IQR_%s.txt', 1.0), [t.B43], 'full', t.with_data('TF'), pre=pre)
+        check(r.status == 0 and said(r, ['SDMSEC_PATH', 'SDTF_PATH']), 'the full criterion %s and the preliminary one %s with old scale tables: a line names each of the two' % (full, pre), seen(r) + str(halved(r)))
+    # the tables with one column are loaded whenever they are given
+    others = lambda d: dict(t.tables(d, ['MSEC']), **{k: v for w in t.OTHER for k, v in t.columns(d, w).items()})
+    e = t.probe('columns-unused', 'new', 'MSEC', lambda d: scaled(others(d), '0.5IQR_%s.txt', 1.0), [t.B43], edits=t.with_data(*t.OTHER))
+    f = t.probe('columns-unused-none', 'new', 'MSEC', lambda d: scaled(t.tables(d, ['MSEC']), '0.5IQR_%s.txt', 1.0), [t.B43])
+    check(e.status == f.status == 0 and e.scores and e.scores == f.scores and all('load%sNulls /' % w in e.out for w in ('Inter', 'Feat', 'TF')) and said(e, ['SDMSEC_PATH']), 'MSEC with old tables of MSEC, TF, feat and inter: the line names the table of MSEC only', seen(e) + str(halved(e)))
     a, b = (t.tool('nonull-search', s, 'MSECnonull', lambda d: {}, 'DataMining.RunMiner', ARGS) for s in ('new', 'ref'))
     check(a.status == b.status == 0 and len(top(a)) == 3 and top(a) == top(b), 'a search without calibration: trajectory and rankings of master', seen(a) + seen(b))
     a = t.probe('unused-name', 'new', 'MSEC', lambda d: dict(t.tables(d, ['MSEC', 'FEMC']), SDFEMC_PATH=write(d + '/other.txt', '1\n')), [t.B43])
@@ -325,11 +350,11 @@ SIZES = (('IMIN = 2 ', 'IMIN = 3 '), ('IMAX = 10 ', 'IMAX = 6 '), ('JMIN = 2 ', 
 FLOW = 'MSEC_KENDALLC_FEMC_feat'
 
 
-def average(d, side, prefix, tasks='3', nulls='nulls', out='avg'):
+def average(d, side, prefix, tasks='3', nulls='nulls', out='avg', properties=()):
     os.makedirs(os.path.join(d, out))
     logs = os.path.join(d, 'logs-' + out)
     os.makedirs(logs)
-    a = [t.JAVA, '-cp', t.JARS[side][0], 'DataMining.InterPolateNulls', nulls + '/', out + '/' + prefix + '_', '-prefix', prefix, '-tasks', tasks]
+    a = [t.JAVA, *properties, '-cp', t.JARS[side][0], 'DataMining.InterPolateNulls', nulls + '/', out + '/' + prefix + '_', '-prefix', prefix, '-tasks', tasks]
     p = subprocess.run(a, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
     write(logs + '/stdout.log', p.stdout)
     write(logs + '/stderr.log', p.stderr)
@@ -364,6 +389,9 @@ def flow():
             p = average(d, 'new', prefix)
             want = sorted('%s_%s_%s_raw.txt' % (prefix, c, w) for c in keys for w in ('median', word))
             check(p.returncode == 0 and sorted(os.listdir(d + '/avg')) == want, '%s tables, data name %s: InterPolateNulls writes the averages, with %s in the names' % (kind, prefix, word), '%s %s %s' % (p.returncode, os.listdir(d + '/avg'), p.stderr[-300:]))
+            p = average(d, 'new', prefix, out='turkish', properties=TURKISH)
+            same = {f: read(d + '/turkish/' + f) for f in os.listdir(d + '/turkish')} == {f: read(d + '/avg/' + f) for f in os.listdir(d + '/avg')}
+            check(p.returncode == 0 and same and len(os.listdir(d + '/turkish')) == 8, '%s tables, data name %s: InterPolateNulls writes the same averages in Turkish (issue 216)' % (kind, prefix), '%s %s %s' % (p.returncode, os.listdir(d + '/turkish'), p.stderr[-300:]))
             q = smooth(d, prefix)
             fulls = sorted(f for f in os.listdir(d + '/avg') if f.endswith('_full.txt'))
             check(q.returncode == 0 and fulls == [f.replace('_raw.txt', '_full.txt') for f in want], '%s tables, data name %s: the smoothed tables have %s in their names too' % (kind, prefix, word), '%s %s %s' % (q.returncode, fulls, q.stdout[-300:]))
@@ -465,7 +493,7 @@ def checker():
 CLASSES = {'MAKflow': 'DataMining.MAKflow', 'v1': 'DataMining.MAKflow_v1', 'Cori': 'DataMining.MAKflow_Cori_SLURM_v3', 'JBEI v2': 'DataMining.MAKflow_JBEI_SLURM_v2'}
 
 
-def level(name, side, cls, words, data='expr_main', level=7, label=J, more={}):
+def level(name, side, cls, words, data='expr_main', level=7, label=J, more={}, properties=()):
     """One level of one variant, on smoothed tables with these words in the names of the scale tables; more: {path: text}, other files of the workspace"""
     d = t.workspace(name, side, label, PLAIN)
     base = os.path.join(d, 'level5.1')
@@ -487,12 +515,12 @@ def level(name, side, cls, words, data='expr_main', level=7, label=J, more={}):
         write(os.path.join(d, f), text)
     write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = %s.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n'
           % (t.JARS[side][1], level, level, data, label, d, os.path.dirname(d), os.path.basename(d)))
-    r = t.java(d, t.JARS[side][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=60)
+    r = t.java(d, t.JARS[side][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), properties, timeout=60)
     r.written = {}
-    for f in sorted(glob.glob(d + '/level7_iter1.1/**/*parameters.txt', recursive=True) + glob.glob(d + '/level7*/**/*param*', recursive=True)):
+    for f in sorted(glob.glob(d + '/level7_iter1.1/**/*parameters.txt', recursive=True) + glob.glob(d + '/level7*/**/*param*', recursive=True) + glob.glob(d + '/level15.1/**/*parameters.txt', recursive=True)):
         if os.path.isfile(f) and not r.written:
             r.written = {m[0]: os.path.basename(m[1]) for m in re.findall(r'(?m)^((?:MEAN|SD)[A-Z]*_PATH) = ([^#\n]*?) *#', read(f)) if m[1]}
-    r.errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or partition' not in l]
+    r.errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or ' not in l]
     return r
 
 
@@ -539,7 +567,7 @@ def makflow():
     P = 'expr_main_nulls_abs000_g3_6_e3_6_n4_'
     raw = lambda *w: {'level2.1/files_of_interest/%s_%d_MSEC_%s_%d.txt' % (P, i, x, i): '1\n' for x in w for i in (1, 2, 3)}
     averaged = lambda *w: {'level4.1/%sMSEC_%s_raw.txt' % (P, x): '1\n' for x in w}
-    jobs = {(c, l, w): t.POOL.submit(level, 'again-%s-%d-%s' % (c.replace(' ', '-'), l, '-'.join(w)), 'new', c, ('0.5IQR',), 'expr_main', l, J, files(*w))
+    jobs = {(c, l, w): t.POOL.submit(level, 'again-%s-%d-%s' % (c.replace(' ', '-'), l, '-'.join(w)), 'new', c, w[:1] if l == 5 else ('0.5IQR',), 'expr_main', l, J, files(*w))
             for c in CLASSES for l, files in ((4, raw), (5, averaged)) for w in (('0.5IQR', 'halfIQR'), ('halfIQR',), ('0.5IQR',))}
     for (c, l, w), j in jobs.items():
         r = j.result()
@@ -574,6 +602,41 @@ def makflow():
         r = j.result()
         made = sorted(os.path.basename(f)[len(P):] for f in glob.glob(r.dir + '/level5.1/*IQR_full.txt'))
         check(r.status == 0 and made == sorted('%s_%s_full.txt' % (n, w) for n in THREE), '%s, level 5, averaged tables named %s: they are smoothed under this name' % (c, w), seen(r) + str(made) + str(r.errors))
+    print('== 13. Smoothed tables of an earlier run (issue 214), and tables that no miner run can use (issue 217) ==')
+    raws = lambda w: {'level4.1/%s%s_%s_raw.txt' % (P, n, k): whole for n in THREE for k in ('median', w)}
+    another = {'level5.1/other_nulls_MSEC_%s_full.txt' % w: '1\n' for w in ('halfIQR', '0.5IQR')}
+    jobs = {(c, now, before): t.POOL.submit(level, 'earlier-%s-%s-%s' % (c.replace(' ', '-'), now, before), 'new', c, (before,), 'expr_main', 5, J, dict(raws(now), **another))
+            for c in CLASSES for now in ('halfIQR', '0.5IQR') for before in ('halfIQR', '0.5IQR')}
+    for (c, now, before), j in jobs.items():
+        r = j.result()
+        two = [e for e in r.errors if 'There are scale tables of two kinds in ' in e]
+        smoothed = sorted(os.path.basename(f)[len(P):] for f in glob.glob(r.dir + '/level5.1/' + P + '*_full.txt') if read(f) != read(os.path.join(t.WORK, ('median' if '_median_' in f else 'halfIQR') + '.txt')))
+        scales = {f.split('_')[-2] for f in glob.glob(r.dir + '/level5.1/' + P + '*IQR_full.txt')}
+        what = '%s, level 5, averaged tables named %s and smoothed ones of an earlier run named %s' % (c, now, before)
+        if now == before or c == 'MAKflow':
+            check(r.status == 0 and not r.errors and smoothed == sorted('%s_%s_full.txt' % (n, k) for n in THREE for k in ('median', now)) and scales == {now}, what + ': the new ones take their place', seen(r) + str(r.errors) + str(smoothed) + str(scales))
+        else:
+            check(r.status == 1 and len(two) == 1 and '/level4.1/%sMSEC_%s_raw.txt' % (P, now) in two[0] and re.search(r'/level5\.1/%s\w+_%s_full\.txt' % (P, re.escape(before)), two[0]) is not None and not smoothed and scales == {before} and not glob.glob(r.dir + '/level5.0/*'),
+                  what + ': the flow ends with status 1 before the smoothing, names one of each, and the earlier ones stay', seen(r) + str(r.errors) + str(smoothed) + str(scales))
+    jobs = {(c, w): t.POOL.submit(level, 'both-words-%s-%s' % (c.replace(' ', '-'), w), 'new', c, (w,), 'ex_%s_y' % other) for c in CLASSES for w, other in (('halfIQR', '0.5IQR'), ('0.5IQR', 'halfIQR'))}
+    for (c, w), j in jobs.items():
+        r = j.result()
+        check(r.status == 1 and not r.written and len(r.errors) == 1 and re.search(r'No miner run can use the scale table \S+_%s_full\.txt, because the file name \S+ holds both halfIQR and 0\.5IQR: ' % re.escape(w), r.errors[0]) is not None and WORDS in r.errors[0],
+              '%s, level 7, a data name with the other word and tables named %s: the flow ends with status 1 and the message of the miner, and writes no parameter file' % (c, w), seen(r) + str(r.errors) + str(r.written))
+    r = level('both-words-none', 'new', 'MAKflow', (), 'ex_0.5IQR_y')
+    check(r.status == 1 and len(r.errors) == 1 and 'null files' in r.errors[0], 'MAKflow, level 7, a data name with one of the words and no scale table: the message says that the table is missing', seen(r) + str(r.errors))
+    jobs = {w: t.POOL.submit(level, 'level-15-%s' % '-'.join(w), 'new', 'MAKflow', w, 'expr_main', 15) for w in (('halfIQR',), ('0.5IQR',), ('halfIQR', '0.5IQR'))}
+    for w, j in jobs.items():
+        r = j.result()
+        got = [r.written.get(k, '') for k in ('SDMSEC_PATH', 'SDKENDALLC_PATH', 'SDFEMC_PATH')]
+        if len(w) == 1:
+            check(r.status == 0 and got == ['%s%s_%s_full.txt' % (P, n, w[0]) for n in THREE], 'MAKflow, level 15, tables named %s: the parameter file names them' % w[0], seen(r) + str(got) + str(r.errors) + r.err[-300:])
+        else:
+            check(r.status == 1 and not r.written and any('There are two scale tables for one component: ' in e for e in r.errors), 'MAKflow, level 15, tables with both names: the flow ends with status 1', seen(r) + str(got) + str(r.errors))
+    jobs = {(c, n): t.POOL.submit(level, 'turkish-%s-%s' % (c.replace(' ', '-'), n), 'new', c, ('halfIQR',), n, 2, properties=TURKISH) for c in CLASSES for n in ('exhalfiqr', 'ex_0.5iqr_y')}
+    for (c, n), j in jobs.items():
+        r = j.result()
+        check(r.status == 1 and len([e for e in r.errors if 'Please rename the data file ' in e and n in e]) == 1, '%s in Turkish, data name %s: status 1 and the message to rename the data file (issue 216)' % (c, n), seen(r) + str(r.errors))
 
 
 def main():

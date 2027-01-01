@@ -543,7 +543,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                     System.exit(1);
                 }
 
-                MAKflow.checkOneKind(localpath + input, "");
+                MAKflow.checkOneKind("", localpath + input);
                 String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix;
                 if (stdout)
                     interpolate += " &> " + output + "InterPolateNulls.out";
@@ -579,7 +579,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                     System.exit(1);
                 }
 
-                MAKflow.checkOneKind(localpath + input, nullprefix);
+                MAKflow.checkOneKind(nullprefix, localpath + input, localpath + output);
                 String Rsmooth_script = "library(\"fields\")\n";
                 System.out.println(R_path);
                 Rsmooth_script += "set.seed(" + MINER_STATIC.RANDOM_SEEDS[0] + ")\n";
