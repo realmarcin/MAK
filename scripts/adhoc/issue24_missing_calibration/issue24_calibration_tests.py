@@ -28,7 +28,7 @@ JAVA = E['JAVA']
 JARS = {'new': (E['JAR'], E['MINER']), 'ref': (E['REF_JAR'], E['REF_MINER'])}
 WAY_OUT = 'To score without calibration use a nonull criterion'
 passed = failed = 0
-POOL = ThreadPoolExecutor(max_workers=8)
+POOL = ThreadPoolExecutor(max_workers=int(os.environ.get('ISSUE24_JOBS') or '8'))
 
 # component: its criterion, a nonull criterion, the names of its two paths, its place in the scores
 C = {}

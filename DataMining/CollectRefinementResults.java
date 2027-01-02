@@ -10,6 +10,7 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.regex.Pattern;
 
 /**
  * Created by rauf on 3/26/16.
@@ -33,11 +34,14 @@ public class CollectRefinementResults {
         try {
             init(args);
 
-            int index = 0;
-            boolean fileExists = true;
+            //a start without a parameter file has no output, so numbers can be missing
+            int last = -1;
+            String[] names = new File(indir).list();
+            for (int i = 0; names != null && i < names.length; i++)
+                if (names[i].matches(Pattern.quote(name_prefix) + "\\d+" + Pattern.quote(name_suffix)))
+                    last = Math.max(last, Integer.parseInt(names[i].substring(name_prefix.length(), names[i].length() - name_suffix.length())));
 
-            //while loop starting at index 0 and going up until no such file exists
-            while (fileExists) {
+            for (int index = 0; index <= last; index++) {
                 String curr_file = indir + "/" + name_prefix + index + name_suffix;
                 System.out.println(curr_file);
                 File cf = new File(curr_file);
@@ -56,10 +60,7 @@ public class CollectRefinementResults {
                     }
                     String mod_traj = joinStrings(ft);
                     outstring += mod_traj + '\n';
-                } else {
-                    fileExists = false;
                 }
-                index++;
             }
             TextFile.write(outstring, outfile);
         } catch (Exception

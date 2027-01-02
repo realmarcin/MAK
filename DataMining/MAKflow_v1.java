@@ -111,9 +111,11 @@ public class MAKflow_v1 {
     String tab_file;
 
     //for MakeNull and Parameter
-    int Imin = 2;
+    int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
-    int Jmin = 2;
+    int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
+    //true when the parameter file names imin or jmin
+    boolean Imin_named = false, Jmin_named = false;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -416,6 +418,7 @@ public class MAKflow_v1 {
                 System.out.println("ERROR: The path provided to the null task file " + localpath + input + basename + "_make_nulls.tasks does not exist\nExiting now...");
                 System.exit(1);
             }
+            MAKflow.checkTaskSizes(nullprefix, localpath + input + basename + "_make_nulls.tasks");
 
             System.out.println("This is a dummy level. It serves as a reminder to run the task file on a cluster. Please do this before proceeding to level 4 which requires the output of those tasks!");
 
@@ -445,6 +448,7 @@ public class MAKflow_v1 {
             }
 
             MAKflow.checkOneKind("", localpath + input);
+            MAKflow.checkSizes(nullprefix, true, localpath + input);
             String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix + " &> " + output + "InterPolateNulls.out";
             String interpolate_shell = "runInterpolate.sh";
 
@@ -477,6 +481,7 @@ public class MAKflow_v1 {
             }
 
             MAKflow.checkOneKind(nullprefix, localpath + input, localpath + output);
+            MAKflow.checkSizes(nullprefix, false, localpath + input);
             String Rsmooth_script = "library(\"fields\")\n";
             System.out.println(R_path);
             Rsmooth_script += "set.seed(" + MINER_STATIC.RANDOM_SEEDS[0] + ")\n";
@@ -675,6 +680,8 @@ public class MAKflow_v1 {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.OVERRIDE_SHAVING = false;
@@ -847,6 +854,8 @@ public class MAKflow_v1 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
+                MAKflow.requireFirstSizes(prm, Imin_named, Jmin_named, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -900,10 +909,10 @@ public class MAKflow_v1 {
                 String task_file = basename + "_run_miner.tasks";
 
                 String task_script = "";
-                for (int it = 0; it < num_start_points; it++) {
+                for (String run : MAKflow.runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
                     task_script += "java  -Xmx1G DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt " +
-                            "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_out.txt\n";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt " +
+                            "&> " + localpath + subdir_1 + run + "_out.txt\n";
                 }
                 System.out.println("RunMiner task file written!");
 
@@ -966,7 +975,7 @@ public class MAKflow_v1 {
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
 
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = MAKflow.finished(num_results, localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < 0.9) {
                     System.out.println("ERROR: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -1179,13 +1188,11 @@ public class MAKflow_v1 {
             createFile(scriptbox);
             File dir = createFile(output);
 
-            String ssh = "cp " + localpath + "level7_iter1.1/" + basename + "_1/*_0_* " + localpath + scriptbox + "param_example.txt";
-            String cp_bash_shell = "cp.sh";
-            runCmd(ssh, scriptbox, cp_bash_shell);
+            MAKflow.copyExample(localpath + "level7_iter1.1/" + basename + "_1/", "iter_0_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + scriptbox + "param_example.txt");
 
             if (!doesFileExist(localpath + scriptbox + "param_example.txt")) {
                 System.out.println("ERROR: The parameter file required for merging filtered result file does not exist: " + localpath + scriptbox + "param_example.txt" + " This file" +
-                        " is copied from the first starting point from the first iteration so make sure that file exists.\nExiting now...");
+                        " is copied from the first starting point of the first iteration that has a parameter file, so make sure that there is one.\nExiting now...");
                 System.exit(1);
             }
 
@@ -1225,10 +1232,7 @@ public class MAKflow_v1 {
                 while ((aLine2 = bf_2.readLine()) != null) {
                     if (count != 0) {
                         String[] as = aLine2.split("\t");
-                        if (count != 1) {
-                            blockInput += '\n' + as[2];
-                        }
-                        blockInput = as[2];
+                        blockInput += (count == 1 ? "" : "\n") + as[2];
                     }
                     count++;
                 }
@@ -1323,6 +1327,8 @@ public class MAKflow_v1 {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.SIZE_PRECRIT_LIST = 50;
@@ -1498,6 +1504,8 @@ public class MAKflow_v1 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
+                MAKflow.requireFirstSizes(prm, Imin_named, Jmin_named, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -1549,10 +1557,10 @@ public class MAKflow_v1 {
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
+                for (String run : MAKflow.runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
                     task_script += "java  -Xmx1G DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt " +
-                            "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_out.txt\n";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt " +
+                            "&> " + localpath + subdir_1 + run + "_out.txt\n";
                 }
                 System.out.println("RunMiner task file written!");
 
@@ -1615,9 +1623,7 @@ public class MAKflow_v1 {
 
                 runCmd(mv, scriptbox, mv_shell);
 
-                String cp_script = "cp " + param_dir + "*_0_* " + ex_out;
-                String cp_shell = "cp.sh";
-                runCmd(cp_script, scriptbox, cp_shell);
+                MAKflow.copyExample(param_dir, basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + ex_out);
 
                 String name_prefix = basename + "_refine_refinement_input_";
                 String name_suffix = "__" + criterion + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_out.txt";
@@ -1733,10 +1739,7 @@ public class MAKflow_v1 {
                 createFile(scriptbox);
                 File dir = createFile(output);
 
-                String ssh = "";
-                ssh += "cp " + localpath + "level15.1/" + basename + "_1/*_0_* " + localpath + scriptbox + "param_example.txt";
-                String cp_bash_shell = "cp.sh";
-                runCmd(ssh, scriptbox, cp_bash_shell);
+                MAKflow.copyExample(localpath + "level15.1/" + basename + "_1/", basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + scriptbox + "param_example.txt");
 
                 if (!doesFileExist(localpath + scriptbox + "param_example.txt")) {
                     System.out.println("ERROR: The example parameter filerequired for merging does not exist: " + localpath + scriptbox + "param_example.txt" + "\nExiting now...");
@@ -2021,12 +2024,14 @@ public class MAKflow_v1 {
                             } else if (param_key.equalsIgnoreCase("imin")) {
                                 try {
                                     Imin = Integer.parseInt(param_val);
+                                    Imin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("jmin")) {
                                 try {
                                     Jmin = Integer.parseInt(param_val);
+                                    Jmin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
@@ -2175,6 +2180,7 @@ public class MAKflow_v1 {
         // TAKE CARE OF NAMING OF NULL FILES, STARTING POINTS FILE.
 
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        Parameters.warnSmallest(Imin, Jmin, criterion);
         MAKflow.checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
 

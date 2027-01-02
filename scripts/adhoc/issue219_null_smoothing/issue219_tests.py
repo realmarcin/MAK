@@ -195,6 +195,13 @@ def start():
     j['steep zero'] = POOL.submit(Smoothing, 'steep-zero', {'MSER_halfIQR': table(lambda e, g: 0.0 if (e, g) == (PART[0][-1], PART[1][-1]) else steep(e, g), PART)}, PART, True, False)
     zeros = {'MSER_halfIQR': table(lambda e, g: 0.0 if g < 7 and e < 6 or (e, g) in ((20, 2), (20, 10)) else SCALE(e, g), PART), 'FEAT_halfIQR': vector(lambda e, g: 0.0 if g < 7 or g == 10 else SCALE(e, g), GENES[:50])}
     j['zeros in a scale'] = {n: POOL.submit(Smoothing, 'zeros-in-' + n, {n: text, 'MSER_median': table(MEDIAN, PART)}, PART) for n, text in zeros.items()}
+    # issue 228: on master these three are smoothed, and a small number of its own stands where the scale is zero
+    row, low, single = (lambda f: lambda e, g: 0.0 if g == 2 else f(e, g)), (lambda f: lambda e, g: 0.0 if g < 5 else f(e, g) * (1 + 0.05 * dice.gauss(0, 1))), (lambda f: lambda e, g: 0.0 if (e, g) == (10, 10) else f(e, g))
+    several = {'MSER_halfIQR': table(row(SCALE), PART), 'FEMR_halfIQR': table(single(SCALE), PART), 'FEAT_halfIQR': vector(low(SCALE), PART[1]), 'MSER_median': table(MEDIAN, PART)}
+    j['zero scale'] = {n: POOL.submit(Smoothing, 'zero-scale-' + n.replace(' ', '-'), tables, PART) for n, tables in (
+        ('a row', {'MSER_halfIQR': table(row(SCALE), PART), 'MSER_median': table(MEDIAN, PART)}), ('a vector', {'FEAT_halfIQR': vector(low(SCALE), PART[1]), 'MSER_median': table(MEDIAN, PART)}),
+        ('a single one', {'MSER_halfIQR': table(single(SCALE), PART), 'MSER_median': table(MEDIAN, PART)}), ('an old table', {'MSER_0.5IQR': table(single(SCALE), PART), 'MSER_median': table(MEDIAN, PART)}), ('several', several),
+        ('medians', {'MSER_median': table(row(MEDIAN), PART), 'FEMR_median': table(single(MEDIAN), PART), 'FEAT_median': vector(row(MEDIAN), PART[1]), 'MSER_halfIQR': table(SCALE, PART)}))}
     j['one number'] = {(log, pseudo): POOL.submit(Smoothing, 'one-number-log-%s-pseudo-%s' % ('ny'[log], 'ny'[pseudo]), {'MSER_median': table(lambda e, g: -0.25, PART)}, PART, pseudo, log) for log in (True, False) for pseudo in (True, False)}
     return j, {'MSER_median': MEDIAN, 'MSER_halfIQR': SCALE, 'FEMR_median': WAVES}
 
@@ -409,9 +416,19 @@ def plain(j):
     for n, where, helps in (('MSER_halfIQR', '2 to 6 genes with 2 to 5 experiments; 2, 10 genes with 20 experiments', 'a larger imin or jmin in the MAKflow parameter file, with new null tasks, or a run without the criterion MSER'),
                             ('FEAT_halfIQR', '2 to 6, 10 genes', 'a larger imin in the MAKflow parameter file, with new null tasks, or a run without the criterion FEAT')):
         q = j['zeros in a scale'][n].result()
-        words = (n + '_raw.txt: ', 'smoothed values are at or below zero', 'its averaged table is zero at ' + where, 'A scale of zero gives no score. What helps: ' + helps)
+        words = (n + '_raw.txt: ', 'its averaged table is zero at ' + where, 'A scale of zero gives no score. What helps: ' + helps)
         check('%s with zeros: R ends with an error that names the sizes and what helps, and leaves no smoothed table (issue 226)' % n,
               (None if q.exit else 'it was smoothed') or ', '.join('not said: ' + w for w in words if w not in q.log) or (None if not [f for f in os.listdir(q.dir) if f.endswith('full.txt')] else 'a smoothed table is left'))
+    for n, tables in (('a row', {'MSER_halfIQR': '2 genes with 2 to 29 experiments'}), ('a vector', {'FEAT_halfIQR': '2 to 4 genes'}), ('a single one', {'MSER_halfIQR': '10 genes with 10 experiments'}),
+                      ('an old table', {'MSER_0.5IQR': '10 genes with 10 experiments'}),
+                      ('several', {'MSER_halfIQR': '2 genes with 2 to 29 experiments', 'FEMR_halfIQR': '10 genes with 10 experiments', 'FEAT_halfIQR': '2 to 4 genes'})):
+        q = j['zero scale'][n].result()
+        wrong = [x for x, at in tables.items() if not re.search(r'(?m)^NOT SMOOTHED fx_nulls_%s_raw[.]txt: its averaged table is zero at %s' % (re.escape(x), at), q.log)]
+        fits, advice = re.findall(r'"(tpsSmooth(?:1D)? \d+ .*?)"', q.log), [l for l in q.log.splitlines() if 'A scale of zero gives no score. What helps: ' in l]
+        check('a scale table with a zero, %s: R ends with an error before the first fit, names the table and the sizes, and gives the advice once (issue 228)' % n,
+              (None if q.exit else 'it was smoothed') or (wrong and 'not named: %s' % wrong) or (fits and 'fitted: %s' % fits) or (None if len(advice) == 1 and advice[0].count('What helps') == 1 else 'advice: %s' % advice)
+              or (None if not [f for f in os.listdir(q.dir) if f.endswith('full.txt')] else 'a smoothed table is left'))
+    check('the same zeros in tables of the median: they are smoothed', result(j['zero scale']['medians'].result(), lambda q: None if all(q.full(n) for n in ('MSER_median', 'FEMR_median', 'FEAT_median', 'MSER_halfIQR')) else 'a table is empty'))
 
 
 CLASSES = {'MAKflow': 'MAKflow', 'v1': 'MAKflow_v1', 'Cori': 'MAKflow_Cori_SLURM_v3', 'JBEI v2': 'MAKflow_JBEI_SLURM_v2'}

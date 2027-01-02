@@ -581,6 +581,8 @@ public final class MINER_STATIC {
     /*The following two parameters are null-dependent. For criteria which don't use a null the size is free to change.*/
     /*minimum allowed block size*/
     public final static int MIN_BLOCK_SIZE = 2;
+    /*the smallest block size when none is given: with 2 genes or experiments a correlation says almost nothing (issue 223)*/
+    public final static int DEFAULT_MIN_BLOCK_SIZE = 3;
     /*maximum allowed block size*/
     //public final static int MAX_BLOCK_SIZE = 100;
 

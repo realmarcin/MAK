@@ -10,9 +10,12 @@ import util.StringUtil;
 import util.TextFile;
 
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.regex.Pattern;
 
 
 /**
@@ -109,9 +112,11 @@ public class MAKflow {
     String tab_file;
 
     //for nulls
-    int Imin = 2;
+    int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
-    int Jmin = 2;
+    int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
+    //true when the parameter file names imin or jmin
+    boolean Imin_named = false, Jmin_named = false;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -447,6 +452,7 @@ public class MAKflow {
                     System.out.println("ERROR: The path provided to the null task file " + localpath + input + basename + "_make_nulls.tasks does not exist\nExiting now...");
                     System.exit(1);
                 }
+                checkTaskSizes(nullprefix, localpath + input + basename + "_make_nulls.tasks");
 
                 try {
                     run_ht_helper(localpath + input + basename + "_make_nulls.tasks", scriptbox, max_walltime, null,
@@ -478,6 +484,7 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
+                checkSizes(nullprefix, false, localpath + input);
                 setAside(localpath + output, false);
 
                 if (isDirectoryEmpty(localpath + input)) {
@@ -544,7 +551,9 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
-                //first, so that no stop of this level leaves the smoothed tables of an earlier run for level 7
+                //before anything is moved: these tables and the smoothed ones stay where they are for a run with their sizes
+                checkSizes(nullprefix, false, localpath + input);
+                //first, so that no other stop of this level leaves the smoothed tables of an earlier run for level 7
                 setAside(localpath + output, true);
 
                 if (isDirectoryEmpty(localpath + input)) {
@@ -806,6 +815,8 @@ public class MAKflow {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.OVERRIDE_SHAVING = false;
@@ -852,6 +863,7 @@ public class MAKflow {
                 }
 
                 setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
+                requireFirstSizes(prm, Imin_named, Jmin_named, criterion, precriterion);
 
                 System.out.println("writing parameters " + prm_path);
                 prm.write(prm_path);
@@ -916,14 +928,14 @@ public class MAKflow {
                 String task_script = "";
 
                 System.out.println("level 8 prm.OUTPREFIX " + prm.OUTPREFIX);
-                for (int it = 0; it < num_start_points; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.host; " +
+                for (String run : runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
 
                     if (stdout)
                         task_script += " &> "
-                                + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.out\n";
+                                + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }
@@ -991,7 +1003,7 @@ public class MAKflow {
 
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = finished(num_results, localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < min_complete_percent) {
                     System.out.println("WARNING: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -1401,6 +1413,8 @@ public class MAKflow {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.SIZE_PRECRIT_LIST = -1;
@@ -1437,6 +1451,7 @@ public class MAKflow {
                     precriterion_index = StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, precriterion);
 
                 setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
+                requireFirstSizes(prm, Imin_named, Jmin_named, criterion, precriterion);
 
                 prm.clean_paths();
                 prm.write(prm_path);
@@ -1496,12 +1511,12 @@ public class MAKflow {
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.host; " +
+                for (String run : runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
                     if (stdout)
-                        task_script += " &> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.out\n";
+                        task_script += " &> " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }
@@ -1570,9 +1585,7 @@ public class MAKflow {
                 String mv_shell = "ssh.sh";
                 runCmd(mv, scriptbox, mv_shell);
 
-                String cp_script = "cp " + param_dir + "*_0_* " + ex_out;
-                String cp_shell = "cp.sh";
-                runCmd(cp_script, scriptbox, cp_shell);
+                copyExample(param_dir, basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + ex_out);
 
                 String result_vbl = "results_" + basename + ".vbl";
                 String tmp_vbl = localpath + output + "tmp.vbl";
@@ -1745,10 +1758,7 @@ public class MAKflow {
                 createFile(scriptbox);
                 File dir = createFile(output);
 
-                String ssh = "";
-                ssh += "cp " + localpath + "level15.1/" + basename + "_1/*_0_* " + localpath + scriptbox + "param_example.txt";
-                String cp_bash_shell = "cp.sh";
-                runCmd(ssh, scriptbox, cp_bash_shell);
+                copyExample(localpath + "level15.1/" + basename + "_1/", basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + scriptbox + "param_example.txt");
 
                 if (!doesFileExist(localpath + scriptbox + "param_example.txt")) {
                     System.out.println("ERROR: The example parameter file required for merging does not exist: " + localpath + scriptbox + "param_example.txt" + "\nExiting now...");
@@ -2209,12 +2219,14 @@ public class MAKflow {
                             } else if (param_key.equalsIgnoreCase("imin")) {
                                 try {
                                     Imin = Integer.parseInt(param_val);
+                                    Imin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("jmin")) {
                                 try {
                                     Jmin = Integer.parseInt(param_val);
+                                    Jmin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
@@ -2448,6 +2460,7 @@ public class MAKflow {
         }
         //naming of null distribution and starting point files
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        Parameters.warnSmallest(Imin, Jmin, criterion, precriterion);
         if (!noNull)
             checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
@@ -2909,6 +2922,139 @@ public class MAKflow {
             if (!nonull && Arrays.asList(CALIBRATED).contains(parts[i]))
                 setNullPaths(prm, parts[i], nullTables(tables, parts[i]));
         }
+        templateTables(prm, tables, criterion);
+    }
+
+    /**
+     * Leaves NULL_IMIN and NULL_JMIN out of the parameters of the miner runs when one of their null tables is
+     * that of the template: the mean with USE_MEAN, and in the older variants, which use this too, every
+     * component that they make no path for. Such a table can start at other sizes than those of the flow, and
+     * the two parameters count for all tables. The names of the tables of the flow give their sizes.
+     *
+     * @param prm      with the paths of the tables and IMIN and JMIN set
+     * @param tables   start of the file names of the tables of the flow, with the directory
+     * @param criteria the labels of the criterion and the preliminary criterion; one can be null
+     */
+    static void templateTables(Parameters prm, String tables, String... criteria) {
+        List<String> words = new ArrayList<String>();
+        for (String c : criteria)
+            if (c != null)
+                words.addAll(Arrays.asList(c.toUpperCase().split("_")));
+        String[][] left = {{"MEAN", prm.MEANMEAN_PATH, prm.SDMEAN_PATH}, {"MEDRMEAN", prm.MEANRMEAN_PATH, prm.SDRMEAN_PATH}, {"MEDCMEAN", prm.MEANCMEAN_PATH, prm.SDCMEAN_PATH},
+                {"MADR", prm.MEANMADR_PATH, prm.SDMADR_PATH},
+                {"LARS", prm.MEANLARS_PATH, prm.SDLARS_PATH}, {"LARSRE", prm.MEANLARSRE_PATH, prm.SDLARSRE_PATH}, {"LARSCE", prm.MEANLARSCE_PATH, prm.SDLARSCE_PATH},
+                {"COR", prm.MEANCOR_PATH, prm.SDCOR_PATH}, {"CORR", prm.MEANCORR_PATH, prm.SDCORR_PATH}, {"CORC", prm.MEANCORC_PATH, prm.SDCORC_PATH},
+                {"EUC", prm.MEANEUC_PATH, prm.SDEUC_PATH}, {"EUCR", prm.MEANEUCR_PATH, prm.SDEUCR_PATH}, {"EUCC", prm.MEANEUCC_PATH, prm.SDEUCC_PATH},
+                {"SPEARMAN", prm.MEANSPEAR_PATH, prm.SDSPEAR_PATH}, {"SPEARMANR", prm.MEANSPEARR_PATH, prm.SDSPEARR_PATH}, {"SPEARMANC", prm.MEANSPEARC_PATH, prm.SDSPEARC_PATH},
+                {"BINARY", prm.MEANBINARY_PATH, prm.SDBINARY_PATH}, {"BINARYR", prm.MEANBINARYR_PATH, prm.SDBINARYR_PATH}, {"BINARYC", prm.MEANBINARYC_PATH, prm.SDBINARYC_PATH}};
+        for (String[] component : left)
+            for (int i = 1; i < 3; i++) {
+                String path = component[i];
+                if (path == null || path.length() == 0 || path.startsWith(tables) || !(words.contains(component[0]) || prm.USE_MEAN && MEANS.contains(component[0])))
+                    continue;
+                prm.NULL_IMIN = prm.NULL_JMIN = -1;
+                if (NullSizes.inName(path) == null)
+                    System.out.println("WARNING: the name of the null table " + path + " of the template does not give its block sizes, so a search that uses it reads it from imin = " + prm.IMIN +
+                            " genes and jmin = " + prm.JMIN + " experiments on. If it starts at other sizes, please put them into its name, as in _g2_200_e2_100_");
+            }
+    }
+
+    /**
+     * Ends the flow when a search would read a two-way null table whose name does not give its block sizes,
+     * and the parameter file of the flow leaves imin or jmin out: nothing then says where the table starts.
+     * The tables that count are those that the search itself reads (ObtainNullValues.tableOf). The older
+     * variants use this too. The tables with one column are never those of the template.
+     *
+     * @param prm      with the paths of the tables set
+     * @param imin     true when the parameter file of the flow names imin
+     * @param jmin     the same for jmin
+     * @param criteria the labels of the criterion and, after it, the preliminary criterion, which can be null
+     */
+    static void requireFirstSizes(Parameters prm, boolean imin, boolean jmin, String... criteria) {
+        if (imin && jmin)
+            return;
+        String missing = imin ? "jmin" : jmin ? "imin" : "imin and jmin";
+        boolean mean = prm.USE_MEAN;
+        for (String c : criteria) {
+            int label = c == null ? 0 : StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, c) + 1;
+            if (label == 0)
+                continue;
+            Criterion crit = new Criterion(label, mean, prm.WEIGH_EXPR, prm.USE_ABS_AR, Criterion.labelHasTF(label), false);
+            //a mean in the criterion counts for the preliminary one as well (Miner), and not the other way round
+            mean = crit.usemean;
+            for (int component = ObtainNullValues.MEAN; component <= ObtainNullValues.BINARY; component++) {
+                String[] t = crit.neednull[component] ? ObtainNullValues.tableOf(prm, crit, component) : null;
+                for (int i = 1; t != null && i < 5; i += 2)
+                    if (t[i + 1] != null && t[i + 1].length() > 0 && NullSizes.inName(t[i + 1]) == null) {
+                        System.out.println("ERROR: the name of the null table " + t[i] + " = " + t[i + 1] + " of the template does not give its block sizes, and the MAKflow parameter file does not give " + missing +
+                                ", so nothing says where the table starts. Please put the sizes into its name, as in _g2_200_e2_100_, or set imin and jmin to where the table starts.\nExiting now...");
+                        System.exit(1);
+                    }
+            }
+        }
+    }
+
+    /**
+     * The runs of level 8 or 16, in all four variants: the names, without "__parameters.txt", of the parameter
+     * files that level 7 or 15 wrote into dir for the starts. Says in one line how many starts have none and
+     * why, and ends the flow when no start has one. prefix is the OUTPREFIX of level 7 or 15.
+     */
+    static List<String> runs(String dir, String prefix, String starts, String criterion, int seed, int imin, int jmin) {
+        List<String> runs = new ArrayList<String>();
+        int size = 0, small = 0;
+        //as CreateParamSet does
+        imin = Parameters.smallest(imin);
+        jmin = Parameters.smallest(jmin);
+        try {
+            ValueBlockList blocks = ValueBlockListMethods.readAny(starts);
+            for (size = 0; size < blocks.size(); size++) {
+                ValueBlock block = (ValueBlock) blocks.get(size);
+                String run = prefix + "_" + new File(starts).getName().replaceFirst("\\.[^.]*$", "") + "_" + size + "__" + criterion.toUpperCase() + "__AG_" + seed;
+                if (new File(dir + run + "__parameters.txt").exists())
+                    runs.add(run);
+                else if (block.genes.length < imin || block.exps.length < jmin)
+                    small++;
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        int skipped = size - runs.size();
+        if (skipped > 0 || size == 0)
+            System.out.println((runs.isEmpty() ? "ERROR: there is nothing to search: " : "WARNING: ") + skipped + " of the " + size + " starts of " + starts + " are skipped, because they have no parameter file in " + dir + ". " +
+                    small + " of them have fewer than " + imin + " genes or " + jmin + " experiments (imin and jmin)" + (small < skipped ? "; for the others, please run the level before this one again" : ""));
+        if (runs.isEmpty())
+            System.exit(1);
+        return runs;
+    }
+
+    /** The part of the runs with a parameter file that are finished, for level 10; 0 when there is no such file. */
+    static double finished(int results, String dir, String start, String criterion, int seed) {
+        int made = parameterFiles(dir, start, criterion, seed).length;
+        return made == 0 ? 0 : (double) results / made;
+    }
+
+    /** The names of the parameter files of this run in dir, in the order of their starts. start is the name up to the number. */
+    private static String[] parameterFiles(String dir, String start, String criterion, int seed) {
+        String end = "__" + criterion.toUpperCase() + "__AG_" + seed + "__parameters.txt";
+        String[] made = new File(dir).list((d, name) -> name.matches(Pattern.quote(start) + "\\d{1,9}" + Pattern.quote(end)));
+        if (made == null)
+            return new String[0];
+        Arrays.sort(made, Comparator.comparingInt(name -> Integer.parseInt(name.substring(start.length(), name.length() - end.length()))));
+        return made;
+    }
+
+    /**
+     * Copies the first parameter file that there is to the file to, or into it when it ends in a slash, as the
+     * example of levels 14, 18 and 20. Start 0 can have none (issue 255). Copies nothing when there is no file.
+     */
+    static void copyExample(String dir, String start, String criterion, int seed, String to) {
+        String[] made = parameterFiles(dir, start, criterion, seed);
+        if (made.length > 0)
+            try {
+                Files.copy(new File(dir + made[0]).toPath(), new File(to.endsWith("/") ? to + made[0] : to).toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
     }
 
     /**
@@ -2917,6 +3063,8 @@ public class MAKflow {
      * are in one place nothing says which belongs to the median table, so the flow ends. It also ends
      * when the name of the table does not say which scale it holds (NullScale): every miner run would
      * refuse the table.
+     *
+     * Where there is neither, it ends with its own message when there is one for other block sizes (checkSizes).
      *
      * @param start the path up to the label of the component
      * @return the path; that of the new name when there is neither
@@ -2930,7 +3078,9 @@ public class MAKflow {
             System.exit(1);
         }
         String table = old ? full : half;
-        if (new File(table).exists())
+        if (!new File(table).exists())
+            checkSizes(start + "_", false, new File(start).getAbsoluteFile().getParent() + "/");
+        else
             try {
                 NullScale.isFull(table);
             } catch (IllegalArgumentException e) {
@@ -3006,6 +3156,73 @@ public class MAKflow {
             return;
         System.out.println("ERROR: There are scale tables of two kinds in " + String.join(" and ", dirs) + ", such as " + half + " with half the interquartile range and " + full +
                 " with the full one. The two kinds are never used together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
+        System.exit(1);
+    }
+
+    /**
+     * Ends the flow when null tables of this data and these settings are there for other block sizes, and
+     * those of this run are not: those of a run before imin or jmin was changed, or from before 3 became
+     * their default (issue 223). The names of the tables hold the sizes, so such tables are never taken for
+     * those of this run, but the messages about missing tables do not say what to do. The older variants
+     * use this too.
+     *
+     * @param start the start of the names of the tables of this run; a directory before it does not count
+     * @param all   true when every table of the directory is used, whatever its name: one of other sizes is then
+     *              enough, also when nsamp, abs or the data differ as well (issue 245)
+     * @param dir   ends in a slash
+     */
+    static void checkSizes(String start, boolean all, String dir) {
+        String prefix = new File(start).getName(), like = NullSizes.without(prefix);
+        String[] names = new File(dir).list();
+        if (names == null || like == null)
+            return;
+        Arrays.sort(names);
+        String other = null;
+        boolean own = false;
+        for (String name : names) {
+            int[] sizes = name.endsWith(".txt") ? NullSizes.inName(name) : null;
+            if (sizes == null)
+                continue;
+            if (all ? Arrays.equals(sizes, NullSizes.inName(prefix)) : name.startsWith(prefix)) {
+                if (!all)
+                    return;
+                own = true;
+            } else if (other == null && (all || NullSizes.without(name).startsWith(like)))
+                other = name;
+        }
+        if (other != null && own) {
+            System.out.println("ERROR: This level averages every table in " + dir + ", and there are null tables of other block sizes beside those for the sizes of this run (" + prefix + "): " + other +
+                    ". Please move the tables of the other sizes out of this directory.\nExiting now...");
+            System.exit(1);
+        }
+        if (other != null)
+            otherSizes("there are some", dir + other, other, prefix);
+    }
+
+    /**
+     * The same for the null tasks that level 2 of an earlier run wrote: they would make tables of other sizes.
+     * Only the names after -out count, because the name of the data can hold sizes too.
+     *
+     * @param nullprefix
+     * @param tasks the file with the calls of MakeNull
+     */
+    static void checkTaskSizes(String nullprefix, String tasks) {
+        if (NullSizes.inName(nullprefix) == null || !new File(tasks).isFile())
+            return;
+        String[] words = String.join("\n", TextFile.readtoArray(tasks)).split("\\s+");
+        for (int i = 1; i < words.length; i++) {
+            String name = new File(words[i]).getName();
+            if (words[i - 1].equals("-out") && NullSizes.inName(name) != null && !Arrays.equals(NullSizes.inName(name), NullSizes.inName(nullprefix)))
+                otherSizes("the null tasks are", tasks + " with " + name, name, nullprefix);
+        }
+    }
+
+    private static void otherSizes(String what, String where, String name, String prefix) {
+        int[] now = NullSizes.inName(prefix), s = NullSizes.inName(name);
+        System.out.println("ERROR: The null tables of this run are for " + now[0] + " to " + now[1] + " genes and " + now[2] + " to " + now[3] + " experiments, and " + what + " for " +
+                s[0] + " to " + s[1] + " genes and " + s[2] + " to " + s[3] + " experiments: " + where + ". Without imin and jmin in the MAKflow parameter file both are " +
+                MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE + "; they were 2 in earlier versions. To go on with the tables that are there, please set imin = " + s[0] + ", imax = " + s[1] +
+                ", jmin = " + s[2] + " and jmax = " + s[3] + (NullSizes.without(name).startsWith(NullSizes.without(prefix)) ? "" : ", and look at nsamp, abs and the data too, because the names differ in more than the sizes") + ". For the sizes of this run, please make new null tables from level 2 on, in a workspace without the others.\nExiting now...");
         System.exit(1);
     }
 

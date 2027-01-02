@@ -635,6 +635,12 @@ public class CreateParamSet {
                 if (go) {
                     ValueBlock block = (ValueBlock) one.get(j);
                     if (!silent) System.out.println("createSet " + method + "\t" + block.toStringShort());
+                    //a search refuses a start below its smallest sizes, with every criterion
+                    int imin = Parameters.smallest(prm.IMIN), jmin = Parameters.smallest(prm.JMIN);
+                    boolean small = block.genes.length < imin || block.exps.length < jmin;
+                    if (small)
+                        System.out.println("no parameter file for the start " + j + " of " + method + ": it has " + block.genes.length + " genes and " + block.exps.length +
+                                " experiments, and a search needs " + imin + " and " + jmin + " (IMIN and JMIN)");
                     for (int k = 1; k < MINER_STATIC.CRIT_LABELS.length + 1; k++) {
                         int doindex = -1;
                         try {
@@ -649,15 +655,7 @@ public class CreateParamSet {
 
                         if (doindex != -1) {
                             int critindex = k;
-                            //condition for criteria which require nulls and minimum amd maximum block size
-                            int arrayInd = -1;
-                            try {
-                                arrayInd = MoreArray.getArrayInd(MINER_STATIC.nonullCrit, critindex);
-                            } catch (Exception e) {
-                                e.printStackTrace();
-                            }
-                            if ((block.genes.length >= MINER_STATIC.MIN_BLOCK_SIZE && block.exps.length >= MINER_STATIC.MIN_BLOCK_SIZE) ||
-                                    (arrayInd != -1)) {
+                            if (!small) {
 
                                 for (int n = 0; n < sampledirs; n++) {
                                     for (int l = min_samples; l < samples; l++) {
