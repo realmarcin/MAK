@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Date: 2027-01-01
+"""Date: 2027-01-01, changed 2027-01-02
 Issues: realmarcin/MAK #219 (the smoothing of the null tables makes peaks of its own), #221 (the smoothed tables keep
     the small constant that is added before the fit), #225 (tables with negative medians are smoothed worse in log) and
     #226 (what the message on a scale table with zeros says).
@@ -9,9 +9,11 @@ Purpose: test one Miner.R and one MAK jar.
     2. The argument usePseudo, which older jars still give, changes nothing, and no constant is left in a table.
     3. Tables and vectors with negative values or with a zero as the lowest value, at small, middle and yeast sizes,
        with and without noise: not worse than the fit of master by more than MARGIN.
-    4. log = n, and the messages when a scale is at or below zero.
-    5. MAKflow and its older variants at level 5: log is on when the parameter file does not set it, and the log of
-       level 5 says once that pseudo has no effect when the file sets it.
+    4. Every smoothed table and vector is the fit that is asked for, made here by itself in R (issue 230), and the
+       messages when a scale is at or below zero.
+    5. MAKflow and its older variants at level 5: log is on when the parameter file does not set it, log = n gives
+       other tables and the same vectors, and the log of level 5 says once that pseudo has no effect when the file
+       sets it.
 Usage: started by issue219_run_tests.sh, which sets the environment below.
 Input: ISSUE219_* environment variables: WORK, MINER, JAR, JRI (directory of JRI.jar), JAVA, R (the program), FIXTURES
     (the expression data as the runner makes them), FIXTURE11 (feature data), JOBS (optional: R sessions at a time,
@@ -129,6 +131,9 @@ class Smoothing:
     def full(self, n):
         return numbers(os.path.join(self.dir, 'fx_nulls_%s_full.txt' % n))
 
+    def text(self, n):
+        return read(os.path.join(self.dir, 'fx_nulls_%s_full.txt' % n))
+
     def ending(self):
         return None if self.exit == 0 else 'exit %s: %s' % (self.exit, ' / '.join(l for l in self.log.splitlines() if l.startswith(('Error', 'NOT SMOOTHED'))))
 
@@ -177,6 +182,10 @@ def start():
     for log in (True, False):
         for pseudo in (True, False):
             j['good', log, pseudo] = POOL.submit(Smoothing, 'good-log-%s-pseudo-%s' % ('ny'[log], 'ny'[pseudo]), good, PART, pseudo, log)
+    dice = random.Random(230)
+    noisy = {'MSER_median': table(lambda e, g: MEDIAN(e, g) * (1 + 0.05 * dice.gauss(0, 1)), PART), 'FEAT_median': vector(lambda e, g: MEDIAN(e, g) * (1 + 0.05 * dice.gauss(0, 1)), PART[1])}
+    for log in (True, False):
+        j['noise', log, True] = POOL.submit(Smoothing, 'noise-log-%s-pseudo-y' % 'ny'[log], noisy, PART, True, log)
     for n, f in (('zero', LAST), ('negative', SIGNED)):
         for log in (True, False):
             for pseudo in (True, False):
@@ -212,11 +221,11 @@ def constant(j):
             a, b = j[kind, log, True].result(), j[kind, log, False].result()
             for n in names:
                 check('log = %s, %s %s: the same bytes with usePseudo T and F' % ('ny'[log], n, {'good': 'above zero', 'zero': 'with zero as its lowest value', 'negative': 'with negative values'}[kind]),
-                      a.ending() or b.ending() or (None if a.full(n) == b.full(n) else 'the largest difference is %.3g' % max(abs(x - y) for r, s in zip(a.full(n), b.full(n)) for x, y in zip(r, s))))
+                      a.ending() or b.ending() or (None if a.text(n) == b.text(n) else 'the largest difference is %.3g' % max(abs(x - y) for r, s in zip(a.full(n), b.full(n)) for x, y in zip(r, s))))
     for kind in ('zero', 'negative'):
         a, b = j[kind, True, True].result(), j[kind, False, True].result()
         check('a table %s is fitted as it is: the same bytes with log = y and log = n' % {'zero': 'with zero as its lowest value', 'negative': 'with negative values'}[kind],
-              a.ending() or b.ending() or (None if a.full('MSER_median') == b.full('MSER_median') else 'other bytes'))
+              a.ending() or b.ending() or (None if a.text('MSER_median') == b.text('MSER_median') else 'other bytes'))
 
 
 # the fit of master with its default settings: the values moved above zero, with its constant left in, over the sizes
@@ -249,6 +258,11 @@ class Case:
         self.want = [[x - low for x in r] for r in self.want]
         return self
 
+    def crosses_zero(self, name):
+        """an error if the sampled values do not hold both signs, and the case would not test what its name says"""
+        if not min(self.cells.values()) < 0 < max(self.cells.values()):
+            raise ValueError('%s does not hold both signs' % name)
+
     def errors(self, got):
         """typical error and largest error in percent of the range, and the peaks along the genes"""
         d = [abs(a - b) if math.isfinite(a) else math.inf for r, s in zip(got, self.want) for a, b in zip(r, s)]
@@ -279,8 +293,8 @@ class Below:
             for k, c in enumerate(self.cases[s, z]):
                 if s == 'zero':
                     c.zero_lowest()
-                elif not min(c.cells.values()) < 0 < max(c.cells.values()):
-                    raise ValueError('the table %s at %s sizes does not hold both signs' % (s, size))
+                else:
+                    c.crosses_zero('the table %s at %s sizes' % (s, size))
                 tables[self.name(s, z, k)] = table(lambda e, g: c.cells[e, g], SIZES[size])
         where = 'below-%s-%s' % (size, '-'.join('%s%g' % w for w in which))
         self.q = Smoothing(where, tables, SIZES[size], pseudo=True, log=True)
@@ -297,7 +311,7 @@ class Below:
         return compared(self.cases[s, z], [self.q.full(n) for n in names], [numbers('%s/fx_nulls_%s_master.txt' % (self.q.dir, n)) for n in names])
 
 
-VECTORS = {'falls': BELOW['falls'], 'rises': BELOW['rises'], 'steep': lambda e, g: 0.5 / g - 0.05, 'zero': lambda e, g: 0.5 / g - 0.05}
+VECTORS = {'falls': lambda e, g: 0.072 * math.exp(-g / 110.0) - 0.05, 'rises': lambda e, g: 0.05 - 0.072 * math.exp(-g / 110.0), 'steep': lambda e, g: 0.5 / g - 0.05, 'zero': lambda e, g: 0.5 / g - 0.05}
 
 
 class Vectors:
@@ -313,6 +327,8 @@ class Vectors:
                     for k, c in enumerate(self.cases[size, s, z]):
                         if s == 'zero':
                             c.zero_lowest()
+                        else:
+                            c.crosses_zero('the vector %s at %s sizes' % (s, size))
                         write('%s/fx_nulls_FEAT_median_raw.txt' % self.at(size, s, z, k), vector(lambda e, g: c.cells[e, g], genes))
         calls = ''.join('setwd("%s"); tpsSmooth1D("fx_nulls_",2,%d, usePseudo=T)\n' % (self.at(*w, k), SIZES[w[0]][1][-1]) for w, cs in self.cases.items() for k in range(len(cs)))
         self.code, self.log = r_session(self.dir, 'library(fields)\nsource("%s")\n%ssetwd("%s")\n%s' % (MINER, calls, self.dir, MASTER))
@@ -356,18 +372,34 @@ def below_zero(j):
               result(q.result(), lambda q: None if all(abs(x + 0.25) < 1e-9 for r in q.full('MSER_median') for x in r) else 'another number'))
 
 
+# the fit that is asked for, of every averaged table of some sessions, over the logarithms of both sizes, and of every
+# vector, over the gene sizes: of the log of the values where that is asked for and all are above zero, else
+# of the values as they are. Vectors do not follow log = n.
+OWN = '''library(fields)
+for (d in list.files(".", "^(good|noise|zero|negative)-log-[ny]-pseudo-y$")) for (f in list.files(d, "_raw[.]txt$", full.names = TRUE)) {
+  l <- strsplit(readLines(f), "\\t"); one <- length(l) == 2
+  g <- as.numeric(if (one) l[[1]] else l[[1]][-1]); m <- if (one) as.numeric(l[[2]]) else do.call(rbind, lapply(l[-1], as.numeric))
+  log_ <- (one || grepl("-log-y-", d)) && all((if (one) m else m[, -1]) > 0); v <- if (one) m else as.vector(m[, -1]); if (log_) v <- log(v)
+  all_ <- min(g):max(g); p <- if (one) predict(sreg(g, v), x = all_)
+       else predict(Tps(as.matrix(expand.grid(log(m[, 1]), log(g))), v, scale.type = "unscaled"), x = as.matrix(expand.grid(log(min(m[, 1]):max(m[, 1])), log(all_))))
+  if (log_) p <- exp(p)
+  write(if (one) p else t(matrix(p, ncol = length(all_))), sub("raw[.]txt$", "own.txt", f), ncolumns = if (one) 1 else length(all_), sep = "\\t")
+}
+'''
+
+
 def plain(j):
-    print('== 4. log = n ==')
-    q = j['good', False, True].result()
-    d = os.path.join(WORK, 'smooth', 'own-fit')
-    code, out = r_session(d, '''library(fields); d <- "%s"
-for (n in c("MSER_median", "MSER_halfIQR")) {
-  l <- strsplit(readLines(file.path(d, paste("fx_nulls_", n, "_raw.txt", sep = ""))), "\\t"); g <- as.numeric(l[[1]][-1]); m <- do.call(rbind, lapply(l[-1], as.numeric))
-  fit <- Tps(as.matrix(expand.grid(log(m[, 1]), log(g))), as.vector(m[, -1]), scale.type = "unscaled")
-  write(t(matrix(predict(fit, as.matrix(expand.grid(log(%d:%d), log(%d:%d)))), %d)), paste("%s", n, sep = "-"), ncolumns = %d, sep = "\\t") }
-''' % (q.dir, PART[0][0], PART[0][-1], PART[1][0], PART[1][-1], PART[0][-1] - 1, d, PART[1][-1] - 1))
-    for n in ('MSER_median', 'MSER_halfIQR'):
-        check('log = n, %s: the table is the fit of the plain values over the logarithms of both sizes' % n, result(q, lambda q: 'the fit to compare with failed' if code else off(q.full(n), numbers('%s-%s' % (d, n)), 1e-5)))
+    print('== 4. The fit that is asked for (issue 230), and a scale at or below zero ==')
+    # with noise the fit does not go through the sampled values, so a constant shows that is added and taken off again
+    kinds = {'good': 'above zero', 'noise': 'above zero, with noise', 'zero': 'with zero as its lowest value', 'negative': 'with negative values'}
+    runs = {(log, k): j[k, log, True].result() for log in (True, False) for k in kinds}
+    d = os.path.join(WORK, 'smooth')
+    code, out = r_session(os.path.join(d, 'own-fit'), 'setwd("%s")\n%s' % (d, OWN))
+    for (log, k), q in runs.items():
+        for n in ('MSER_median', 'MSER_halfIQR', 'FEAT_median', 'FEAT_halfIQR')[::1 if k == 'good' else 2]:
+            way = 'the log of the values' if k in ('good', 'noise') and (log or n.startswith('FEAT')) else 'the values as they are'
+            check('log = %s, %s %s: it is the fit of %s over %s, to a millionth of the range' % ('ny'[log], n, kinds[k], way, 'the gene sizes' if n.startswith('FEAT') else 'the logarithms of both sizes'),
+                  result(q, lambda q: 'the fit to compare with failed' if code else off(q.full(n), numbers('%s/fx_nulls_%s_own.txt' % (q.dir, n)), 1e-6)))
     a, b, c = j['steep'][False].result(), j['steep'][True].result(), j['steep zero'].result()
     check('log = n, a scale that falls to nearly zero: R ends with an error, and the advice is to set log = y or to leave the setting out',
           None if a.exit and 'smoothed values are at or below zero' in a.log and 'Set log = y in the MAKflow parameter file, or leave the setting out' in a.log else a.ending() or 'it was smoothed')
@@ -409,8 +441,10 @@ def level5(cls, setting):
 def flows():
     print('== 5. Level 5 of MAKflow and its older variants ==')
     jobs = {(c, s): POOL.submit(level5, c, s) for c in CLASSES for s in ('', 'log = n', 'log = y', 'pseudo = y', 'pseudo = n')}
+    where = {}
     for (c, s), job in jobs.items():
         d, code = job.result()
+        where[c, s] = d
         script, out = '%s/level5.0/expr_main_smooth.R' % d, '%s/level5.1/expr_main_smooth.R.out' % d
         called = re.findall(r'^tpsSmooth\(.*useLog=([TF])\)', read(script), re.M) if os.path.isfile(script) else 'no script'
         made = sorted(f[len(LEVEL4):-9] for f in os.listdir(d + '/level5.1') if f.endswith('_full.txt')) if os.path.isdir(d + '/level5.1') else []
@@ -419,6 +453,10 @@ def flows():
               None if called == [wanted] and len(made) == 6 else 'useLog %s, smoothed %s, exit %s' % (called, made, code))
         said = read(out).count('The setting pseudo of the parameter file has no effect any more') if os.path.isfile(out) else 'no log'
         check('%s, %s: the log of level 5 says %s that pseudo has no effect' % (c, s or 'neither log nor pseudo set', 'once' if 'pseudo' in s else 'nowhere'), None if said == ('pseudo' in s) else 'said: %s' % said)
+    for c in CLASSES:
+        tables = {n: [read(p) if os.path.isfile(p) else None for p in ('%s/level5.1/%s%s_full.txt' % (where[c, s], LEVEL4, n) for s in ('log = n', 'log = y', ''))] for n in ('MSER_median', 'MSER_halfIQR', 'FEMR_median', 'FEMR_halfIQR', 'FEAT_median', 'FEAT_halfIQR')}
+        wrong = [n for n, (plain_, log, unset) in tables.items() if None in (plain_, log, unset) or log != unset or (plain_ == log) != n.startswith('FEAT')]
+        check('%s: log = n and log = y give different tables over both sizes and the same vectors, and no line for log gives those of log = y' % c, None if not wrong else 'not so for %s' % wrong)
 
 
 if __name__ == '__main__':

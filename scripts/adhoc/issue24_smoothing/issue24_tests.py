@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Date: 2026-12-30
+"""Date: 2026-12-30, changed 2027-01-02
 Issues: realmarcin/MAK #24 (first part: the smoothing of the averaged null tables) and #163 (level 5 leaves
     smoothed tables of an earlier run beside the new ones), with the status of the smoothing from #137.
 Purpose: test one Miner.R and one MAK jar.
@@ -161,6 +161,7 @@ class Smoothing:
 
 
 results = {}  # the sessions of part 1 by name, for part 3
+without_constant = []  # the averaged table of the constant-added sessions as it was before the constant
 NAMES = ['ctrl+drug', 'a_FEAT_b', 'raw_main', 'x_0.5IQR_raw.txt']
 CUTS = {'half': 'writeBin(b[1:(length(b) / 2)], file)', 'nothing': 'writeBin(raw(0), file)', 'last-digits': 'writeBin(b[1:(length(b) - 3)], file)', 'error': 'stop("No space left on device")'}
 
@@ -240,6 +241,15 @@ def smoothing():
     dice = random.Random(24)
     job('noise-reference', {'MSER_median': table(lambda e, g: MEDIAN(e, g) * dice.lognormvariate(0, 0.2)), 'MSER_0.5IQR': table(lambda e, g: 0.2 * dice.lognormvariate(0, 0.5)),
                             'FEAT_median': vector(lambda e, g: 0.4 * dice.lognormvariate(0, 0.2))}, miner=ENV['ISSUE24_REF_MINER'])
+    # Tables with noise, whose fit does not go through the sampled values, so that one fit cannot pass for another: a
+    # negative one moved above zero and fitted in log, as in runs from before issue 225, and one to which a thousandth of
+    # its lowest value is added before the fit over the logarithms of the sizes, which no version of Miner.R left in.
+    dice = random.Random(231)
+    job('negative-in-log-reference', {'MEAN_median': table(lambda e, g: SIGNED(e, g) + 0.005 * dice.gauss(0, 1))}, log=True, miner=ENV['ISSUE24_REF_MINER'], vectors=False)
+    noisy = {(e, g): MEDIAN(e, g) * dice.lognormvariate(0, 0.05) for e in E for g in G}
+    without_constant.append(table(lambda e, g: noisy[e, g]))
+    for l in 'ny':
+        job('constant-added-log-' + l, {'MSER_median': table(lambda e, g: noisy[e, g] + min(noisy.values()) / 1000)}, log=l == 'y', vectors=False)
     job('vector-negative-reference', text({'FEAT_median': SIGNED, 'FEAT_0.5IQR': SPREAD}), miner=ENV['ISSUE24_REF_MINER'])
 
     clean = dict(pairs(MSER=MEDIAN, FEMR=lambda e, g: 0.1 + 0.2 * BEND(e, g)), **{'FEAT_median': MEDIAN, 'FEAT_0.5IQR': SPREAD, 'MAXTF_median': MEDIAN, 'MAXTF_0.5IQR': SPREAD})
@@ -283,6 +293,7 @@ def smoothing():
            'a size is Inf': ({'MSER_median': cell('Inf', row=0)}, ['cannot be read: its sizes are not']),
            'a size twice': ({'MSER_median': cell(str(E[2]), col=0)}, ['cannot be read: its sizes are not']),
            'two rows change places': ({'MSER_median': ''.join(lines[:3] + [lines[4], lines[3]] + lines[5:])}, ['cannot be read: its sizes are not']),
+           'sizes at or below zero': ({'MSER_median': cell('0', row=1, col=0), 'FEAT_median': '-1\t4\t5\t6\n0.30\t0.35\t0.38\t0.40\n'}, ['cannot be read: it has a block size at or below zero']),
            'an empty file': ({'MSER_median': ''}, ['cannot be read']),
            'too few sizes to fit': ({'MSER_median': table(MEDIAN, E[:1], G[:2])}, ['the fit failed']),
            'four kinds at once': ({'BINARYC_median': table(zero), 'FEAT_median': vector(zero), 'MSER_median': cell('NaN'), 'SPEARMAN_0.5IQR': ''}, [zeros, 'cannot be read', '1 of its'])}
@@ -764,7 +775,18 @@ def checker():
     check('checker two runs below a directory named level3', 'each smoothed table is compared with the averaged table beside it', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
     for n in ('signed-in-log', 'vector-negative'):
         code, out = checked(results[n].dir)
-        check('checker negative tables in log, ' + n, 'good fits are ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
+        check('checker negative tables with log on, ' + n, 'they are fitted as they are, and that is ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
+    q = results['negative-in-log-reference']
+    code, out = checked(q.dir)
+    check('checker a negative table of an earlier run', 'moved above zero and fitted in log by master, over the sizes: it is ok (issue 231)', q.ending() if q.exit else None if code == 0 and verdicts(out) == {PREFIX + 'MEAN_median_full.txt': 'ok'} else 'status %d: %s' % (code, out[-300:]))
+    for l in 'ny':
+        q, d = results['constant-added-log-' + l], os.path.join(WORK, 'check', 'constant-log-' + l)
+        name = PREFIX + 'MSER_median'
+        for what, raw, want in (('beside the table with the constant it is ok', read(os.path.join(q.dir, name + '_raw.txt')), 'ok'), ('beside the averaged table it is a WRONG FIT (issue 231)', without_constant[0], 'WRONG FIT')):
+            write(d + '/' + name + '_raw.txt', raw)
+            write(d + '/' + name + '_full.txt', read(q.full('MSER_median')) if q.exit == 0 else '')
+            code, out = checked(d)
+            check('checker the constant left in over the logarithms of the sizes, log = ' + l, what, None if verdicts(out) == {name + '_full.txt': want} else 'status %d: %s' % (code, out[-300:]))
     code, out = checked(good.dir)
     check('checker what is checked', 'the last line and the help say that only the sizes with averages are compared', None if 'sizes that have averages' in out.splitlines()[-1] and 'sizes that have averages' in checked('--help')[1] else out[-300:])
     for data in NAMES[:3]:

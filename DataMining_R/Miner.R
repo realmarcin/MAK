@@ -2256,6 +2256,8 @@ tpsSmoothRead <- function(file, oned) {
   for (sizes in list(tab$y, tab$x))
     if (!all(is.finite(sizes)) || any(diff(sizes) <= 0))
       return(problem("cannot be read: its sizes are not finite numbers, each larger than the one before"))
+    else if (any(sizes <= 0))
+      return(problem("cannot be read: it has a block size at or below zero"))
   if (any(is.na(tab$values) & !trimws(values) %in% c("", "NA", "NaN")))
     return(problem("holds a value that is not a number"))
   bad <- sum(!is.finite(tab$values))

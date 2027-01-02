@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Date: 2026-12-30, changed 2027-01-01. Issues: realmarcin/MAK #24; #219 and #221 (the fit over the logarithms of
-    the sizes, without the small constant).
+"""Date: 2026-12-30, changed 2027-01-02. Issues: realmarcin/MAK #24; #219 and #221 (the fit over the logarithms of
+    the sizes, without the small constant); #231 (only fits that were made).
 Purpose: tell which smoothed null tables of a finished MAK run are damaged by the two faults of the smoothing
     that issue 24 describes. It compares each smoothed table (*_full.txt, level5.1) with its averaged table
     (*_raw.txt, level4.1). It only reads.
@@ -15,11 +15,12 @@ How: both fits, over both sizes (Tps) and over one (sreg), are smoothing splines
     table the differences between such a fit and the values it was made from add up to zero, also when each is
     multiplied by its size, whatever the noise; for a fit over the logarithms of the sizes, by the logarithm of its
     size. So a table can be told to be the fit of its averaged table, or that fit moved by a known amount, up to the
-    digits that were written. Every fit that Miner.R has made is tried: over the sizes (both kinds of tables, up to
-    issue 219) and over their logarithms (tables over both sizes, since then), with and without the log of the
-    values, and with and without the small constant that stayed in the tables up to issue 221. In log the digits of a
-    value near the lowest one say little. A value whose digits allow more than LIMIT gets no such room, so that it
-    cannot cover for the others; with several of them the table is not compared.
+    digits that were written. The fits that Miner.R has made are tried, and no others. Over the sizes, which was the
+    fit of all tables up to issue 219 and is still that of the vectors: with and without the log of the values, and
+    with and without the small constant that stayed in the tables up to issue 221. Over the logarithms of the sizes,
+    for tables over both sizes: without the constant, and in log only when every averaged value is above zero. In log
+    the digits of a value near the lowest one say little. A value whose digits allow more than LIMIT gets no such
+    room, so that it cannot cover for the others; with several of them the table is not compared.
 Verdicts:
     ok               the fit of its averaged table
     SHIFTED          that fit, moved down by the smallest value of the averaged table (the flag of a negative table
@@ -110,9 +111,10 @@ def balance(terms, limit):
 def is_fit(z, move, one_row):
     """True when the smoothed values, moved by an amount, are a spline fit of the averaged ones, None when that
     cannot be told"""
-    ways = [(size, added, log) for size in ((float,) if one_row or min(min(c[:2]) for c in z) <= 0 else (float, math.log))
-            for added in (True, False) for log in (False, True)]
     low = min(a for _, _, a, _ in z)
+    ways = [(float, added, log) for added in (True, False) for log in (False, True)]
+    if not one_row and min(min(c[:2]) for c in z) > 0:
+        ways += [(math.log, False, log) for log in ((False, True) if low > 0 else (False,))]
     shift = -low if low < 0 else 0.0
     above = [a + shift for _, _, a, _ in z if a + shift > 0]
     pseudo = min(above) / 1000 if above else 0.0
