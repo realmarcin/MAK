@@ -307,6 +307,10 @@ def smoothing():
     job('stop-scale-below-zero', steep)
     job('scale-in-log', steep, log=True)
     job('stop-scale-negative-in-log', dict(good, **{'MSER_0.5IQR': table(SIGNED)}), log=True)
+    # issue 246: one negative cell, and a fit that stays above zero
+    dented = lambda value: table(lambda e, g: value if (e, g) == (E[-1], G[-1]) else SPREAD(e, g))
+    job('stop-scale-one-negative', dict(good, **{'MSER_0.5IQR': dented(-0.01)}))
+    job('stop-scale-negative-and-zero', dict(good, **{'MSER_0.5IQR': dented(-0.01), 'FEMR_0.5IQR': dented(0.0)}))
     job('many-tables', {('C%02d_median' % i): table(zero) for i in range(60)})
     # names: the prefix is text, not a pattern, and what is in it is not a criterion and not the ending
     for name in NAMES:
@@ -356,6 +360,11 @@ def smoothing():
     check('smooth a scale at or below zero', 'with log it is taken, and every value is above zero and within 2 percent of the range of its surface', q.good({'MSER_0.5IQR': STEEP, 'MSER_median': MEDIAN}) or (None if min(map(min, numbers(q.full('MSER_0.5IQR')))) > 0 else 'a value at or below zero'))
     q = r['stop-scale-negative-in-log']
     check('smooth a negative scale', 'a 0.5IQR table with negative averages is refused with log on, and the setting log is not offered', q.stopped(['MSER_0.5IQR'], 'its averaged table holds a negative value') or ('log is offered' if 'Set log' in q.log else None))
+    q = r['stop-scale-one-negative']
+    check('smooth a scale with one negative value', 'it is refused before the first fit, although the fit would stay above zero, and no advice about the settings is given',
+          q.stopped(['MSER_0.5IQR'], 'its averaged table holds a negative value') or next(('it says ' + w for w in ('Set log', 'imin', 'jmin', 'fitted in log') if w in q.log), None))
+    check('smooth a scale with one negative value', 'beside a scale table with a zero both are named, and the advice is for the zero alone', r['stop-scale-negative-and-zero'].stopped(
+        ['MSER_0.5IQR', 'FEMR_0.5IQR'], 'MSER_0.5IQR_raw.txt: its averaged table holds a negative value', 'FEMR_0.5IQR_raw.txt: its averaged table is zero at 60 genes with 40 experiments', 'or a run without the criterion FEMR\n'))
     check('smooth 60 bad tables', 'the error names all of them', r['many-tables'].stopped(list(r['many-tables'].tables), zeros))
     for name in NAMES:
         q, p = r['name-' + name], r['name-plain']
