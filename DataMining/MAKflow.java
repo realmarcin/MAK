@@ -112,6 +112,8 @@ public class MAKflow {
     int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
     int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
+    //true when the parameter file names imin or jmin
+    boolean Imin_named = false, Jmin_named = false;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -858,6 +860,7 @@ public class MAKflow {
                 }
 
                 setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
+                requireFirstSizes(prm, Imin_named, Jmin_named, criterion, precriterion);
 
                 System.out.println("writing parameters " + prm_path);
                 prm.write(prm_path);
@@ -1445,6 +1448,7 @@ public class MAKflow {
                     precriterion_index = StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, precriterion);
 
                 setNullPaths(prm, criterion, localpath + "level5.1/" + nullprefix, TF_file, feat_file, inter_file);
+                requireFirstSizes(prm, Imin_named, Jmin_named, criterion, precriterion);
 
                 prm.clean_paths();
                 prm.write(prm_path);
@@ -2217,12 +2221,14 @@ public class MAKflow {
                             } else if (param_key.equalsIgnoreCase("imin")) {
                                 try {
                                     Imin = Integer.parseInt(param_val);
+                                    Imin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("jmin")) {
                                 try {
                                     Jmin = Integer.parseInt(param_val);
+                                    Jmin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
@@ -2953,6 +2959,41 @@ public class MAKflow {
                     System.out.println("WARNING: the name of the null table " + path + " of the template does not give its block sizes, so a search that uses it reads it from imin = " + prm.IMIN +
                             " genes and jmin = " + prm.JMIN + " experiments on. If it starts at other sizes, please put them into its name, as in _g2_200_e2_100_");
             }
+    }
+
+    /**
+     * Ends the flow when a search would read a two-way null table whose name does not give its block sizes,
+     * and the parameter file of the flow leaves imin or jmin out: nothing then says where the table starts.
+     * The tables that count are those that the search itself reads (ObtainNullValues.tableOf). The older
+     * variants use this too. The tables with one column are never those of the template.
+     *
+     * @param prm      with the paths of the tables set
+     * @param imin     true when the parameter file of the flow names imin
+     * @param jmin     the same for jmin
+     * @param criteria the labels of the criterion and the preliminary criterion; one can be null
+     */
+    static void requireFirstSizes(Parameters prm, boolean imin, boolean jmin, String... criteria) {
+        if (imin && jmin)
+            return;
+        String missing = imin ? "jmin" : jmin ? "imin" : "imin and jmin";
+        boolean mean = prm.USE_MEAN;
+        for (String c : criteria)
+            mean |= c != null && c.toUpperCase().contains("MEAN");
+        for (String c : criteria) {
+            int label = c == null ? 0 : StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, c) + 1;
+            if (label == 0)
+                continue;
+            Criterion crit = new Criterion(label, mean, prm.WEIGH_EXPR, prm.USE_ABS_AR, Criterion.labelHasTF(label), false);
+            for (int component = ObtainNullValues.MEAN; component <= ObtainNullValues.BINARY; component++) {
+                String[] t = crit.neednull[component] ? ObtainNullValues.tableOf(prm, crit, component) : null;
+                for (int i = 1; t != null && i < 5; i += 2)
+                    if (t[i + 1] != null && t[i + 1].length() > 0 && NullSizes.inName(t[i + 1]) == null) {
+                        System.out.println("ERROR: the name of the null table " + t[i] + " = " + t[i + 1] + " of the template does not give its block sizes, and the MAKflow parameter file does not give " + missing +
+                                ", so nothing says where the table starts. Please put the sizes into its name, as in _g2_200_e2_100_, or set imin and jmin to where the table starts.\nExiting now...");
+                        System.exit(1);
+                    }
+            }
+        }
     }
 
     /**

@@ -286,12 +286,19 @@ def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=Fal
             text += '%s = %s #\n' % (k, v)
     write(d + '/template.txt', text)
     write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = expr_main.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\n%simax = 6\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n'
-          % (t.JARS['new'][1], n, stop or n, label, d, os.path.dirname(d), os.path.basename(d), '' if given is None else 'imin = %d\njmin = %d\n' % (given, given)))
+          % (t.JARS['new'][1], n, stop or n, label, d, os.path.dirname(d), os.path.basename(d), '' if given is None else '%s = 3\n' % given if isinstance(given, str) else 'imin = %d\njmin = %d\n' % (given, given)))
     if makes_nulls:
         for seed in '123':
             makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix, seed), first, seed)
             if beside:
                 makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix.replace('_g%d_6_e%d_' % (first, first), '_g%d_6_e%d_' % (beside, beside)), seed), beside, seed)
+    return flow(d, cls)
+
+
+def flow(d, cls, start=None):
+    """Runs the flow of a workspace, from another level when start is given"""
+    if start:
+        write(d + '/flow.txt', re.sub(r'(?m)^(start|stop) = .*', lambda m: '%s = %d' % (m.group(1), start), read(d + '/flow.txt')))
     r = t.java(d, t.JARS['new'][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=170)
     r.errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or ' not in l]
     r.params = {}
@@ -377,7 +384,7 @@ def restarts():
 def mean():
     print('== 9. Tables that the template names, as those of the mean with USE_MEAN: first sizes of their own ==')
     own = {n: {k: t.table('%s/mean/%s_%s.txt' % (t.WORK, n, k), a, 0.01, genes=5, experiments=5, first=(2, 2)) for k, a in (('median', 0.4), ('halfIQR', 0.1))} for n in ('expr_g2_6_e2_6_X', 'plain')}
-    jobs = {(c, n, l): submit(level, 'mean-%s-%s-%d' % (c.replace(' ', '-'), n, l), c, l, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', own[n]['median']), ('SDCMEAN_PATH', own[n]['halfIQR'])))
+    jobs = {(c, n, l): submit(level, 'mean-%s-%s-%d' % (c.replace(' ', '-'), n, l), c, l, 3, 3 if n == 'plain' else None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', own[n]['median']), ('SDCMEAN_PATH', own[n]['halfIQR'])))
             for c in CLASSES for n in own for l in (7, 15)}
     searches = {}
     for (c, n, l), j in jobs.items():
@@ -396,6 +403,25 @@ def mean():
         line = [x for x in s.out.split('\n') if x.startswith('the null tables start at ')]
         words = ('3 genes (from the file name) and 3 experiments (from the file name): MSEC, FEMC, KENDALLC', '2 genes (from the file name) and 2 experiments (from the file name): MEDCMEAN' if named else '3 genes (from IMIN) and 3 experiments (from JMIN): MEDCMEAN')
         check(s.status == 0 and len(line) == 1 and all(w in line[0] for w in words), what + ': the search reads each table from its own first sizes', seen(s) + str(line))
+    # without sizes in the name, and the file of the flow leaves imin or jmin out: nobody can tell where the table starts
+    plain_, other = own['plain'], own['expr_g2_6_e2_6_X']
+    jobs = {(c, l, g): submit(level, 'mean-stop-%s-%d-%s' % (c.replace(' ', '-'), l, g or 'none'), c, l, 3, g, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', other['median']), ('SDCMEAN_PATH', plain_['halfIQR'])))
+            for c in CLASSES for l in (7, 15) for g in (None, 'imin', 'jmin')}
+    for (c, l, g), j in jobs.items():
+        r, missing = j.result(), {None: 'imin and jmin', 'imin': 'jmin', 'jmin': 'imin'}[g]
+        ok = r.status == 1 and len(r.errors) == 1 and all(w in r.errors[0] for w in ('SDCMEAN_PATH = ' + plain_['halfIQR'], 'does not give %s,' % missing, '_g2_200_e2_100_', 'where the table starts'))
+        check(ok and not glob.glob(r.dir + '/level7_iter1.*/**/*param*', recursive=True) and not glob.glob(r.dir + '/level15.*/**/*param*', recursive=True),
+              '%s, level %d, a table of the mean without sizes in its name, and no %s: it stops before a parameter file is written, and names the table and both ways out' % (c, l, missing), seen(r) + str(r.errors) + str(r.params.keys()))
+    # a table that the search does not read stops nothing
+    for c in CLASSES:
+        r = level('mean-unused-' + c.replace(' ', '-'), c, 7, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', other['median']), ('SDCMEAN_PATH', other['halfIQR']), ('MEANRMEAN_PATH', plain_['median']), ('SDRMEAN_PATH', plain_['halfIQR'])))
+        check(r.status == 0 and r.params, '%s, no imin and jmin, and tables of the mean of rows without sizes, which a criterion of columns does not use: it goes on' % c, seen(r) + str(r.errors))
+    for c in ('v1', 'Cori'):
+        r = level('spearman-nonull-' + c, c, 7, 3, None, label='SPEARMAN_nonull', template=(('MEANSPEAR_PATH', plain_['median']), ('SDSPEAR_PATH', plain_['halfIQR'])))
+        check(r.status == 0 and r.params, '%s, no imin and jmin, SPEARMAN_nonull, and tables of SPEARMAN without sizes: it goes on' % c, seen(r) + str(r.errors))
+    for c in ('v1', 'Cori', 'JBEI v2'):
+        r = level('madr-stop-' + c.replace(' ', '-'), c, 7, 3, None, label='MADR', template=(('MEANMADR_PATH', plain_['median']), ('SDMADR_PATH', plain_['halfIQR'])))
+        check(r.status == 1 and len(r.errors) == 1 and 'MEANMADR_PATH = ' + plain_['median'] in r.errors[0] and not r.params, '%s, a table of MADR without sizes in its name, and no imin and jmin: it stops' % c, seen(r) + str(r.errors))
     # the older variants also leave these to the template
     for c in ('v1', 'Cori', 'JBEI v2'):
         r = level('template-madr-' + c.replace(' ', '-'), c, 7, 3, None, label='MADR', template=(('MEANMADR_PATH', own['expr_g2_6_e2_6_X']['median']), ('SDMADR_PATH', own['expr_g2_6_e2_6_X']['halfIQR'])))

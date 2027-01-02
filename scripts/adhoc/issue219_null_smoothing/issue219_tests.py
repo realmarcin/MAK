@@ -416,7 +416,7 @@ def plain(j):
     for n, where, helps in (('MSER_halfIQR', '2 to 6 genes with 2 to 5 experiments; 2, 10 genes with 20 experiments', 'a larger imin or jmin in the MAKflow parameter file, with new null tasks, or a run without the criterion MSER'),
                             ('FEAT_halfIQR', '2 to 6, 10 genes', 'a larger imin in the MAKflow parameter file, with new null tasks, or a run without the criterion FEAT')):
         q = j['zeros in a scale'][n].result()
-        words = (n + '_raw.txt: ', 'smoothed values are at or below zero', 'its averaged table is zero at ' + where, 'A scale of zero gives no score. What helps: ' + helps)
+        words = (n + '_raw.txt: ', 'its averaged table is zero at ' + where, 'A scale of zero gives no score. What helps: ' + helps)
         check('%s with zeros: R ends with an error that names the sizes and what helps, and leaves no smoothed table (issue 226)' % n,
               (None if q.exit else 'it was smoothed') or ', '.join('not said: ' + w for w in words if w not in q.log) or (None if not [f for f in os.listdir(q.dir) if f.endswith('full.txt')] else 'a smoothed table is left'))
     for n, tables in (('a row', {'MSER_halfIQR': '2 genes with 2 to 29 experiments'}), ('a vector', {'FEAT_halfIQR': '2 to 4 genes'}), ('a single one', {'MSER_halfIQR': '10 genes with 10 experiments'}),

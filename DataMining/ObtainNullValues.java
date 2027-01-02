@@ -23,7 +23,7 @@ import static util.MoreArray.extractColumn;
  */
 public class ObtainNullValues {
     /*The components in the order of Criterion.neednull.*/
-    private final static int MEAN = 0, MSE = 1, REG = 2, KENDALL = 3, COR = 4, EUC = 5, SPEARMAN = 6, BINARY = 7;
+    final static int MEAN = 0, MSE = 1, REG = 2, KENDALL = 3, COR = 4, EUC = 5, SPEARMAN = 6, BINARY = 7;
     /*The components without a flag there.*/
     private final static int INTER = 8, FEAT = 9, TF = 10;
     private final static String WAY_OUT = "To score without calibration use a nonull criterion";
@@ -597,6 +597,10 @@ public class ObtainNullValues {
      * @return
      */
     private String[] tableOf(Criterion c, int component) {
+        return tableOf(prm, c, component);
+    }
+
+    static String[] tableOf(Parameters prm, Criterion c, int component) {
         switch (component) {
             case MEAN:
                 return !(c.usemean || prm.USE_MEAN) ? null :

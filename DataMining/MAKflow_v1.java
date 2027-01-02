@@ -114,6 +114,8 @@ public class MAKflow_v1 {
     int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
     int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
+    //true when the parameter file names imin or jmin
+    boolean Imin_named = false, Jmin_named = false;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -853,6 +855,7 @@ public class MAKflow_v1 {
                 }
 
                 MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
+                MAKflow.requireFirstSizes(prm, Imin_named, Jmin_named, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -1507,6 +1510,7 @@ public class MAKflow_v1 {
                 }
 
                 MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
+                MAKflow.requireFirstSizes(prm, Imin_named, Jmin_named, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -2030,12 +2034,14 @@ public class MAKflow_v1 {
                             } else if (param_key.equalsIgnoreCase("imin")) {
                                 try {
                                     Imin = Integer.parseInt(param_val);
+                                    Imin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("jmin")) {
                                 try {
                                     Jmin = Integer.parseInt(param_val);
+                                    Jmin_named = true;
                                 } catch (Exception e) {
                                     e.printStackTrace();
                                 }
