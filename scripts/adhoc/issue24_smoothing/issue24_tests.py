@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Date: 2026-12-30
+"""Date: 2026-12-30, changed 2027-01-02
 Issues: realmarcin/MAK #24 (first part: the smoothing of the averaged null tables) and #163 (level 5 leaves
     smoothed tables of an earlier run beside the new ones), with the status of the smoothing from #137.
 Purpose: test one Miner.R and one MAK jar.
@@ -161,6 +161,7 @@ class Smoothing:
 
 
 results = {}  # the sessions of part 1 by name, for part 3
+without_constant = []  # the averaged table of the constant-added sessions as it was before the constant
 NAMES = ['ctrl+drug', 'a_FEAT_b', 'raw_main', 'x_0.5IQR_raw.txt']
 CUTS = {'half': 'writeBin(b[1:(length(b) / 2)], file)', 'nothing': 'writeBin(raw(0), file)', 'last-digits': 'writeBin(b[1:(length(b) - 3)], file)', 'error': 'stop("No space left on device")'}
 
@@ -240,6 +241,15 @@ def smoothing():
     dice = random.Random(24)
     job('noise-reference', {'MSER_median': table(lambda e, g: MEDIAN(e, g) * dice.lognormvariate(0, 0.2)), 'MSER_0.5IQR': table(lambda e, g: 0.2 * dice.lognormvariate(0, 0.5)),
                             'FEAT_median': vector(lambda e, g: 0.4 * dice.lognormvariate(0, 0.2))}, miner=ENV['ISSUE24_REF_MINER'])
+    # Tables with noise, whose fit does not go through the sampled values, so that one fit cannot pass for another: a
+    # negative one moved above zero and fitted in log, as in runs from before issue 225, and one to which a thousandth of
+    # its lowest value is added before the fit over the logarithms of the sizes, which no version of Miner.R left in.
+    dice = random.Random(231)
+    job('negative-in-log-reference', {'MEAN_median': table(lambda e, g: SIGNED(e, g) + 0.005 * dice.gauss(0, 1))}, log=True, miner=ENV['ISSUE24_REF_MINER'], vectors=False)
+    noisy = {(e, g): MEDIAN(e, g) * dice.lognormvariate(0, 0.05) for e in E for g in G}
+    without_constant.append(table(lambda e, g: noisy[e, g]))
+    for l in 'ny':
+        job('constant-added-log-' + l, {'MSER_median': table(lambda e, g: noisy[e, g] + min(noisy.values()) / 1000)}, log=l == 'y', vectors=False)
     job('vector-negative-reference', text({'FEAT_median': SIGNED, 'FEAT_0.5IQR': SPREAD}), miner=ENV['ISSUE24_REF_MINER'])
 
     clean = dict(pairs(MSER=MEDIAN, FEMR=lambda e, g: 0.1 + 0.2 * BEND(e, g)), **{'FEAT_median': MEDIAN, 'FEAT_0.5IQR': SPREAD, 'MAXTF_median': MEDIAN, 'MAXTF_0.5IQR': SPREAD})
@@ -250,7 +260,6 @@ def smoothing():
         job('clean-%s-reference' % setting(p, l), text(clean), pseudo=p, log=l, miner=ENV['ISSUE24_REF_MINER'])
     alone = {'MEAN_median': RISING}
     job('negative-alone', text(alone))
-    job('negative-alone-reference', text(alone), miner=ENV['ISSUE24_REF_MINER'])
     job('signed-in-log', text(pairs(MEAN=SIGNED, MSER=MEDIAN)), log=True)
 
     good = text(dict(pairs(FEMR=MEDIAN, MSER=MEDIAN), **{'FEAT_median': MEDIAN, 'FEAT_0.5IQR': SPREAD}))
@@ -284,15 +293,15 @@ def smoothing():
            'a size is Inf': ({'MSER_median': cell('Inf', row=0)}, ['cannot be read: its sizes are not']),
            'a size twice': ({'MSER_median': cell(str(E[2]), col=0)}, ['cannot be read: its sizes are not']),
            'two rows change places': ({'MSER_median': ''.join(lines[:3] + [lines[4], lines[3]] + lines[5:])}, ['cannot be read: its sizes are not']),
+           'sizes at or below zero': ({'MSER_median': cell('0', row=1, col=0), 'FEAT_median': '-1\t4\t5\t6\n0.30\t0.35\t0.38\t0.40\n'}, ['cannot be read: it has a block size at or below zero']),
            'an empty file': ({'MSER_median': ''}, ['cannot be read']),
-           'one negative number everywhere': ({'MSER_median': table(lambda e, g: -0.25)}, ['the same negative number']),
            'too few sizes to fit': ({'MSER_median': table(MEDIAN, E[:1], G[:2])}, ['the fit failed']),
            'four kinds at once': ({'BINARYC_median': table(zero), 'FEAT_median': vector(zero), 'MSER_median': cell('NaN'), 'SPEARMAN_0.5IQR': ''}, [zeros, 'cannot be read', '1 of its'])}
     for n, (t, _) in bad.items():
         job('stop-' + n.replace(' ', '-'), dict(good, **t))
     job('stop-zeros-without-pseudo', dict(good, MSER_median=table(zero)), pseudo=False)
     some = lambda e, g: 0.0 if (e, g) == (E[2], G[3]) else MEDIAN(e, g)
-    job('stop-a-zero-in-log-without-pseudo', dict(good, MSER_median=table(some)), pseudo=False, log=True)
+    job('a-zero-in-log-without-pseudo', dict(good, MSER_median=table(some)), pseudo=False, log=True)
 
     steep = dict(good, **{'MSER_0.5IQR': table(STEEP)})
     job('stop-scale-below-zero', steep)
@@ -319,22 +328,28 @@ def smoothing():
     for n, s in cases.items():
         q = r[n.replace(' ', '-').replace(',', '')]
         check('smooth ' + n, 'status 0, and each of the %d smoothed tables is within 2 percent of the range of its surface' % len(s), q.good(s))
+    # Issue 219 changed the fit over both sizes, and since issue 221 pseudo has no effect: no constant is added. What is
+    # left of master is the fit of the vectors above zero, which its tables with pseudo = n show.
+    vectors = [n for n in clean if n.startswith(('FEAT', 'MAXTF'))]
     for p, l in four:
         c = 'clean, pseudo %s, log %s' % ('ny'[p], 'ny'[l])
-        check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes of master', r['clean-' + setting(p, l)].as_reference(r['clean-%s-reference' % setting(p, l)]))
+        if p:
+            check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes that pseudo n gives', r['clean-' + setting(p, l)].as_reference(r['clean-' + setting(False, l)]))
+        else:
+            check('smooth ' + c, 'status 0 and the 4 vectors have the bytes of master', r['clean-' + setting(p, l)].as_reference(r['clean-%s-reference' % setting(p, l)], vectors))
         check('smooth ' + c, 'they lie within 2 percent of their surfaces', r['clean-' + setting(p, l)].good(clean))
-    check('smooth negative-alone', 'a negative table by itself that did not start the second fit has the bytes of master', r['negative-alone'].as_reference(r['negative-alone-reference']))
     check('smooth negative-alone', 'it lies within 2 percent of its surface', r['negative-alone'].good(alone))
-    # In log the shifted table has one cell at the pseudocount, a thousandth of the next: the fit is bent around it, on master too.
+    # Since issue 225 a table with a negative value is fitted as it is, also with log on.
     q = r['vector-negative']
-    check('smooth a negative vector', 'it is shifted back: within 60 percent of the range of its surface, where master is off by more than the whole range', q.good({'FEAT_median': SIGNED}, 0.6))
+    check('smooth a negative vector', 'it lies within 2 percent of its surface, where master is off by more than the whole range', q.good({'FEAT_median': SIGNED}))
     check('smooth a negative vector', 'the tables beside it lie within 2 percent of their surfaces', q.good({n: f for n, f in signed.items() if n != 'FEAT_median'}))
-    check('smooth signed-in-log', 'a negative table over both sizes in log lies within 20 percent of the range of its surface', r['signed-in-log'].good({'MEAN_median': SIGNED}, 0.2))
+    check('smooth signed-in-log', 'a negative table over both sizes lies within 2 percent of its surface with log on too', r['signed-in-log'].good({'MEAN_median': SIGNED}))
     check('smooth signed-in-log', 'the tables after a negative one lie within 2 percent of their surfaces with log on too', r['signed-in-log'].good({'MEAN_0.5IQR': SPREAD, 'MSER_median': MEDIAN, 'MSER_0.5IQR': SPREAD}))
     for n, (t, words) in bad.items():
         check('smooth ' + n, 'R ends with an error that names %s and no other table, says why, and leaves no smoothed table' % ', '.join(sorted(t)), r['stop-' + n.replace(' ', '-')].stopped(list(t), *words))
     check('smooth zeros without pseudo', 'the same without a pseudocount, where the fit itself would run', r['stop-zeros-without-pseudo'].stopped(['MSER_median'], zeros))
-    check('smooth a zero in log without pseudo', 'the error names the table, and the message names the setting pseudo', r['stop-a-zero-in-log-without-pseudo'].stopped(['MSER_median'], 'the setting "pseudo" of the MAKflow parameter file'))
+    q = r['a-zero-in-log-without-pseudo']
+    check('smooth a zero in log without pseudo', 'the table is fitted as it is, and its log says why; the tables beside it lie within 2 percent of their surfaces', q.good({'FEMR_median': MEDIAN, 'FEAT_median': MEDIAN}) or (None if os.path.isfile(q.full('MSER_median')) and 'fx_nulls_MSER_median_raw.txt is not fitted in log, because it holds a zero or a negative value' in q.log else 'it is not said, or the table is missing'))
     check('smooth a scale at or below zero', 'without log the error names the 0.5IQR table and the setting log, and leaves no smoothed table, not of the vectors either', r['stop-scale-below-zero'].stopped(['MSER_0.5IQR'], 'smoothed values are at or below zero', 'Set log = y in the MAKflow parameter file'))
     check('smooth a scale at or below zero', 'the same when only tpsSmooth is called', r['without-vectors'].stopped(['MSER_0.5IQR'], 'Set log = y'))
     q = r['scale-in-log']
@@ -512,7 +527,9 @@ class Flow:
 def flow():
     print('== 2. MAKflow, levels 4 and 5 ==')
     tasks, mean = null_tasks('tasks', 'MSER_FEMR_feat'), null_tasks('tasks-mean', 'MEDRMEAN', (1,))
-    ref = Flow('reference', tasks).run(jar=ENV['ISSUE24_REF_JAR'], miner=ENV['ISSUE24_REF_MINER'])
+    # MAKflow of master with the Miner.R under test: the tables are compared for what MAKflow does with them, and the
+    # fit itself has changed since (issues 219 and 221)
+    ref = Flow('reference', tasks).run(jar=ENV['ISSUE24_REF_JAR'])
     want = {n: b for n, b in tree(ref.at('level5.1')).items() if n.endswith('full.txt')}
     if ref.exit or sorted(want) != names(THREE):
         raise SystemExit('the reference run: ' + ref.ending())
@@ -526,7 +543,7 @@ def flow():
                 h.write(b)
 
     f = Flow('normal', tasks).run()
-    check('flow normal', 'levels 4 and 5 complete, level5.1 holds the six smoothed tables with the bytes of master, and nothing is set aside', f.completed(THREE, want) or ('SET ASIDE' if 'SET ASIDE' in f.out else None))
+    check('flow normal', 'levels 4 and 5 complete, level5.1 holds the six smoothed tables with the bytes that MAKflow of master gets from the same Miner.R, and nothing is set aside', f.completed(THREE, want) or ('SET ASIDE' if 'SET ASIDE' in f.out else None))
     f = Flow('stdout-off', tasks).run(stdout=False)
     check('flow stdout off', 'the same with standard output off, and the output of R is in level5.0/Rsmooth_shell.sh.out', f.completed(THREE, want) or (None if os.path.isfile(f.at('level5.0/Rsmooth_shell.sh.out')) and 'wrote' in read(f.at('level5.0/Rsmooth_shell.sh.out')) else 'no output of R'))
     Flow('mean-reference', mean).run(crit='MEDRMEAN', jobs=1, jar=ENV['ISSUE24_REF_JAR'], miner=ENV['ISSUE24_REF_MINER'])
@@ -599,7 +616,7 @@ def flow():
     f = Flow('narrower', tasks).run()
     before = {n: b for n, b in tree(f.at('level5.1')).items() if n.endswith('full.txt')}
     f.run(crit='MSER')
-    check('flow a narrower run', 'after a run of three criteria one of MSER alone leaves only its two tables in level5.1, with the bytes of master', f.completed(ONE, want))
+    check('flow a narrower run', 'after a run of three criteria one of MSER alone leaves only its two tables in level5.1, with the same bytes as MAKflow of master', f.completed(ONE, want))
     check('flow a narrower run', 'the six of before are in level5.1/set_aside_1, byte for byte, and standard output says so once', f.holds('level5.1/set_aside_1', before) or (None if f.out.count('SET ASIDE: the smoothed tables') == 1 and f.at('level5.1/set_aside_1/') in f.out else 'it is not said'))
     f = Flow('left-in-both', tasks).run()
     put(f, 5, marked('left in level5.1'))
@@ -613,7 +630,7 @@ def flow():
         ok = ok or f.completed(crits, want)
         put(f, 5, {n: ('run %d %s' % (i, n)).encode() for n in names(crits)})  # so that the runs can be told apart
         kept.append({n: ('run %d %s' % (i, n)).encode() for n in names(crits)})
-    check('flow three runs', 'three runs of levels 4 and 5 one after another, the second narrower: each leaves its own smoothed tables in level5.1, with the bytes of master', ok)
+    check('flow three runs', 'three runs of levels 4 and 5 one after another, the second narrower: each leaves its own smoothed tables in level5.1, with the same bytes as MAKflow of master', ok)
     check('flow three runs', 'the smoothed tables of the first are in level5.1/set_aside_1 and those of the second in set_aside_2', f.holds('level5.1/set_aside_1', kept[0]) or f.holds('level5.1/set_aside_2', kept[1]))
     asides = [sorted(tree(f.at('level4.1', 'set_aside_%d' % i))) for i in (1, 2)]
     check('flow three runs', 'the averaged tables of the first two are in the set_aside directories of level4.1', None if asides == [names(THREE, 'raw'), names(ONE, 'raw')] else asides)
@@ -758,7 +775,18 @@ def checker():
     check('checker two runs below a directory named level3', 'each smoothed table is compared with the averaged table beside it', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
     for n in ('signed-in-log', 'vector-negative'):
         code, out = checked(results[n].dir)
-        check('checker negative tables in log, ' + n, 'good fits are ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
+        check('checker negative tables with log on, ' + n, 'they are fitted as they are, and that is ok, also near the lowest value', None if code == 0 else 'status %d: %s' % (code, verdicts(out)))
+    q = results['negative-in-log-reference']
+    code, out = checked(q.dir)
+    check('checker a negative table of an earlier run', 'moved above zero and fitted in log by master, over the sizes: it is ok (issue 231)', q.ending() if q.exit else None if code == 0 and verdicts(out) == {PREFIX + 'MEAN_median_full.txt': 'ok'} else 'status %d: %s' % (code, out[-300:]))
+    for l in 'ny':
+        q, d = results['constant-added-log-' + l], os.path.join(WORK, 'check', 'constant-log-' + l)
+        name = PREFIX + 'MSER_median'
+        for what, raw, want in (('beside the table with the constant it is ok', read(os.path.join(q.dir, name + '_raw.txt')), 'ok'), ('beside the averaged table it is a WRONG FIT (issue 231)', without_constant[0], 'WRONG FIT')):
+            write(d + '/' + name + '_raw.txt', raw)
+            write(d + '/' + name + '_full.txt', read(q.full('MSER_median')) if q.exit == 0 else '')
+            code, out = checked(d)
+            check('checker the constant left in over the logarithms of the sizes, log = ' + l, what, None if verdicts(out) == {name + '_full.txt': want} else 'status %d: %s' % (code, out[-300:]))
     code, out = checked(good.dir)
     check('checker what is checked', 'the last line and the help say that only the sizes with averages are compared', None if 'sizes that have averages' in out.splitlines()[-1] and 'sizes that have averages' in checked('--help')[1] else out[-300:])
     for data in NAMES[:3]:

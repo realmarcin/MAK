@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Date: 2026-12-30. Issue: realmarcin/MAK #24.
+"""Date: 2026-12-30, changed 2027-01-02. Issues: realmarcin/MAK #24; #219 and #221 (the fit over the logarithms of
+    the sizes, without the small constant); #231 (only fits that were made).
 Purpose: tell which smoothed null tables of a finished MAK run are damaged by the two faults of the smoothing
     that issue 24 describes. It compares each smoothed table (*_full.txt, level5.1) with its averaged table
     (*_raw.txt, level4.1). It only reads.
@@ -12,11 +13,14 @@ What is compared: a smoothed table and the averaged tables of the same name in t
     knows only whether they are finite and, in a scale table (halfIQR or 0.5IQR), above zero.
 How: both fits, over both sizes (Tps) and over one (sreg), are smoothing splines. At the sizes of the averaged
     table the differences between such a fit and the values it was made from add up to zero, also when each is
-    multiplied by its size, whatever the noise. So a table can be told to be the fit of its averaged table, or
-    that fit moved by a known amount, up to the digits that were written. It is tried with and without the
-    log and the pseudocount. In log the digits of a value near the lowest one say little. A value whose digits allow
-    more than LIMIT gets no such room, so that it cannot cover for the others; with several of them the table is not
-    compared.
+    multiplied by its size, whatever the noise; for a fit over the logarithms of the sizes, by the logarithm of its
+    size. So a table can be told to be the fit of its averaged table, or that fit moved by a known amount, up to the
+    digits that were written. The fits that Miner.R has made are tried, and no others. Over the sizes, which was the
+    fit of all tables up to issue 219 and is still that of the vectors: with and without the log of the values, and
+    with and without the small constant that stayed in the tables up to issue 221. Over the logarithms of the sizes,
+    for tables over both sizes: without the constant, and in log only when every averaged value is above zero. In log
+    the digits of a value near the lowest one say little. A value whose digits allow more than LIMIT gets no such
+    room, so that it cannot cover for the others; with several of them the table is not compared.
 Verdicts:
     ok               the fit of its averaged table
     SHIFTED          that fit, moved down by the smallest value of the averaged table (the flag of a negative table
@@ -104,34 +108,37 @@ def balance(terms, limit):
     return all(abs(sum(t[0] * t[k] for t in rest) + d * at) <= 2 * room for k, at in ((2, x1), (3, x2)))
 
 
-def is_fit(z, move):
+def is_fit(z, move, one_row):
     """True when the smoothed values, moved by an amount, are a spline fit of the averaged ones, None when that
     cannot be told"""
     low = min(a for _, _, a, _ in z)
+    ways = [(float, added, log) for added in (True, False) for log in (False, True)]
+    if not one_row and min(min(c[:2]) for c in z) > 0:
+        ways += [(math.log, False, log) for log in ((False, True) if low > 0 else (False,))]
     shift = -low if low < 0 else 0.0
     above = [a + shift for _, _, a, _ in z if a + shift > 0]
     pseudo = min(above) / 1000 if above else 0.0
     middle = lambda v: ((max(v) + min(v)) / 2.0, (max(v) - min(v)) / 2.0 or 1.0)
-    (e0, e1), (g0, g1) = middle([c[0] for c in z]), middle([c[1] for c in z])
     found = False
-    for p in (pseudo, 0.0):
-        for log in (False, True):
-            terms = []
-            for e, g, a, b in z:
-                x, y, at = a + shift + p, b + move + shift, ((e - e0) / e1, (g - g0) / g1)
-                digits = 1e-6 * (abs(b) + abs(move))  # seven digits are written
-                if not log:
-                    terms.append((y - x, digits + 1e-7 * abs(x)) + at + (0.0, 0.0, 0.0))
-                elif x <= 0 or y <= -digits:
-                    break
-                else:
-                    off = digits / y if y > 0 else math.inf
-                    terms.append((math.log(y) - math.log(x) if y > 0 else 0.0, off + 1e-7 * abs(math.log(x))) + at + (math.log(x), y, digits))
+    for size, added, log in ways:
+        p = pseudo if added else 0.0
+        (e0, e1), (g0, g1) = middle([size(c[0]) for c in z]), middle([size(c[1]) for c in z])
+        terms = []
+        for e, g, a, b in z:
+            x, y, at = a + shift + p, b + move + shift, ((size(e) - e0) / e1, (size(g) - g0) / g1)
+            digits = 1e-6 * (abs(b) + abs(move))  # seven digits are written
+            if not log:
+                terms.append((y - x, digits + 1e-7 * abs(x)) + at + (0.0, 0.0, 0.0))
+            elif x <= 0 or y <= -digits:
+                break
             else:
-                one = balance(terms, LIMIT if log else math.inf)
-                if one:
-                    return True
-                found = None if one is None else found
+                room = digits / y if y > 0 else math.inf
+                terms.append((math.log(y) - math.log(x) if y > 0 else 0.0, room + 1e-7 * abs(math.log(x))) + at + (math.log(x), y, digits))
+        else:
+            one = balance(terms, LIMIT if log else math.inf)
+            if one:
+                return True
+            found = None if one is None else found
     return found
 
 
@@ -143,7 +150,7 @@ def compare(raw, full, one_row):
     a, b = [c[2] for c in z], [x for r in full for x in r]
     low, high = min(a), max(a)
     note = 'averaged %.4g..%.4g, smoothed %.4g..%.4g' % (low, high, min(b), max(b))
-    fits = [is_fit(z, 0.0), is_fit(z, abs(low)), low < 0 and is_fit(z, low)]
+    fits = [is_fit(z, 0.0, one_row), is_fit(z, abs(low), one_row), low < 0 and is_fit(z, low, one_row)]
     if fits[0]:
         return 'ok', note
     if fits[1]:

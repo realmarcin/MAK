@@ -7,8 +7,8 @@
 #          be run against a baseline build and a candidate build. It makes the fixture files and
 #          runs one stage: issue24_tests.py, which starts R, MakeNull, MAKflow and
 #          check_smoothed_tables.py as child processes. The null tasks are made by the reference
-#          jar, a build of master; the smoothed tables that master's Miner.R makes from clean tables
-#          are those that must not change. Only the synthetic fixture of the issue 11 tests is used,
+#          jar, a build of master. Of the smoothed tables that master's Miner.R makes from clean tables
+#          only the vectors must not change: issues 219 and 221 changed the fit over both sizes. Only the synthetic fixture of the issue 11 tests is used,
 #          read in place.
 # Inputs:  $1 MAK_JAR   jar under test
 #          $2 REFERENCE_JAR  a build of master

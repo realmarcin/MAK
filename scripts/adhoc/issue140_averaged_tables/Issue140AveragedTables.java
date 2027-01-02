@@ -578,7 +578,8 @@ public class Issue140AveragedTables {
         String params = "R = " + minerR + "\nstart = " + start + "\nstop = " + stop + "\ndata = expr_main.txt\ncrit = " + crit + "\n"
                 + (crit.toLowerCase().contains("feat") ? "feat = " + new File(fixture11, "feat_main.txt").getPath() + "\n" : "")
                 + (crit.contains("MAXTF") ? "TF = " + new File(fixture11, "tf_map.txt").getPath() + "\n" : "")
-                + "localpath = " + work.getPath() + "/\nworkspace = " + workspace + "\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n";
+                + "localpath = " + work.getPath() + "/\nworkspace = " + workspace + "\nabs = 0,0,0\nimin = 3\nimax = 6\njmin = 3\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n"
+                + "log = y\n"; //the default of the two jars differs (issue 219)
         flowRuns++;
         File log = new File(work, "makflow-" + flowRuns + "-" + workspace + "-" + start + "-" + stop);
         write(new File(log.getPath() + ".parameters"), params);
