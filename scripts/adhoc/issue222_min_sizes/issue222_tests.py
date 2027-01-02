@@ -24,6 +24,7 @@ J = 'MSEC_KENDALLC_FEMC'
 THREE = ['MSEC', 'KENDALLC', 'FEMC']
 MINER, FAST, ARGS = 'DataMining.RunMiner', 'Issue54FastRun', ['-param', 'params.txt', '-debug', '0']
 BLOCKS = [t.B43, t.B34, t.B53, t.BIG]
+SEED = '759820'  # the first of MINER_STATIC.RANDOM_SEEDS, in the names of the parameter files
 NO_MIN = (('IMIN = 2 ', 'IMIN = '), ('JMIN = 2 ', 'JMIN = '))
 
 
@@ -152,6 +153,16 @@ def order():
     check(r.scores and all(abs(t.numbers(r.scores[0][1])[t.C[n][4]] - (0.5 + math.atan((x - m) / s) / math.pi)) < 1e-12 for n, (x, (m, s)) in want.items()) and len(sources(r)) == 1
           and '2 genes (from the file name) and 2 experiments (from the file name): MSEC; 3 genes (from the file name) and 3 experiments (from the file name): KENDALLC' in sources(r)[0],
           'tables that start at other sizes in one run: each is read from its own, and the line names both', seen(r) + str(sources(r)))
+    # the table of the median and that of the scale of one component
+    for m, s in ((2, 3), (3, 2)):
+        def apart(d):
+            return {k: v for k, f, a in (('MEANMSEC_PATH', m, 0.4), ('SDMSEC_PATH', s, 0.1))
+                    for k, v in sized({k: t.table(t.named(d, k), a, 0.002, first=(f, f), genes=11 - f, experiments=9 - f)}, 'g%d_10_e%d_8' % (f, f)).items()}
+        r = t.probe('order-apart-%d' % m, 'new', 'MSEC', apart, BLOCKS[:3:2], edits=mins(3))
+        sizes = ((4, 3), (5, 3))
+        bad = [g for (block, calibrated, raw), (g, e) in zip(r.scores, sizes)
+               if abs(t.numbers(calibrated)[1] - (0.5 + math.atan((t.numbers(raw)[1] - t.value(0.4, 0.002, g, e, (m, m))) / t.value(0.1, 0.002, g, e, (s, s))) / math.pi)) > 1e-12]
+        check(r.status == 0 and len(r.scores) == 2 and not bad, 'the median table of MSEC starts at %d and its scale table at %d: each is read from its own first size' % (m, s), seen(r) + str(bad) + str(r.scores))
 
 
 def stops():
@@ -259,39 +270,42 @@ def averaged(first, last=6):
     return 'NaN\t%s\n' % '\t'.join(map(str, sizes)) + ''.join('%d\t%s\n' % (x, '\t'.join(repr(0.3 * math.exp(-(x + g) / 5)) for g in sizes)) for x in sizes)
 
 
-def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=False, starts=None, template=(), beside=None):
-    """Levels n to stop of one variant in a workspace whose null tables start at first; given: imin and jmin of its parameter file, or None for no lines"""
+def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=False, starts=None, template=(), beside=None, nsamp=4, base='expr_main', prepare=None):
+    """Levels n to stop of one variant in a workspace whose null tables start at first; given: imin and jmin of its parameter file, or None for no lines;
+    nsamp: that of the flow, while the null tables are always of 4; base: the name of the data; prepare: changes the workspace before the flow starts"""
     d = os.path.join(t.WORK, 'flow', name)
-    prefix = 'expr_main_nulls_abs000_g%d_6_e%d_6_n4_' % (first, first)
+    prefix = '%s_nulls_abs000_g%d_6_e%d_6_n4_' % (base, first, first)
     for s in ('level1.1', 'level2.0', 'level2.1/files_of_interest', 'level4.1', 'level5.1', 'level6.0', 'level6.1', 'level14.1'):
         os.makedirs(os.path.join(d, s))
     for w in (d, d + '/level1.1'):
-        shutil.copy(os.path.join(t.F11, 'expr_main.txt'), w)
-    for f in ('expr_main.Rdata', 'expr_main_geneids.txt', 'expr_main_expids.txt'):
-        shutil.copy(os.path.join(t.FIX, f), d + '/level1.1/')
+        shutil.copy(os.path.join(t.F11, 'expr_main.txt'), '%s/%s.txt' % (w, base))
+    for f in ('.Rdata', '_geneids.txt', '_expids.txt'):
+        shutil.copy(os.path.join(t.FIX, 'expr_main' + f), d + '/level1.1/' + base + f)
     for c in THREE:
         for k, a in (('median', 0.4), ('halfIQR', 0.1)):
             t.table('%s/level5.1/%s%s_%s_full.txt' % (d, prefix, c, k), a, 0.01, genes=7 - first, experiments=7 - first, first=(first, first))
             write('%s/level4.1/%s%s_%s_raw.txt' % (d, prefix, c, k), averaged(first))
-    for f in ('level6.1/expr_main_STARTS_abs0_I10_100_J10_50_RC.txt', 'level14.1/refinement_input.txt'):
+    for f in ('level6.1/%s_STARTS_abs0_I10_100_J10_50_RC.txt' % base, 'level14.1/refinement_input.txt'):
         write(os.path.join(d, f), starts or read(os.path.join(t.F56, 'blocks_two.txt')))
     if n > 2:
-        write(d + '/level2.0/' + ('run_nulls.sh' if cls == 'Cori' else 'expr_main_make_nulls.tasks'), 'java DataMining.MakeNull -out %s/level2.1/files_of_interest/%s_1 -gmin %d -gmax 6 -emin %d -emax 6\n' % (d, prefix, first, first))
+        write(d + '/level2.0/' + ('run_nulls.sh' if cls == 'Cori' else base + '_make_nulls.tasks'), 'java DataMining.MakeNull -out %s/level2.1/files_of_interest/%s_1 -gmin %d -gmax 6 -emin %d -emax 6\n' % (d, prefix, first, first))
         if cls == 'Cori':
-            write(d + '/level2.0/expr_main_make_nulls.tasks', '1\n')
+            write('%s/level2.0/%s_make_nulls.tasks' % (d, base), '1\n')
     text = plain()
     for k, v in template:
         text, n_lines = re.subn(r'(?m)^%s = [^#\n]*' % k, lambda m: '%s = %s ' % (k, v), text)
         if not n_lines:
             text += '%s = %s #\n' % (k, v)
     write(d + '/template.txt', text)
-    write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = expr_main.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\n%simax = 6\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n'
-          % (t.JARS['new'][1], n, stop or n, label, d, os.path.dirname(d), os.path.basename(d), '' if given is None else '%s = 3\n' % given if isinstance(given, str) else 'imin = %d\njmin = %d\n' % (given, given)))
+    write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = %s.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\n%simax = 6\njmax = 6\nnsamp = %d\nmaxnulljobs = 3\n'
+          % (t.JARS['new'][1], n, stop or n, base, label, d, os.path.dirname(d), os.path.basename(d), '' if given is None else '%s = 3\n' % given if isinstance(given, str) else 'imin = %d\njmin = %d\n' % (given, given), nsamp))
     if makes_nulls:
         for seed in '123':
             makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix, seed), first, seed)
             if beside:
                 makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix.replace('_g%d_6_e%d_' % (first, first), '_g%d_6_e%d_' % (beside, beside)), seed), beside, seed)
+    if prepare:
+        prepare(d)
     r = flow(d, cls)
     # the template is the same as before, and no parameter file was made next to it or by level 7 or 15
     r.untouched = read(d + '/template.txt') == text and not os.path.exists(d + '/template.txt_run.txt') and not r.params
@@ -302,7 +316,7 @@ def flow(d, cls, start=None):
     """Runs the flow of a workspace, from another level when start is given"""
     if start:
         write(d + '/flow.txt', re.sub(r'(?m)^(start|stop) = .*', lambda m: '%s = %d' % (m.group(1), start), read(d + '/flow.txt')))
-    r = t.java(d, t.JARS['new'][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=170)
+    r = t.java(d, t.JARS['new'][0], ['Issue222FastPoll', CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=170)
     r.errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or ' not in l]
     r.params = {}
     for f in sorted(glob.glob(d + '/level7_iter1.1/**/*parameters.txt', recursive=True) + glob.glob(d + '/level15.1/**/*parameters.txt', recursive=True)):
@@ -331,9 +345,9 @@ def defaults():
         else:
             got = {tuple(p.get(k) for k in ('IMIN', 'JMIN', 'NULL_IMIN', 'NULL_JMIN')) for p in r.params.values()}
             check(r.status == 0 and len(r.params) >= 1 and got == {(want,) * 4}, '%s: the searches get %s, and so do NULL_IMIN and NULL_JMIN' % (what, want), seen(r) + str(got) + str(r.errors) + r.err[-200:])
-        check(r.out.count(WARNING) == (1 if g else 0), '%s: %s' % (what, 'one warning' if g else 'no warning'), r.out.count(WARNING))
+        check(r.status == 0 and r.out.count(WARNING) == (1 if g else 0), '%s: %s' % (what, 'one warning' if g else 'no warning'), seen(r) + str(r.out.count(WARNING)))
     r = level('default-no-correlation', 'MAKflow', 2, 2, 2, 'MSEC_FEMC')
-    check(WARNING not in r.out, 'MAKflow, imin and jmin 2, no correlation in the criterion: no warning', seen(r))
+    check(r.status == 0 and WARNING not in r.out, 'MAKflow, imin and jmin 2, no correlation in the criterion: no warning', seen(r))
 
 
 
@@ -377,6 +391,29 @@ def restarts():
         there = glob.glob(r.dir + {4: '/level4.1/*_g2_6_e2_6_*_raw.txt', 5: '/level5.1/*_g2_6_e2_6_*_full.txt', 7: '/level7_iter1.1/**/*parameters.txt'}[n], recursive=True)
         check(r.status == 0 and not r.errors and there, '%s, the same with imin = 2 and jmin = 2: level %d goes on with the tables' % (c, n), seen(r) + str(r.errors))
 
+    # the same when nsamp differs as well (issue 245): the older variants average every table, whatever its name
+    jobs = {(c, n): submit(level, 'restart-nsamp-%s-%d' % (c.replace(' ', '-'), n), c, n, 2, None, makes_nulls=n == 4, nsamp=10) for c in CLASSES for n in (3, 4) if n == 3 or c != 'MAKflow'}
+    for (c, n), j in jobs.items():
+        r = j.result()
+        check(r.status == 1 and len(r.errors) == 1 and all(w in r.errors[0] for w in hint + ('_g2_6_e2_6_n4_', 'nsamp')) and not glob.glob(r.dir + '/level4.1/*_g3_6_e3_6_*'),
+              '%s, level %d, no imin and jmin, and %s from 2 with another nsamp: it stops, names one and says what to set' % (c, n, 'null tasks' if n == 3 else 'null tables'), seen(r) + str(r.errors))
+    # tables and tasks of the right sizes with another nsamp go on as before, and sizes in the name of the data do not count
+    def data_with_sizes(d):
+        f = d + '/level2.0/expr_main_make_nulls.tasks'
+        write(f, read(f).replace('MakeNull ', 'MakeNull -intxt %s/sim_g7_9_e7_9_x.txt ' % d))
+    r = level('nsamp-tasks', 'v1', 3, 3, 3, nsamp=10, prepare=data_with_sizes)
+    check(r.status == 0 and not r.errors, 'v1, level 3, null tasks of the right sizes with another nsamp, and data with sizes in its name: it goes on', seen(r) + str(r.errors))
+    r = level('nsamp-tables', 'v1', 4, 3, 3, nsamp=10, makes_nulls=True)
+    check(r.status == 0 and not r.errors and glob.glob(r.dir + '/level4.1/*_g3_6_e3_6_n10_*_raw.txt'), 'v1, level 4, null tables of the right sizes with another nsamp: it goes on', seen(r) + str(r.errors))
+    # the advice comes from tables of the same component only (issue 247): MSE is the start of MSEC
+    def mse_from_two(d):
+        for k, a in (('median', 0.4), ('halfIQR', 0.1)):
+            t.table('%s/level5.1/expr_main_nulls_abs000_g2_6_e2_6_n4_MSE_%s_full.txt' % (d, k), a, 0.01, genes=5, experiments=5, first=(2, 2))
+    for what, first, prepare, advised in (('there are tables of MSEC from 2', 2, None, False), ('there are tables of MSE from 2 and of MSEC from 3', 3, mse_from_two, True)):
+        jobs = {c: submit(level, 'mse-%s-%d' % (c.replace(' ', '-'), first), c, 7, first, None, label='MSE', prepare=prepare) for c in CLASSES}
+        for c, j in jobs.items():
+            r = j.result()
+            check(r.status == 1 and len(r.errors) == 1 and ('imin = 2' in r.errors[0]) == advised and not r.params, '%s, level 7, MSE from 3, %s: it stops, and %s to set imin = 2' % (c, what, 'says' if advised else 'does not say'), seen(r) + str(r.errors))
 
     for c in ('v1', 'Cori', 'JBEI v2'):
         r = level('restart-both-' + c.replace(' ', '-'), c, 4, 2, 3, makes_nulls=True, beside=3)
@@ -396,7 +433,7 @@ def mean():
         got = {(p.get('NULL_IMIN'), p.get('NULL_JMIN'), p.get('MEANCMEAN_PATH')) for p in r.params.values()}
         check(r.status == 0 and got == {('', '', own[n]['median'])}, what + ': the parameter files have no NULL_IMIN and NULL_JMIN, which would be wrong for one of the tables', seen(r) + str(got))
         warned = [x for x in r.out.split('\n') if x.startswith('WARNING: the name of the null table ') and own[n]['median'] in x and 'imin = 3' in x]
-        check(len(warned) == (0 if named else 1), what + (': no warning' if named else ': one warning says from where it is read'), warned)
+        check(r.status == 0 and len(warned) == (0 if named else 1), what + (': no warning' if named else ': one warning says from where it is read'), seen(r) + str(warned))
         if r.params:
             d = t.fresh('mean-search-%s-%s-%d' % (c.replace(' ', '-'), n, l))
             write(d + '/params.txt', re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, read(sorted(r.params)[0])))
@@ -527,12 +564,44 @@ def tasks():
         check(r.status == 0 and got == want, 'level 18, %s: the last block of each' % ('outputs of the starts 1, 3 and 10' if want else 'no output'), seen(r) + str(got))
 
 
+def later():
+    print('== 11. Levels 14, 18 and 20 when the first starts have no parameter file (issue 255), and every block for the refinement (issue 254) ==')
+    # the programs that these levels start are left out: each ends at once, and what it would write is there
+    shim = os.path.join(t.WORK, 'bin-later')
+    for name, text in (('java', 'exit 0'), ('sbatch', 'echo Submitted batch job 1'), ('squeue', 'exit 0')):
+        os.chmod(write('%s/%s' % (shim, name), '#!/bin/bash\n%s\n' % text), 0o755)
+    path, base = os.environ['PATH'], 'expr_0_main'  # the name of the data holds _0_ as well
+    os.environ['PATH'] = shim + ':' + path
+    blocks = ['1,2,3,4/1,2,3', '2,3,4,5/1,2,3,4', '1,2,3,4,9/1,2,3']
+    end = '__%s__AG_%s__parameters.txt' % (J.upper(), SEED)
+
+    def workspace(d):
+        for where, start in (('level7_iter1.1', 'iter_0_%s_STARTS_abs0_I10_100_J10_50_RC_' % base), ('level15.1', base + '_refine_refinement_input_')):
+            for i in (10, 2, 3):
+                write('%s/%s/%s_1/%s%d%s' % (d, where, base, start, i, end), 'start %d\n' % i)
+            write('%s/%s/%s_1/an_old_run_0%s' % (d, where, base, end), 'another run\n')
+        for n in (13, 19):
+            write('%s/level%d.1/results_%s_cut_scoreperc66.0_exprNaN_0.0.txt' % (d, n, base), 'x\n')
+        write('%s/level14.1/results_%s_cut_scoreperc66.0_exprNaN_0.0_ocut_0.25_misscut_1.0_reconstructed.txt' % (d, base), '#number\tblock_area\tblock_id\n' + ''.join('%d\t12\t%s\n' % (i, b) for i, b in enumerate(blocks)))
+        if 'later-14' in d:
+            shutil.rmtree(d + '/level15.1')
+    jobs = {(c, n): submit(level, 'later-%d-%s' % (n, c.replace(' ', '-')), c, n, 3, 3, stop=16 if n == 14 else n, base=base, prepare=workspace) for c in CLASSES for n in (14, 18, 20) if n != 14 or c in ('v1', 'Cori')}
+    for (c, n), j in jobs.items():
+        r, where = j.result(), {14: 'level14.0/param_example.txt', 18: 'level18.0/example_param/*', 20: 'level20.0/param_example.txt'}[n]
+        got = [read(f) for f in glob.glob(r.dir + '/' + where)]
+        check(got == ['start 2\n'] and (n == 18 or r.status == 0), '%s, level %d, starts 2, 3 and 10 have a parameter file: that of start 2 is the example' % (c, n), seen(r) + str(r.errors) + str(got))
+        if n == 14:
+            check([l for l in read(r.dir + '/level14.1/refinement_input.txt').split('\n') if l] == blocks, '%s, level 14: the three blocks are kept for the refinement' % c, read(r.dir + '/level14.1/refinement_input.txt'))
+            check(r.status == 0 and len([p for p in r.params if '/level15.1/' in p]) == 3 and len(named(r, 16)[0]) == 3, '%s, levels 15 and 16 in the same run: a parameter file and a task for each of them' % c, seen(r) + str(r.errors) + str(r.params.keys()))
+    os.environ['PATH'] = path
+
+
 def main():
     t.POOL = t.ThreadPoolExecutor(max_workers=int(os.environ.get('ISSUE24_JOBS', '3')))
     r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
     t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
     os.makedirs(os.path.join(t.WORK, 'flow'), exist_ok=True)
-    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts, mean, tasks)
+    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts, mean, tasks, later)
     only = os.environ.get('ISSUE222_PARTS', '').split()
     for part in parts:
         if only and part.__name__ not in only:

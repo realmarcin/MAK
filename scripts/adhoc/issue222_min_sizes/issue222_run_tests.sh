@@ -81,7 +81,7 @@ CLASSES="$WORK_DIR/test-classes"
 NOSRC="$WORK_DIR/empty-sourcepath"
 mkdir -p "$FIXTURES" "$LOGS" "$CLASSES" "$NOSRC" "$WORK_DIR/min-sizes"
 HELPERS="$(cd "$HERE/../issue24_missing_calibration" && pwd)"
-SOURCES=("$HERE/issue222_tests.py" "$HERE/../issue40_half_iqr/Issue40Probe.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java" "$HELPERS/Issue24Probe.java" "$HERE/../issue184_tf_label/Issue184Ends.java")
+SOURCES=("$HERE/issue222_tests.py" "$HERE/Issue222FastPoll.java" "$HERE/../issue40_half_iqr/Issue40Probe.java" "$HELPERS/issue24_calibration_tests.py" "$HELPERS/Issue24Labels.java" "$HELPERS/Issue24Probe.java" "$HERE/../issue184_tf_label/Issue184Ends.java")
 SHARED=("$FASTRUN" "$FIXTURE11/expr_main.txt" "$FIXTURE11/feat_main.txt" "$FIXTURE11/tf_map.txt" "$FIXTURE11/params_main.template.txt" "$FIXTURE11/make_fixture_rdata.R"
     "$FIXTURE56/blocks_pairs.txt" "$FIXTURE56/overlap_pairs.txt" "$FIXTURE56/blocks_trajectory.txt" "$FIXTURE56/blocks_two.txt" "$FIXTURE56/blocks_groups.txt" "$FIXTURE56/tree_levels.txt")
 
@@ -109,7 +109,7 @@ python3 --version
 # The class path holds only the jar under test and JRI.jar, and the source path is an empty
 # directory, so javac cannot compile shadow copies of MAK classes next to the tests.
 "$JAVAC" -nowarn -implicit:none -sourcepath "$NOSRC" -cp "$MAK_JAR:$JRI_DIR/JRI.jar" -d "$CLASSES" \
-    "$HERE/../issue40_half_iqr/Issue40Probe.java" "$HERE/../issue184_tf_label/Issue184Ends.java" "$HELPERS/Issue24Labels.java" "$HELPERS/Issue24Probe.java" "$FASTRUN"
+    "$HERE/Issue222FastPoll.java" "$HERE/../issue40_half_iqr/Issue40Probe.java" "$HERE/../issue184_tf_label/Issue184Ends.java" "$HELPERS/Issue24Labels.java" "$HELPERS/Issue24Probe.java" "$FASTRUN"
 STRAY="$(cd "$CLASSES" && find . -type f ! -name 'Issue*.class')"
 [ -z "$STRAY" ] || { echo "unexpected classes next to the tests: $STRAY" >&2; exit 67; }
 

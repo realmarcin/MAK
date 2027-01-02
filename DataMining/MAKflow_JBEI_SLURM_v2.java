@@ -2102,9 +2102,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 String mv_shell = "ssh.sh";
                 runCmd(mv, scriptbox, mv_shell);
 
-                String cp_script = "cp " + param_dir + "*_0_* " + ex_out;
-                String cp_shell = "cp.sh";
-                runCmd(cp_script, scriptbox, cp_shell);
+                MAKflow.copyExample(param_dir, basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + ex_out);
 
                 String result_vbl = "results_" + basename + ".vbl";
                 String tmp_vbl = localpath + output + "tmp.vbl";
@@ -2279,10 +2277,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 createFile(scriptbox);
                 File dir = createFile(output);
 
-                String ssh = "";
-                ssh += "cp " + localpath + "level15.1/" + basename + "_1/*_0_* " + localpath + scriptbox + "param_example.txt";
-                String cp_bash_shell = "cp.sh";
-                runCmd(ssh, scriptbox, cp_bash_shell);
+                MAKflow.copyExample(localpath + "level15.1/" + basename + "_1/", basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + scriptbox + "param_example.txt");
 
                 if (!doesFileExist(localpath + scriptbox + "param_example.txt")) {
                     System.out.println("ERROR: The example parameter file required for merging does not exist: " + localpath + scriptbox + "param_example.txt" + "\nExiting now...");

@@ -10,9 +10,12 @@ import util.StringUtil;
 import util.TextFile;
 
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.regex.Pattern;
 
 
 /**
@@ -1582,9 +1585,7 @@ public class MAKflow {
                 String mv_shell = "ssh.sh";
                 runCmd(mv, scriptbox, mv_shell);
 
-                String cp_script = "cp " + param_dir + "*_0_* " + ex_out;
-                String cp_shell = "cp.sh";
-                runCmd(cp_script, scriptbox, cp_shell);
+                copyExample(param_dir, basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + ex_out);
 
                 String result_vbl = "results_" + basename + ".vbl";
                 String tmp_vbl = localpath + output + "tmp.vbl";
@@ -1757,10 +1758,7 @@ public class MAKflow {
                 createFile(scriptbox);
                 File dir = createFile(output);
 
-                String ssh = "";
-                ssh += "cp " + localpath + "level15.1/" + basename + "_1/*_0_* " + localpath + scriptbox + "param_example.txt";
-                String cp_bash_shell = "cp.sh";
-                runCmd(ssh, scriptbox, cp_bash_shell);
+                copyExample(localpath + "level15.1/" + basename + "_1/", basename + "_refine_refinement_input_", criterion, MINER_STATIC.RANDOM_SEEDS[0], localpath + scriptbox + "param_example.txt");
 
                 if (!doesFileExist(localpath + scriptbox + "param_example.txt")) {
                     System.out.println("ERROR: The example parameter file required for merging does not exist: " + localpath + scriptbox + "param_example.txt" + "\nExiting now...");
@@ -3031,8 +3029,32 @@ public class MAKflow {
 
     /** The part of the runs with a parameter file that are finished, for level 10; 0 when there is no such file. */
     static double finished(int results, String dir, String start, String criterion, int seed) {
-        String[] made = new File(dir).list((d, name) -> name.startsWith(start) && name.endsWith("__" + criterion.toUpperCase() + "__AG_" + seed + "__parameters.txt"));
-        return made == null || made.length == 0 ? 0 : (double) results / made.length;
+        int made = parameterFiles(dir, start, criterion, seed).length;
+        return made == 0 ? 0 : (double) results / made;
+    }
+
+    /** The names of the parameter files of this run in dir, in the order of their starts. start is the name up to the number. */
+    private static String[] parameterFiles(String dir, String start, String criterion, int seed) {
+        String end = "__" + criterion.toUpperCase() + "__AG_" + seed + "__parameters.txt";
+        String[] made = new File(dir).list((d, name) -> name.matches(Pattern.quote(start) + "\\d{1,9}" + Pattern.quote(end)));
+        if (made == null)
+            return new String[0];
+        Arrays.sort(made, Comparator.comparingInt(name -> Integer.parseInt(name.substring(start.length(), name.length() - end.length()))));
+        return made;
+    }
+
+    /**
+     * Copies the first parameter file that there is to the file to, or into it when it ends in a slash, as the
+     * example of levels 14, 18 and 20. Start 0 can have none (issue 255). Copies nothing when there is no file.
+     */
+    static void copyExample(String dir, String start, String criterion, int seed, String to) {
+        String[] made = parameterFiles(dir, start, criterion, seed);
+        if (made.length > 0)
+            try {
+                Files.copy(new File(dir + made[0]).toPath(), new File(to.endsWith("/") ? to + made[0] : to).toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
     }
 
     /**
@@ -3057,7 +3079,7 @@ public class MAKflow {
         }
         String table = old ? full : half;
         if (!new File(table).exists())
-            checkSizes(start, false, new File(start).getAbsoluteFile().getParent() + "/");
+            checkSizes(start + "_", false, new File(start).getAbsoluteFile().getParent() + "/");
         else
             try {
                 NullScale.isFull(table);
@@ -3145,7 +3167,8 @@ public class MAKflow {
      * use this too.
      *
      * @param start the start of the names of the tables of this run; a directory before it does not count
-     * @param all   true when every table of the directory is used, whatever its name: one of other sizes is then enough
+     * @param all   true when every table of the directory is used, whatever its name: one of other sizes is then
+     *              enough, also when nsamp, abs or the data differ as well (issue 245)
      * @param dir   ends in a slash
      */
     static void checkSizes(String start, boolean all, String dir) {
@@ -3157,51 +3180,49 @@ public class MAKflow {
         String other = null;
         boolean own = false;
         for (String name : names) {
-            if (!name.endsWith(".txt"))
+            int[] sizes = name.endsWith(".txt") ? NullSizes.inName(name) : null;
+            if (sizes == null)
                 continue;
-            if (name.startsWith(prefix)) {
+            if (all ? Arrays.equals(sizes, NullSizes.inName(prefix)) : name.startsWith(prefix)) {
                 if (!all)
                     return;
                 own = true;
-            } else if (other == null && NullSizes.without(name) != null && NullSizes.without(name).startsWith(like))
+            } else if (other == null && (all || NullSizes.without(name).startsWith(like)))
                 other = name;
         }
         if (other != null && own) {
-            System.out.println("ERROR: This level averages every table in " + dir + ", and there are null tables of other block sizes beside those of this run (" + prefix + "): " + other +
+            System.out.println("ERROR: This level averages every table in " + dir + ", and there are null tables of other block sizes beside those for the sizes of this run (" + prefix + "): " + other +
                     ". Please move the tables of the other sizes out of this directory.\nExiting now...");
             System.exit(1);
         }
         if (other != null)
-            otherSizes("there are some", dir + other, NullSizes.inName(other), prefix);
+            otherSizes("there are some", dir + other, other, prefix);
     }
 
     /**
-     * The same for the null tasks that level 2 of an earlier run wrote: they would make tables that level 4
-     * does not take.
+     * The same for the null tasks that level 2 of an earlier run wrote: they would make tables of other sizes.
+     * Only the names after -out count, because the name of the data can hold sizes too.
      *
      * @param nullprefix
      * @param tasks the file with the calls of MakeNull
      */
     static void checkTaskSizes(String nullprefix, String tasks) {
-        String like = NullSizes.without(nullprefix);
-        if (like == null || !new File(tasks).isFile())
+        if (NullSizes.inName(nullprefix) == null || !new File(tasks).isFile())
             return;
-        String text = String.join("\n", TextFile.readtoArray(tasks));
-        if (text.contains(nullprefix))
-            return;
-        for (String word : text.split("\\s+")) {
-            String name = NullSizes.without(word);
-            if (name != null && name.startsWith(like))
-                otherSizes("the null tasks are", tasks + " with " + new File(word).getName(), NullSizes.inName(word), nullprefix);
+        String[] words = String.join("\n", TextFile.readtoArray(tasks)).split("\\s+");
+        for (int i = 1; i < words.length; i++) {
+            String name = new File(words[i]).getName();
+            if (words[i - 1].equals("-out") && NullSizes.inName(name) != null && !Arrays.equals(NullSizes.inName(name), NullSizes.inName(nullprefix)))
+                otherSizes("the null tasks are", tasks + " with " + name, name, nullprefix);
         }
     }
 
-    private static void otherSizes(String what, String where, int[] s, String prefix) {
-        int[] now = NullSizes.inName(prefix);
+    private static void otherSizes(String what, String where, String name, String prefix) {
+        int[] now = NullSizes.inName(prefix), s = NullSizes.inName(name);
         System.out.println("ERROR: The null tables of this run are for " + now[0] + " to " + now[1] + " genes and " + now[2] + " to " + now[3] + " experiments, and " + what + " for " +
                 s[0] + " to " + s[1] + " genes and " + s[2] + " to " + s[3] + " experiments: " + where + ". Without imin and jmin in the MAKflow parameter file both are " +
                 MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE + "; they were 2 in earlier versions. To go on with the tables that are there, please set imin = " + s[0] + ", imax = " + s[1] +
-                ", jmin = " + s[2] + " and jmax = " + s[3] + ". For the sizes of this run, please make new null tables from level 2 on, in a workspace without the others.\nExiting now...");
+                ", jmin = " + s[2] + " and jmax = " + s[3] + (NullSizes.without(name).startsWith(NullSizes.without(prefix)) ? "" : ", and look at nsamp, abs and the data too, because the names differ in more than the sizes") + ". For the sizes of this run, please make new null tables from level 2 on, in a workspace without the others.\nExiting now...");
         System.exit(1);
     }
 
