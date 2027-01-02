@@ -1000,7 +1000,7 @@ public class MAKflow {
 
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = (double) num_results / parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
+                double percent_complete = finished(num_results, localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < min_complete_percent) {
                     System.out.println("WARNING: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -2970,20 +2970,20 @@ public class MAKflow {
      * @param prm      with the paths of the tables set
      * @param imin     true when the parameter file of the flow names imin
      * @param jmin     the same for jmin
-     * @param criteria the labels of the criterion and the preliminary criterion; one can be null
+     * @param criteria the labels of the criterion and, after it, the preliminary criterion, which can be null
      */
     static void requireFirstSizes(Parameters prm, boolean imin, boolean jmin, String... criteria) {
         if (imin && jmin)
             return;
         String missing = imin ? "jmin" : jmin ? "imin" : "imin and jmin";
         boolean mean = prm.USE_MEAN;
-        for (String c : criteria)
-            mean |= c != null && c.toUpperCase().contains("MEAN");
         for (String c : criteria) {
             int label = c == null ? 0 : StringUtil.getFirstEqualsIndexIgnoreCase(MINER_STATIC.CRIT_LABELS, c) + 1;
             if (label == 0)
                 continue;
             Criterion crit = new Criterion(label, mean, prm.WEIGH_EXPR, prm.USE_ABS_AR, Criterion.labelHasTF(label), false);
+            //a mean in the criterion counts for the preliminary one as well (Miner), and not the other way round
+            mean = crit.usemean;
             for (int component = ObtainNullValues.MEAN; component <= ObtainNullValues.BINARY; component++) {
                 String[] t = crit.neednull[component] ? ObtainNullValues.tableOf(prm, crit, component) : null;
                 for (int i = 1; t != null && i < 5; i += 2)
@@ -3004,6 +3004,9 @@ public class MAKflow {
     static List<String> runs(String dir, String prefix, String starts, String criterion, int seed, int imin, int jmin) {
         List<String> runs = new ArrayList<String>();
         int size = 0, small = 0;
+        //as CreateParamSet does
+        imin = Parameters.smallest(imin);
+        jmin = Parameters.smallest(jmin);
         try {
             ValueBlockList blocks = ValueBlockListMethods.readAny(starts);
             for (size = 0; size < blocks.size(); size++) {
@@ -3026,10 +3029,10 @@ public class MAKflow {
         return runs;
     }
 
-    /** The number of parameter files, and 1 when there is none, to divide the finished runs by at level 10. */
-    static int parameterFiles(String dir, String start, String criterion, int seed) {
+    /** The part of the runs with a parameter file that are finished, for level 10; 0 when there is no such file. */
+    static double finished(int results, String dir, String start, String criterion, int seed) {
         String[] made = new File(dir).list((d, name) -> name.startsWith(start) && name.endsWith("__" + criterion.toUpperCase() + "__AG_" + seed + "__parameters.txt"));
-        return made == null ? 1 : Math.max(1, made.length);
+        return made == null || made.length == 0 ? 0 : (double) results / made.length;
     }
 
     /**

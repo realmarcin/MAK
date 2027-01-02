@@ -292,7 +292,10 @@ def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=Fal
             makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix, seed), first, seed)
             if beside:
                 makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix.replace('_g%d_6_e%d_' % (first, first), '_g%d_6_e%d_' % (beside, beside)), seed), beside, seed)
-    return flow(d, cls)
+    r = flow(d, cls)
+    # the template is the same as before, and no parameter file was made next to it or by level 7 or 15
+    r.untouched = read(d + '/template.txt') == text and not os.path.exists(d + '/template.txt_run.txt') and not r.params
+    return r
 
 
 def flow(d, cls, start=None):
@@ -410,12 +413,16 @@ def mean():
     for (c, l, g), j in jobs.items():
         r, missing = j.result(), {None: 'imin and jmin', 'imin': 'jmin', 'jmin': 'imin'}[g]
         ok = r.status == 1 and len(r.errors) == 1 and all(w in r.errors[0] for w in ('SDCMEAN_PATH = ' + plain_['halfIQR'], 'does not give %s,' % missing, '_g2_200_e2_100_', 'where the table starts'))
-        check(ok and not glob.glob(r.dir + '/level7_iter1.*/**/*param*', recursive=True) and not glob.glob(r.dir + '/level15.*/**/*param*', recursive=True),
+        check(ok and r.untouched,
               '%s, level %d, a table of the mean without sizes in its name, and no %s: it stops before a parameter file is written, and names the table and both ways out' % (c, l, missing), seen(r) + str(r.errors) + str(r.params.keys()))
     # a table that the search does not read stops nothing
     for c in CLASSES:
         r = level('mean-unused-' + c.replace(' ', '-'), c, 7, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', other['median']), ('SDCMEAN_PATH', other['halfIQR']), ('MEANRMEAN_PATH', plain_['median']), ('SDRMEAN_PATH', plain_['halfIQR'])))
         check(r.status == 0 and r.params, '%s, no imin and jmin, and tables of the mean of rows without sizes, which a criterion of columns does not use: it goes on' % c, seen(r) + str(r.errors))
+    r = level('precrit-mean-unused', 'JBEI v2', 7, 3, None, label='MSEC\nprecrit = MEDRMEAN', template=(('MEANRMEAN_PATH', other['median']), ('SDRMEAN_PATH', other['halfIQR']), ('MEANCMEAN_PATH', plain_['median']), ('SDCMEAN_PATH', plain_['halfIQR'])))
+    check(r.status == 0 and r.params, 'JBEI v2, no imin and jmin, and tables of the mean of columns without sizes, when only the preliminary criterion has a mean, that of rows: it goes on', seen(r) + str(r.errors))
+    r = level('precrit-mean-stop', 'JBEI v2', 7, 3, None, label='MSEC\nprecrit = MEDRMEAN', template=(('MEANRMEAN_PATH', other['median']), ('SDRMEAN_PATH', plain_['halfIQR'])))
+    check(r.status == 1 and len(r.errors) == 1 and 'SDRMEAN_PATH = ' + plain_['halfIQR'] in r.errors[0] and r.untouched, 'JBEI v2, no imin and jmin, and a table of the preliminary criterion without sizes: it stops', seen(r) + str(r.errors))
     for c in ('v1', 'Cori'):
         r = level('spearman-nonull-' + c, c, 7, 3, None, label='SPEARMAN_nonull', template=(('MEANSPEAR_PATH', plain_['median']), ('SDSPEAR_PATH', plain_['halfIQR'])))
         check(r.status == 0 and r.params, '%s, no imin and jmin, SPEARMAN_nonull, and tables of SPEARMAN without sizes: it goes on' % c, seen(r) + str(r.errors))
@@ -489,7 +496,33 @@ def tasks():
             r = flow(d, c, 10)
             said = 'Less than 90% of the starting points' in r.out
             check(said != want and (r.status == 0) == (want or warns), '%s, level 10, %d of the two starts with a parameter file finished: %s' % (c, finished, 'no complaint' if want else 'it says that too few did'), seen(r) + str(r.errors))
+        for p in glob.glob(d + '/level7_iter1.1/expr_main_1/*'):
+            os.remove(p)
+        write(d + '/level7_iter1.1/results/a_toplist.txt', 'x\n')
+        for k in 'bcd':
+            write(d + '/level7_iter1.1/results/%s.txt' % k, 'x\n')
+        r = flow(d, c, 10)
+        check('Less than 90% of the starting points' in r.out and (r.status == 0) == warns, '%s, level 10, a result and no parameter file: it says that too few finished' % c, seen(r) + str(r.errors))
     os.environ['PATH'] = path
+    # imin = 1 counts as 2, as for CreateParamSet
+    blocks = four_starts(0).split('\n')
+    r = level('tasks-one-gene', 'MAKflow', 7, 1, 1, stop=8, starts='\n'.join(blocks[:2] + [blocks[1].replace('1,2,3,4/1,2,3', '1/1,2,3')]) + '\n')
+    said = [l for l in r.out.split('\n') if ' starts of ' in l]
+    check(r.status == 0 and len(r.params) == 1 and len(said) == 1 and '1 of them have fewer than 2 genes or 2 experiments' in said[0] and 'run the level before' not in said[0], 'MAKflow, imin and jmin 1, and a start of one gene: the line says that 2 is the smallest', seen(r) + str(said))
+    # a preliminary criterion, in the two classes that have one
+    for c in ('MAKflow', 'JBEI v2'):
+        for a in (7, 15):
+            r = level('tasks-precrit-%s-%d' % (c.replace(' ', '-'), a), c, a, 3, 3, label=J + '\nprecrit = MSEC', stop=a + 1, starts=four_starts())
+            check(r.status == 0 and len(r.params) == 2 and {os.path.normpath(p) for p in named(r, a + 1)[0]} == {os.path.normpath(p) for p in r.params}, '%s, levels %d and %d with a preliminary criterion: a task for each of the two parameter files' % (c, a, a + 1), seen(r) + str(r.errors))
+    # level 18 collects the output of every task of level 16, also after a start that has none
+    d = t.fresh('collect')
+    for i in (1, 3, 10):
+        write('%s/out/fx_refine_%d__X_out.txt' % (d, i), 'a\n%d\tthe last block of start %d\nb\nrunLoop Total time 1\n' % (7, i))
+    for where, want in (('out', ['1\tthe last block of start 1', '3\tthe last block of start 3', '10\tthe last block of start 10']), ('empty', [])):
+        os.makedirs('%s/%s' % (d, where), exist_ok=True)
+        r = t.java(d, t.JARS['new'][0], ['DataMining.CollectRefinementResults', '-indir', '%s/%s' % (d, where), '-name_prefix', 'fx_refine_', '-name_suffix', '__X_out.txt', '-outfile', '%s/%s.vbl' % (d, where)])
+        got = [l for l in read('%s/%s.vbl' % (d, where)).split('\n') if l]
+        check(r.status == 0 and got == want, 'level 18, %s: the last block of each' % ('outputs of the starts 1, 3 and 10' if want else 'no output'), seen(r) + str(got))
 
 
 def main():

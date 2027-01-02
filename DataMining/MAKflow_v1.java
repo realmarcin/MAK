@@ -975,7 +975,7 @@ public class MAKflow_v1 {
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
 
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = (double) num_results / MAKflow.parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
+                double percent_complete = MAKflow.finished(num_results, localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < 0.9) {
                     System.out.println("ERROR: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
