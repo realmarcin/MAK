@@ -2872,9 +2872,7 @@ public class MAKflow {
      * is named after its component: SPEARMAN takes SPEARMAN_median_full.txt and
      * SPEARMAN_halfIQR_full.txt (scaleTable). A nonull component gets no table. The tables of MAXTF, feat and inter
      * go with their data files, also for featnonull and internonull. The flow ends when a table is
-     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true. Those can
-     * start at other sizes than the tables of the flow, so NULL_IMIN and NULL_JMIN are then left out of the
-     * parameter file: the names of the tables give their sizes.
+     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true.
      *
      * @param prm
      * @param criterion  label of the criterion; the components are divided by "_"
@@ -2893,14 +2891,6 @@ public class MAKflow {
         for (String component : CALIBRATED)
             if (!prm.USE_MEAN || !MEANS.contains(component))
                 setNullPaths(prm, component, t);
-        if (prm.USE_MEAN)
-            for (String path : new String[]{prm.MEANMEAN_PATH, prm.SDMEAN_PATH, prm.MEANRMEAN_PATH, prm.SDRMEAN_PATH, prm.MEANCMEAN_PATH, prm.SDCMEAN_PATH})
-                if (path != null && path.length() > 0) {
-                    prm.NULL_IMIN = prm.NULL_JMIN = -1;
-                    if (NullSizes.inName(path) == null)
-                        System.out.println("WARNING: the name of the null table " + path + " of the template does not give its block sizes, so it is read from imin = " + prm.IMIN +
-                                " genes and jmin = " + prm.JMIN + " experiments on. If it starts at other sizes, please put them into its name, as in _g2_200_e2_100_");
-                }
 
         if (TF_file != null) {
             t = nullTables(tables, "MAXTF");
@@ -2928,6 +2918,41 @@ public class MAKflow {
             if (!nonull && Arrays.asList(CALIBRATED).contains(parts[i]))
                 setNullPaths(prm, parts[i], nullTables(tables, parts[i]));
         }
+        templateTables(prm, tables, criterion);
+    }
+
+    /**
+     * Leaves NULL_IMIN and NULL_JMIN out of the parameters of the miner runs when one of their null tables is
+     * that of the template: the mean with USE_MEAN, and in the older variants, which use this too, every
+     * component that they make no path for. Such a table can start at other sizes than those of the flow, and
+     * the two parameters count for all tables. The names of the tables of the flow give their sizes.
+     *
+     * @param prm      with the paths of the tables and IMIN and JMIN set
+     * @param tables   start of the file names of the tables of the flow, with the directory
+     * @param criteria the labels of the criterion and the preliminary criterion; one can be null
+     */
+    static void templateTables(Parameters prm, String tables, String... criteria) {
+        List<String> words = new ArrayList<String>();
+        for (String c : criteria)
+            if (c != null)
+                words.addAll(Arrays.asList(c.toUpperCase().split("_")));
+        String[][] left = {{"MEAN", prm.MEANMEAN_PATH, prm.SDMEAN_PATH}, {"MEDRMEAN", prm.MEANRMEAN_PATH, prm.SDRMEAN_PATH}, {"MEDCMEAN", prm.MEANCMEAN_PATH, prm.SDCMEAN_PATH},
+                {"MADR", prm.MEANMADR_PATH, prm.SDMADR_PATH},
+                {"LARS", prm.MEANLARS_PATH, prm.SDLARS_PATH}, {"LARSRE", prm.MEANLARSRE_PATH, prm.SDLARSRE_PATH}, {"LARSCE", prm.MEANLARSCE_PATH, prm.SDLARSCE_PATH},
+                {"COR", prm.MEANCOR_PATH, prm.SDCOR_PATH}, {"CORR", prm.MEANCORR_PATH, prm.SDCORR_PATH}, {"CORC", prm.MEANCORC_PATH, prm.SDCORC_PATH},
+                {"EUC", prm.MEANEUC_PATH, prm.SDEUC_PATH}, {"EUCR", prm.MEANEUCR_PATH, prm.SDEUCR_PATH}, {"EUCC", prm.MEANEUCC_PATH, prm.SDEUCC_PATH},
+                {"SPEARMAN", prm.MEANSPEAR_PATH, prm.SDSPEAR_PATH}, {"SPEARMANR", prm.MEANSPEARR_PATH, prm.SDSPEARR_PATH}, {"SPEARMANC", prm.MEANSPEARC_PATH, prm.SDSPEARC_PATH},
+                {"BINARY", prm.MEANBINARY_PATH, prm.SDBINARY_PATH}, {"BINARYR", prm.MEANBINARYR_PATH, prm.SDBINARYR_PATH}, {"BINARYC", prm.MEANBINARYC_PATH, prm.SDBINARYC_PATH}};
+        for (String[] component : left)
+            for (int i = 1; i < 3; i++) {
+                String path = component[i];
+                if (path == null || path.length() == 0 || path.startsWith(tables) || !(words.contains(component[0]) || prm.USE_MEAN && MEANS.contains(component[0])))
+                    continue;
+                prm.NULL_IMIN = prm.NULL_JMIN = -1;
+                if (NullSizes.inName(path) == null)
+                    System.out.println("WARNING: the name of the null table " + path + " of the template does not give its block sizes, so a search that uses it reads it from imin = " + prm.IMIN +
+                            " genes and jmin = " + prm.JMIN + " experiments on. If it starts at other sizes, please put them into its name, as in _g2_200_e2_100_");
+            }
     }
 
     /**

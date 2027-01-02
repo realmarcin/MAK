@@ -1122,6 +1122,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 }
 
                 System.out.println("writing parameters " + prm_path);
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion, precriterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -1963,6 +1964,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion, precriterion);
                 prm.clean_paths();
                 prm.write(prm_path);
 

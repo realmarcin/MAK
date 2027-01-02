@@ -852,6 +852,7 @@ public class MAKflow_v1 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);
@@ -1505,6 +1506,7 @@ public class MAKflow_v1 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);

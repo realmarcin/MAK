@@ -892,6 +892,7 @@ public class MAKflow_Cori_SLURM_v3 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
                 prm.clean_paths();
                 prm.write(prm_path);
 
@@ -1647,6 +1648,7 @@ public class MAKflow_Cori_SLURM_v3 {
                     }
                 }
 
+                MAKflow.templateTables(prm, localpath + "level5.1/" + nullprefix, criterion);
                 prm.write(prm_path);
 
                 createFile(scriptbox);

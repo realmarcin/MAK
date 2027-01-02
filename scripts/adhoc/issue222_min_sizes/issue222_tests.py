@@ -231,7 +231,7 @@ def smallest():
     a = runs['none', MINER]
     written = [f for f in t.files(a.dir) if f.endswith('parameters.txt')]
     lines = re.findall(r'(?m)^(NULL_IMIN|NULL_JMIN|IMIN|JMIN) = ([^#]*?) *#', read(os.path.join(a.dir, written[0]))) if written else []
-    check(written and dict(lines).get('IMIN') in ('', '3') and dict(lines).get('NULL_IMIN') == '', 'the parameter file that the search writes does not say that the tables start at 3', lines)
+    check(len(lines) == 4 and set(dict(lines).values()) == {''}, 'the parameter file that the search writes gives no sizes either, so a search from it reads tables without sizes in their names from 2 too', lines)
 
 
 def same_search():
@@ -375,21 +375,32 @@ def restarts():
 
 
 def mean():
-    print('== 9. USE_MEAN: the tables of the mean are those of the template, with first sizes of their own ==')
-    for name, words in (('expr_g2_6_e2_6_MEDCMEAN', ('2 genes (from the file name) and 2 experiments (from the file name): MEDCMEAN', )), ('mean', ('3 genes (from IMIN) and 3 experiments (from JMIN): MEDCMEAN', ))):
-        own = {k: t.table('%s/mean/%s_%s.txt' % (t.WORK, name, k), a, 0.01, genes=5, experiments=5, first=(2, 2)) for k, a in (('median', 0.4), ('halfIQR', 0.1))}
-        r = level('mean-' + name, 'MAKflow', 7, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', own['median']), ('SDCMEAN_PATH', own['halfIQR'])))
+    print('== 9. Tables that the template names, as those of the mean with USE_MEAN: first sizes of their own ==')
+    own = {n: {k: t.table('%s/mean/%s_%s.txt' % (t.WORK, n, k), a, 0.01, genes=5, experiments=5, first=(2, 2)) for k, a in (('median', 0.4), ('halfIQR', 0.1))} for n in ('expr_g2_6_e2_6_X', 'plain')}
+    jobs = {(c, n, l): submit(level, 'mean-%s-%s-%d' % (c.replace(' ', '-'), n, l), c, l, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', own[n]['median']), ('SDCMEAN_PATH', own[n]['halfIQR'])))
+            for c in CLASSES for n in own for l in (7, 15)}
+    searches = {}
+    for (c, n, l), j in jobs.items():
+        r, named = j.result(), n != 'plain'
+        what = '%s, level %d, a table of the mean from 2, %s' % (c, l, 'which its name says' if named else 'without sizes in its name')
         got = {(p.get('NULL_IMIN'), p.get('NULL_JMIN'), p.get('MEANCMEAN_PATH')) for p in r.params.values()}
-        what = 'MAKflow, a table of the mean from 2, %s' % ('which its name says' if name != 'mean' else 'without sizes in its name')
-        check(r.status == 0 and got == {('', '', own['median'])}, what + ': the parameter files have no NULL_IMIN and NULL_JMIN, which would be wrong for one of the tables', seen(r) + str(got))
-        warned = [l for l in r.out.split('\n') if l.startswith('WARNING: the name of the null table ') and own['median'] in l and 'imin = 3' in l]
-        check(len(warned) == (name == 'mean'), what + (': one warning says from where it is read' if name == 'mean' else ': no warning'), warned)
+        check(r.status == 0 and got == {('', '', own[n]['median'])}, what + ': the parameter files have no NULL_IMIN and NULL_JMIN, which would be wrong for one of the tables', seen(r) + str(got))
+        warned = [x for x in r.out.split('\n') if x.startswith('WARNING: the name of the null table ') and own[n]['median'] in x and 'imin = 3' in x]
+        check(len(warned) == (0 if named else 1), what + (': no warning' if named else ': one warning says from where it is read'), warned)
         if r.params:
-            d = t.fresh('mean-search-' + name)
+            d = t.fresh('mean-search-%s-%s-%d' % (c.replace(' ', '-'), n, l))
             write(d + '/params.txt', re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, read(sorted(r.params)[0])))
-            s = t.java(d, t.JARS['new'][0], [MINER, '-param', 'params.txt', '-debug', '0'])
-            line = [l for l in s.out.split('\n') if l.startswith('the null tables start at ')]
-            check(s.status == 0 and len(line) == 1 and '3 genes (from the file name) and 3 experiments (from the file name): MSEC, FEMC, KENDALLC' in line[0] and all(w in line[0] for w in words), what + ': the search reads each table from its own first sizes', seen(s) + str(line))
+            searches[what, named] = submit(t.java, d, t.JARS['new'][0], [MINER, '-param', 'params.txt', '-debug', '0'])
+    for (what, named), j in searches.items():
+        s = j.result()
+        line = [x for x in s.out.split('\n') if x.startswith('the null tables start at ')]
+        words = ('3 genes (from the file name) and 3 experiments (from the file name): MSEC, FEMC, KENDALLC', '2 genes (from the file name) and 2 experiments (from the file name): MEDCMEAN' if named else '3 genes (from IMIN) and 3 experiments (from JMIN): MEDCMEAN')
+        check(s.status == 0 and len(line) == 1 and all(w in line[0] for w in words), what + ': the search reads each table from its own first sizes', seen(s) + str(line))
+    # the older variants also leave these to the template
+    for c in ('v1', 'Cori', 'JBEI v2'):
+        r = level('template-madr-' + c.replace(' ', '-'), c, 7, 3, None, label='MADR', template=(('MEANMADR_PATH', own['expr_g2_6_e2_6_X']['median']), ('SDMADR_PATH', own['expr_g2_6_e2_6_X']['halfIQR'])))
+        got = {(p.get('NULL_IMIN'), p.get('NULL_JMIN'), p.get('MEANMADR_PATH')) for p in r.params.values()}
+        check(r.status == 0 and got == {('', '', own['expr_g2_6_e2_6_X']['median'])}, '%s, a table of MADR from 2 in the template: no NULL_IMIN and NULL_JMIN' % c, seen(r) + str(got) + str(r.errors))
 
 
 def main():
