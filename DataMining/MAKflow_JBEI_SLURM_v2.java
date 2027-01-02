@@ -121,9 +121,9 @@ public class MAKflow_JBEI_SLURM_v2 {
     String tab_file;
 
     //for MakeNull and Parameter
-    int Imin = 2;
+    int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
-    int Jmin = 2;
+    int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -508,6 +508,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                     System.out.println("ERROR: The path provided to the null task file " + localpath + input + basename + "_make_nulls.tasks does not exist\nExiting now...");
                     System.exit(1);
                 }
+                MAKflow.checkTaskSizes(nullprefix, localpath + input + basename + "_make_nulls.tasks");
 
                 try {
                     run_ht_helper(localpath + input + basename + "_make_nulls.tasks", scriptbox, max_walltime, null,
@@ -545,6 +546,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 }
 
                 MAKflow.checkOneKind("", localpath + input);
+                MAKflow.checkSizes(nullprefix, true, localpath + input);
                 String interpolate = "java DataMining.InterPolateNulls " + input + " " + output + nullprefix;
                 if (stdout)
                     interpolate += " &> " + output + "InterPolateNulls.out";
@@ -581,6 +583,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 }
 
                 MAKflow.checkOneKind(nullprefix, localpath + input, localpath + output);
+                MAKflow.checkSizes(nullprefix, false, localpath + input);
                 String Rsmooth_script = "library(\"fields\")\n";
                 System.out.println(R_path);
                 Rsmooth_script += "set.seed(" + MINER_STATIC.RANDOM_SEEDS[0] + ")\n";
@@ -808,6 +811,8 @@ public class MAKflow_JBEI_SLURM_v2 {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.OVERRIDE_SHAVING = false;
@@ -1690,6 +1695,8 @@ public class MAKflow_JBEI_SLURM_v2 {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.SIZE_PRECRIT_LIST = -1;
@@ -2981,6 +2988,7 @@ public class MAKflow_JBEI_SLURM_v2 {
         // TAKE CARE OF NAMING OF NULL FILES, STARTING POINTS FILE.
 
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        Parameters.warnSmallest(Imin, Jmin, criterion, precriterion);
         if (!noNull)
             MAKflow.checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";

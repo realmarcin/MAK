@@ -7,7 +7,10 @@ import util.MoreArray;
 import util.TabFile;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static util.MoreArray.extractColumn;
 
@@ -65,6 +68,12 @@ public class ObtainNullValues {
     /*The scale tables that standard output has said are halved, by parameter and path. Some tools
     load their tables again for every level, so it is kept for the whole process.*/
     private final static HashSet<String> saidHalved = new HashSet<String>();
+    /*The lines about the first sizes of the tables that standard output has, for the same reason.*/
+    private final static HashSet<String> saidFirst = new HashSet<String>();
+
+    /*The first number of genes and the first number of experiments of every table: by component, then the
+    table of the median and that of the scale. A search can have larger smallest sizes (issue 222).*/
+    private final int[][][] first = new int[TF + 1][2][];
 
     private Rengine re;
     private Parameters prm;
@@ -98,6 +107,187 @@ public class ObtainNullValues {
         setCriteriaNull();
         System.out.println("setPreCriteriaNull " + prm.PRECRIT_TYPE_INDEX);
         setPreCriteriaNull();
+        setFirstSizes();
+    }
+
+    /**
+     * Finds out at which block sizes each table starts (firstSizes), and says it in one line for the
+     * tables that a criterion is calibrated with. Those are checked too, and the process ends when one
+     * contradicts what the parameter file says of it. A table that no criterion is calibrated with never ends it.
+     */
+    private void setFirstSizes() {
+        LinkedHashMap<String, ArrayList<String>> said = new LinkedHashMap<String, ArrayList<String>>();
+        for (int component = MEAN; component <= TF; component++) {
+            String[] t = pathsOf(prm.crit, component);
+            for (int i = 0; i < 2; i++) {
+                int[] shape = shape(component, i);
+                if (t == null || shape == null) {
+                    first[component][i] = new int[]{givenFirst(true), givenFirst(false)};
+                    continue;
+                }
+                boolean used = isUsed(component);
+                String[] source = new String[2];
+                first[component][i] = firstSizes(t[0] + forCriterion(component), t[1 + 2 * i], t[2 + 2 * i], shape, used, source);
+                if (!used)
+                    continue;
+                String line = first[component][i][0] + " genes (" + source[0] + ")" + (shape.length == 1 ? "" : " and " + first[component][i][1] + " experiments (" + source[1] + ")");
+                if (!said.containsKey(line))
+                    said.put(line, new ArrayList<String>());
+                if (!said.get(line).contains(t[0]))
+                    said.get(line).add(t[0]);
+            }
+        }
+        //the tables of the preliminary criterion: no block is scored with them (issue 12)
+        double[][][][] pre = {{precrit_meanMeanNull, precrit_meanMSENull, precrit_meanRegNull, precrit_meanKendNull, precrit_meanCorNull, precrit_meanEUCNull, precrit_meanSpearNull, precrit_meanBinaryNull},
+                {precrit_sdMeanNull, precrit_sdMSENull, precrit_sdRegNull, precrit_sdKendNull, precrit_sdCorNull, precrit_sdEUCNull, precrit_sdSpearNull, precrit_sdBinaryNull}};
+        for (int component = MEAN; component <= BINARY; component++) {
+            String[] t = tableOf(prm.precrit, component);
+            for (int i = 0; i < 2; i++)
+                if (t != null && prm.precrit.neednull[component] && pre[i][component] != null)
+                    firstSizes(t[0] + " for the preliminary criterion " + label(prm.precrit), t[1 + 2 * i], t[2 + 2 * i], shape(pre[i][component]), true, new String[2]);
+        }
+        String line = "";
+        for (Map.Entry<String, ArrayList<String>> e : said.entrySet())
+            line += (line.length() == 0 ? "the null tables start at " : "; ") + e.getKey() + ": " + String.join(", ", e.getValue());
+        if (line.length() > 0 && saidFirst.add(line))
+            System.out.println(line);
+    }
+
+    /**
+     * The block sizes at which a table starts, each from the first of these that gives it: NULL_IMIN or
+     * NULL_JMIN of the parameter file, the name of the table (NullSizes), and IMIN or JMIN as the parameter
+     * file gives it, or 2 when it gives none.
+     *
+     * @param table  the component and its criterion, for a message
+     * @param name   of the path in the parameter file
+     * @param path
+     * @param shape  the number of columns, for the genes, and the number of rows, for the experiments; the
+     *               number of rows alone, for the genes, when the table has one column
+     * @param check  true to end the process when the name contradicts the parameter file or the table
+     * @param source gets in words where the two sizes come from
+     * @return the first number of genes and of experiments
+     */
+    private int[] firstSizes(String table, String name, String path, int[] shape, boolean check, String[] source) {
+        int[] named = NullSizes.inName(path), given = {prm.NULL_IMIN, prm.NULL_JMIN}, ret = new int[2];
+        String[] what = {"genes", "experiments"}, null_name = {"NULL_IMIN", "NULL_JMIN"}, min_name = {"IMIN", "JMIN"}, lines = {shape.length == 1 ? "rows" : "columns", "rows"};
+        for (int k = 0; k < 2; k++) {
+            if (check && k < shape.length) {
+                if (given[k] != -1 && given[k] < 1)
+                    stop(null_name[k] + " = " + given[k] + " is no block size: it is the first number of " + what[k] + " in the null tables. Correct it, or leave it out");
+                if (named != null && given[k] != -1 && given[k] != named[2 * k])
+                    stop("the null table of " + table + " starts at " + named[2 * k] + " " + what[k] + " by its name, and the parameter file has " + null_name[k] + " = " + given[k] + ": " +
+                            name + " = " + path + ". Leave " + null_name[k] + " out or correct it, or give the table that belongs to it");
+                int want = named == null ? 0 : named[2 * k + 1] - named[2 * k] + 1;
+                if (named != null && (named[2 * k] < 1 || want != shape[k]))
+                    stop("the name of the null table of " + table + " says " + named[2 * k] + " to " + named[2 * k + 1] + " " + what[k] + ", which are " + want + " " + lines[k] +
+                            ", and the table has " + shape[k] + ": " + name + " = " + path + ". Give the table that belongs to this name, or correct the name");
+            }
+            ret[k] = given[k] != -1 ? given[k] : named != null ? named[2 * k] : givenFirst(k == 0);
+            source[k] = given[k] != -1 ? "from " + null_name[k] : named != null ? "from the file name" : prm.givenMin(k == 0) < 1 ? min_name[k] + " is not given" : "from " + min_name[k];
+        }
+        return ret;
+    }
+
+    /**
+     * @param genes true for the genes, false for the experiments
+     * @return where a table starts when nothing else says it
+     */
+    private int givenFirst(boolean genes) {
+        int given = prm.givenMin(genes);
+        return given < 1 ? MINER_STATIC.MIN_BLOCK_SIZE : given;
+    }
+
+    /**
+     * For a search, before it starts: ends the process when a table that a criterion is calibrated with
+     * starts above the smallest block size of the search, which could then reach blocks that have no
+     * calibration. A tool that scores given blocks stops at such a block only (required).
+     */
+    void requireFromMin() {
+        for (int component = MEAN; component <= TF; component++) {
+            String[] t = pathsOf(prm.crit, component);
+            for (int i = 0; i < 2; i++) {
+                int[] shape = shape(component, i);
+                if (t == null || shape == null || !isUsed(component))
+                    continue;
+                int[] min = {Parameters.smallest(prm.IMIN), Parameters.smallest(prm.JMIN)};
+                for (int k = 0; k < shape.length; k++)
+                    if (first[component][i][k] > min[k])
+                        stop("the null table of " + t[0] + forCriterion(component) + " starts at " + first[component][i][k] + (k == 0 ? " genes" : " experiments") +
+                                ", and the search can go down to " + (k == 0 ? "IMIN" : "JMIN") + " = " + min[k] + ": " + t[1 + 2 * i] + " = " + t[2 + 2 * i] + ". Set " +
+                                (k == 0 ? "IMIN" : "JMIN") + " = " + first[component][i][k] + " in the parameter file, or give a null table that starts at " + min[k] + " or below");
+            }
+        }
+    }
+
+    /**
+     * Ends the process in place, as refuse does.
+     *
+     * @param why
+     */
+    private static void stop(String why) {
+        MinerFailure.exitProcess(new MinerFailure(MinerFailure.EXIT_RUN_FAILED, "loading the null tables", why + ". " + WAY_OUT, null, null, null, null));
+    }
+
+    /**
+     * @param component any of the eleven
+     * @return true if one of the two criteria is calibrated with it
+     */
+    private boolean isUsed(int component) {
+        return isUsed(prm.crit, component) || isUsed(prm.precrit, component);
+    }
+
+    private static boolean isUsed(Criterion c, int component) {
+        return component < INTER ? c.neednull[component] : calibrated(c, component);
+    }
+
+    private String forCriterion(int component) {
+        return isUsed(prm.crit, component) ? " for the criterion " + label(prm.crit) : " for the preliminary criterion " + label(prm.precrit);
+    }
+
+    /**
+     * @param c
+     * @param component any of the eleven
+     * @return as tableOf and columnsOf
+     */
+    private String[] pathsOf(Criterion c, int component) {
+        return component < INTER ? tableOf(c, component) : columnsOf(component);
+    }
+
+    /**
+     * @param component any of the eleven
+     * @param i         0 for the table of the median, 1 for that of the scale
+     * @return the number of columns and of rows, or the number of rows alone for a table with one column; null when it is not loaded
+     */
+    private int[] shape(int component, int i) {
+        if (component < INTER)
+            return shape((i == 0 ? means() : scales())[component]);
+        double[][] columns = {meanInteractNull, sdInteractNull, meanFeatNull, sdFeatNull, meanTFNull, sdTFNull};
+        double[] t = columns[2 * (component - INTER) + i];
+        return t == null ? null : new int[]{t.length};
+    }
+
+    private static int[] shape(double[][] t) {
+        return t == null ? null : new int[]{t[0].length, t.length};
+    }
+
+    /**
+     * For a run with debug output: says for each loaded table of the median when a block lies outside it.
+     *
+     * @param genes number of genes in the block
+     * @param exps  number of experiments in the block
+     */
+    void sayOutside(int genes, int exps) {
+        String[] names = {"meanMeanNull", "meanMSENull", "meanRegNull", "meanKendNull", "meanCorNull", "meanEucNull", "meanSpearNull", "meanBinaryNull"};
+        int[] size = {genes, exps};
+        for (int component = MEAN; component <= BINARY; component++) {
+            int[] shape = shape(component, 0);
+            for (int k = 0; shape != null && k < 2; k++) {
+                int at = size[k] - first[component][0][k];
+                if (at < 0 || at > shape[k] - 1)
+                    System.out.println(names[component] + " Number of " + (k == 0 ? "genes " : "exps ") + (at < 0 ? "below" : "above") + " limit " + (k == 0 ? prm.GENE_SHAVE : prm.EXP_SHAVE) +
+                            "\t" + at + "\tlimit " + (shape[k] - 1));
+            }
+        }
     }
 
 
@@ -218,17 +408,17 @@ public class ObtainNullValues {
         }
 
         if (crit.isInteractCrit) {
-            nullInteractData = pair(meanInteractNull, sdInteractNull, genes.length);
+            nullInteractData = pair(INTER, meanInteractNull, sdInteractNull, genes.length);
             assign("nullInteractData", nullInteractData);
             required(crit, INTER, nullInteractData, meanInteractNull, sdInteractNull);
         }
         if (crit.isFeatureCrit) {
-            nullFeatData = pair(meanFeatNull, sdFeatNull, genes.length);
+            nullFeatData = pair(FEAT, meanFeatNull, sdFeatNull, genes.length);
             assign("nullFeatData", nullFeatData);
             required(crit, FEAT, nullFeatData, meanFeatNull, sdFeatNull);
         }
         if (crit.isTFCrit) {
-            nullTFData = pair(meanTFNull, sdTFNull, genes.length);
+            nullTFData = pair(TF, meanTFNull, sdTFNull, genes.length);
             assign("nullTFData", nullTFData);
             required(crit, TF, nullTFData, meanTFNull, sdTFNull);
         }
@@ -265,8 +455,8 @@ public class ObtainNullValues {
             why = "no null table of " + name + " is loaded" + (crit.crit == prm.crit.crit ? "" :
                     ", because a preliminary criterion is scored with the tables of the full criterion, here " + label(prm.crit));
         else
-            why = "the median is " + cell(mean, genes.length, exps.length) + " and the scale is " + cell(sd, genes.length, exps.length) +
-                    ", the table of the median covers " + range(mean) + " and that of the scale " + range(sd);
+            why = "the median is " + cell(mean, first[component][0], genes.length, exps.length) + " and the scale is " + cell(sd, first[component][1], genes.length, exps.length) +
+                    ", the table of the median covers " + range(mean, first[component][0]) + " and that of the scale " + range(sd, first[component][1]);
         throw MinerFailure.score("no calibration for " + name + " in the criterion " + label(crit) + " at " + genes.length + " genes and " +
                 exps.length + " experiments: " + why + ". " + WAY_OUT, null, genes, exps, null, null);
     }
@@ -284,26 +474,28 @@ public class ObtainNullValues {
         if (pair != null || !calibrated(crit, component))
             return;
         String why = mean == null || sd == null ? "no null table of " + columnsOf(component)[0] + " is loaded" :
-                "the median is " + cell(mean, genes.length) + " and the scale is " + cell(sd, genes.length) +
-                        ", the table of the median covers " + range(mean) + " and that of the scale " + range(sd);
+                "the median is " + cell(mean, first[component][0][0], genes.length) + " and the scale is " + cell(sd, first[component][1][0], genes.length) +
+                        ", the table of the median covers " + range(mean, first[component][0][0]) + " and that of the scale " + range(sd, first[component][1][0]);
         throw MinerFailure.score("no calibration for " + columnsOf(component)[0] + " in the criterion " + label(crit) + " at " + genes.length +
                 " genes: " + why + ". " + WAY_OUT, null, genes, exps, null, null);
     }
 
     /**
      * @param t
+     * @param from its first number of genes
      * @return the numbers of genes a table with one column covers
      */
-    private String range(double[] t) {
-        return prm.IMIN + " to " + (prm.IMIN + t.length - 1) + " genes";
+    private static String range(double[] t, int from) {
+        return from + " to " + (from + t.length - 1) + " genes";
     }
 
     /**
      * @param t
+     * @param from its first sizes
      * @return the block sizes a table covers
      */
-    private String range(double[][] t) {
-        return prm.IMIN + " to " + (prm.IMIN + t[0].length - 1) + " genes and " + prm.JMIN + " to " + (prm.JMIN + t.length - 1) + " experiments";
+    private static String range(double[][] t, int[] from) {
+        return range(t[0], from[0]) + " and " + from[1] + " to " + (from[1] + t.length - 1) + " experiments";
     }
 
     /**
@@ -315,19 +507,20 @@ public class ObtainNullValues {
      * @return
      */
     private double[] pair(int component, int genes, int exps) {
-        return usable(cell(means()[component], genes, exps), cell(scales()[component], genes, exps));
+        return usable(cell(means()[component], first[component][0], genes, exps), cell(scales()[component], first[component][1], genes, exps));
     }
 
     /**
      * The same for the tables with one column, which depend on the number of genes only.
      *
+     * @param component INTER, FEAT or TF
      * @param mean
      * @param sd
      * @param genes
      * @return
      */
-    private double[] pair(double[] mean, double[] sd, int genes) {
-        return usable(cell(mean, genes), cell(sd, genes));
+    private double[] pair(int component, double[] mean, double[] sd, int genes) {
+        return usable(cell(mean, first[component][0][0], genes), cell(sd, first[component][1][0], genes));
     }
 
     /**
@@ -343,29 +536,31 @@ public class ObtainNullValues {
     }
 
     /**
-     * A block above the largest size takes the last row or column. A block below the smallest size
+     * A block above the largest size of the table takes the last row or column. A block below its first size
      * has no cell.
      *
      * @param t
+     * @param from the first sizes of the table
      * @param genes
      * @param exps
      * @return
      */
-    private double cell(double[][] t, int genes, int exps) {
-        if (t == null || exps < prm.JMIN)
+    private static double cell(double[][] t, int[] from, int genes, int exps) {
+        if (t == null || exps < from[1])
             return Double.NaN;
-        return cell(t[Math.min(exps - prm.JMIN, t.length - 1)], genes);
+        return cell(t[Math.min(exps - from[1], t.length - 1)], from[0], genes);
     }
 
     /**
      * @param t
+     * @param from the first number of genes of the table
      * @param genes
      * @return
      */
-    private double cell(double[] t, int genes) {
-        if (t == null || t.length == 0 || genes < prm.IMIN)
+    private static double cell(double[] t, int from, int genes) {
+        if (t == null || t.length == 0 || genes < from)
             return Double.NaN;
-        return t[Math.min(genes - prm.IMIN, t.length - 1)];
+        return t[Math.min(genes - from, t.length - 1)];
     }
 
     /**

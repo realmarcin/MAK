@@ -109,9 +109,9 @@ public class MAKflow {
     String tab_file;
 
     //for nulls
-    int Imin = 2;
+    int Imin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Imax = 200;
-    int Jmin = 2;
+    int Jmin = MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE;
     int Jmax = 100;
     int nsamp = 50;
     int maxnulljobs = 100;
@@ -447,6 +447,7 @@ public class MAKflow {
                     System.out.println("ERROR: The path provided to the null task file " + localpath + input + basename + "_make_nulls.tasks does not exist\nExiting now...");
                     System.exit(1);
                 }
+                checkTaskSizes(nullprefix, localpath + input + basename + "_make_nulls.tasks");
 
                 try {
                     run_ht_helper(localpath + input + basename + "_make_nulls.tasks", scriptbox, max_walltime, null,
@@ -478,6 +479,7 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
+                checkSizes(nullprefix, false, localpath + input);
                 setAside(localpath + output, false);
 
                 if (isDirectoryEmpty(localpath + input)) {
@@ -544,7 +546,9 @@ public class MAKflow {
             File dir = createFile(output);
 
             if (!noNull) {
-                //first, so that no stop of this level leaves the smoothed tables of an earlier run for level 7
+                //before anything is moved: these tables and the smoothed ones stay where they are for a run with their sizes
+                checkSizes(nullprefix, false, localpath + input);
+                //first, so that no other stop of this level leaves the smoothed tables of an earlier run for level 7
                 setAside(localpath + output, true);
 
                 if (isDirectoryEmpty(localpath + input)) {
@@ -806,6 +810,8 @@ public class MAKflow {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.OVERRIDE_SHAVING = false;
@@ -1401,6 +1407,8 @@ public class MAKflow {
                 prm.IMIN = Imin;
                 prm.JMAX = Jmax;
                 prm.JMIN = Jmin;
+                prm.NULL_IMIN = Imin;
+                prm.NULL_JMIN = Jmin;
                 prm.BATCH_PERC = 0.4;
                 prm.PLATEAU_PERC = 0.2;
                 prm.SIZE_PRECRIT_LIST = -1;
@@ -2448,6 +2456,7 @@ public class MAKflow {
         }
         //naming of null distribution and starting point files
         nullprefix = basename + "_nulls_abs" + StringUtil.replace(absvect, ",", "") + "_g" + Imin + "_" + Imax + "_e" + Jmin + "_" + Jmax + "_n" + nsamp + "_";
+        Parameters.warnSmallest(Imin, Jmin, criterion, precriterion);
         if (!noNull)
             checkTablePrefix(nullprefix, filename, criterion, startlevel, stoplevel);
         startfileprefix = basename + "_STARTS_abs" + useAbs + "_I" + Imin_start + "_" + Imax_start + "_J" + Jmin_start + "_" + Jmax_start + "_RC";
@@ -2918,6 +2927,8 @@ public class MAKflow {
      * when the name of the table does not say which scale it holds (NullScale): every miner run would
      * refuse the table.
      *
+     * Where there is neither, it ends with its own message when there is one for other block sizes (checkSizes).
+     *
      * @param start the path up to the label of the component
      * @return the path; that of the new name when there is neither
      */
@@ -2930,7 +2941,9 @@ public class MAKflow {
             System.exit(1);
         }
         String table = old ? full : half;
-        if (new File(table).exists())
+        if (!new File(table).exists())
+            checkSizes(start, false, new File(start).getAbsoluteFile().getParent() + "/");
+        else
             try {
                 NullScale.isFull(table);
             } catch (IllegalArgumentException e) {
@@ -3006,6 +3019,67 @@ public class MAKflow {
             return;
         System.out.println("ERROR: There are scale tables of two kinds in " + String.join(" and ", dirs) + ", such as " + half + " with half the interquartile range and " + full +
                 " with the full one. The two kinds are never used together. Please remove the tables that are not of this run, such as those of an earlier version of MAK.\nExiting now...");
+        System.exit(1);
+    }
+
+    /**
+     * Ends the flow when null tables of this data and these settings are there for other block sizes, and
+     * those of this run are not: those of a run before imin or jmin was changed, or from before 3 became
+     * their default (issue 223). The names of the tables hold the sizes, so such tables are never taken for
+     * those of this run, but the messages about missing tables do not say what to do. The older variants
+     * use this too.
+     *
+     * @param start the start of the names of the tables of this run; a directory before it does not count
+     * @param all   true when every table of the directory is used, whatever its name: one of other sizes is then enough
+     * @param dir   ends in a slash
+     */
+    static void checkSizes(String start, boolean all, String dir) {
+        String prefix = new File(start).getName(), like = NullSizes.without(prefix);
+        String[] names = new File(dir).list();
+        if (names == null || like == null)
+            return;
+        Arrays.sort(names);
+        String other = null;
+        for (String name : names) {
+            if (!name.endsWith(".txt"))
+                continue;
+            if (name.startsWith(prefix)) {
+                if (!all)
+                    return;
+            } else if (other == null && NullSizes.without(name) != null && NullSizes.without(name).startsWith(like))
+                other = name;
+        }
+        if (other != null)
+            otherSizes("there are some", dir + other, NullSizes.inName(other), prefix);
+    }
+
+    /**
+     * The same for the null tasks that level 2 of an earlier run wrote: they would make tables that level 4
+     * does not take.
+     *
+     * @param nullprefix
+     * @param tasks the file with the calls of MakeNull
+     */
+    static void checkTaskSizes(String nullprefix, String tasks) {
+        String like = NullSizes.without(nullprefix);
+        if (like == null || !new File(tasks).isFile())
+            return;
+        String text = String.join("\n", TextFile.readtoArray(tasks));
+        if (text.contains(nullprefix))
+            return;
+        for (String word : text.split("\\s+")) {
+            String name = NullSizes.without(word);
+            if (name != null && name.startsWith(like))
+                otherSizes("the null tasks are", tasks + " with " + new File(word).getName(), NullSizes.inName(word), nullprefix);
+        }
+    }
+
+    private static void otherSizes(String what, String where, int[] s, String prefix) {
+        int[] now = NullSizes.inName(prefix);
+        System.out.println("ERROR: The null tables of this run are for " + now[0] + " to " + now[1] + " genes and " + now[2] + " to " + now[3] + " experiments, and " + what + " for " +
+                s[0] + " to " + s[1] + " genes and " + s[2] + " to " + s[3] + " experiments: " + where + ". Without imin and jmin in the MAKflow parameter file both are " +
+                MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE + "; they were 2 in earlier versions. To go on with the tables that are there, please set imin = " + s[0] + ", imax = " + s[1] +
+                ", jmin = " + s[2] + " and jmax = " + s[3] + ". For the sizes of this run, please make new null tables from level 2 on, in a workspace without the others.\nExiting now...");
         System.exit(1);
     }
 

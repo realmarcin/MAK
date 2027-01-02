@@ -57,6 +57,12 @@ public class Parameters {
 
     public int IMIN;// #minimum number of rows/genesStr in block_id
     public int JMIN;// #minimum number of columns/expsStr in block_id
+    /*The first number of genes and of experiments in the null tables, or -1: then the name of each table says it (ObtainNullValues)*/
+    public int NULL_IMIN;
+    public int NULL_JMIN;
+    /*IMIN and JMIN as they were before raiseMin, or null when they were not raised*/
+    private Integer given_imin = null, given_jmin = null;
+    private static boolean warned_smallest = false;
     public int IMAX;//  #maximum number of rows/genesStr in block_id
     public int JMAX;//  #maximum number of columns/expsStr in block_id
     public int DATA_LEN_GENES;
@@ -234,6 +240,8 @@ public class Parameters {
             "IMAX",
             "JMIN",
             "JMAX",
+            "NULL_IMIN",
+            "NULL_JMIN",
 
             "DATA_LEN_GENES",
             "DATA_LEN_EXPS",
@@ -416,6 +424,10 @@ public class Parameters {
         MAXMOVES = p.MAXMOVES;
         IMIN = p.IMIN;
         JMIN = p.JMIN;
+        NULL_IMIN = p.NULL_IMIN;
+        NULL_JMIN = p.NULL_JMIN;
+        given_imin = p.given_imin;
+        given_jmin = p.given_jmin;
         IMAX = p.IMAX;
         JMAX = p.JMAX;
         DATA_LEN_GENES = p.DATA_LEN_GENES;
@@ -599,6 +611,9 @@ public class Parameters {
         MAXMOVES[1] = 30;
         IMIN = -1;
         JMIN = -1;
+        NULL_IMIN = -1;
+        NULL_JMIN = -1;
+        given_imin = given_jmin = null;
         IMAX = -1;
         JMAX = -1;
         DATA_LEN_GENES = -1;
@@ -1009,10 +1024,16 @@ public class Parameters {
                             }
                         } else if (cur.matches("(?i)IMIN =.*")) {
                             IMIN = Integer.parseInt(extractStr);
+                            given_imin = null;
                         } else if (cur.matches("(?i)IMAX =.*")) {
                             IMAX = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)JMIN =.*")) {
                             JMIN = Integer.parseInt(extractStr);
+                            given_jmin = null;
+                        } else if (cur.matches("(?i)NULL_IMIN =.*")) {
+                            NULL_IMIN = Integer.parseInt(extractStr);
+                        } else if (cur.matches("(?i)NULL_JMIN =.*")) {
+                            NULL_JMIN = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)JMAX =.*")) {
                             JMAX = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)DATA_LEN_GENES =.*")) {
@@ -1315,6 +1336,58 @@ public class Parameters {
     private static void dataMissing(String component, String name, String data, String mean, String sd) {
         if (data == null && mean != null && sd != null)
             throw new IllegalStateException("null tables of " + component + " are given, and no data: " + name + " = (not given)");
+    }
+
+    /**
+     * The smallest block size of a search: 3 when the parameter file gives none, and never below 2.
+     *
+     * @param given IMIN or JMIN of the parameter file, -1 for none
+     * @return
+     */
+    static int smallest(int given) {
+        return given == -1 ? MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE : Math.max(given, MINER_STATIC.MIN_BLOCK_SIZE);
+    }
+
+    /**
+     * Warns once in a process when blocks can have 2 genes or experiments and a criterion has a
+     * correlation in it, calibrated or not. MAKflow uses this too.
+     *
+     * @param imin
+     * @param jmin
+     * @param criteria the labels of the full and the preliminary criterion; one can be null
+     */
+    static void warnSmallest(int imin, int jmin, String... criteria) {
+        if (warned_smallest || Math.min(imin, jmin) > MINER_STATIC.MIN_BLOCK_SIZE)
+            return;
+        for (String c : criteria)
+            if (c != null && c.toUpperCase(java.util.Locale.ROOT).matches("(.*_)?(COR[RC]?|KENDALL[RC]?|SPEARMAN[RC]?)(NONULL)?(_.*)?")) {
+                System.out.println("WARNING: the smallest block size is " + MINER_STATIC.MIN_BLOCK_SIZE + " (IMIN = " + imin + ", JMIN = " + jmin + "), and the criterion " + c +
+                        " has a correlation in it. Over 2 genes or experiments the Pearson and Spearman correlations are always 1 or -1 and Kendall takes a few values only. " + MINER_STATIC.DEFAULT_MIN_BLOCK_SIZE + " is the default");
+                warned_smallest = true;
+                return;
+            }
+    }
+
+    /**
+     * Makes IMIN and JMIN the smallest block sizes of a search. What the parameter file gave stays
+     * known (givenMin).
+     */
+    void raiseMin() {
+        if (given_imin == null)
+            given_imin = IMIN;
+        if (given_jmin == null)
+            given_jmin = JMIN;
+        IMIN = smallest(IMIN);
+        JMIN = smallest(JMIN);
+    }
+
+    /**
+     * @param genes true for IMIN, false for JMIN
+     * @return the value as the parameter file gives it, -1 for none
+     */
+    int givenMin(boolean genes) {
+        Integer given = genes ? given_imin : given_jmin;
+        return given != null ? given : genes ? IMIN : JMIN;
     }
 
     /**
@@ -1658,10 +1731,16 @@ public class Parameters {
                             }
                         } else if (cur.matches("(?i)IMIN =.*")) {
                             IMIN = Integer.parseInt(extractStr);
+                            given_imin = null;
                         } else if (cur.matches("(?i)IMAX =.*")) {
                             IMAX = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)JMIN =.*")) {
                             JMIN = Integer.parseInt(extractStr);
+                            given_jmin = null;
+                        } else if (cur.matches("(?i)NULL_IMIN =.*")) {
+                            NULL_IMIN = Integer.parseInt(extractStr);
+                        } else if (cur.matches("(?i)NULL_JMIN =.*")) {
+                            NULL_JMIN = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)JMAX =.*")) {
                             JMAX = Integer.parseInt(extractStr);
                         } else if (cur.matches("(?i)DATA_LEN_GENES =.*")) {
@@ -2662,9 +2741,11 @@ public class Parameters {
                 s12b += SIZE_PRECRIT_LIST_EXP;
             pw.println(s12b + " #Number or fraction of pre-criteria exp moves to consider for full criteria or fraction of 0 < x < 1, exclusive with SIZE_PRECRIT_LIST_EXP");
 
+            //as the parameter file gave it, also after a search has raised it: null tables whose names do not give
+            //their sizes start there, and a file with the raised size would have them read from another row
             String s14 = "IMIN = ";
-            if (IMIN != -1)
-                s14 += IMIN;
+            if (givenMin(true) != -1)
+                s14 += givenMin(true);
             pw.println(s14 + " #Minimum number of rows/genes in block");
 
             String s15 = "IMAX = ";
@@ -2673,14 +2754,17 @@ public class Parameters {
             pw.println(s15 + " #Maximum number of rows/genes in block");
 
             String s16 = "JMIN = ";
-            if (JMIN != -1)
-                s16 += JMIN;
+            if (givenMin(false) != -1)
+                s16 += givenMin(false);
             pw.println(s16 + " #Minimum number of columns/experiments in block");
 
             String s17 = "JMAX = ";
             if (JMAX != -1)
                 s17 += JMAX;
             pw.println(s17 + " #Maximum number of columns/experiments in block");
+
+            pw.println("NULL_IMIN = " + (NULL_IMIN != -1 ? NULL_IMIN : "") + " #First number of genes in the null tables, taken from their names when it is not given");
+            pw.println("NULL_JMIN = " + (NULL_JMIN != -1 ? NULL_JMIN : "") + " #First number of experiments in the null tables, taken from their names when it is not given");
 
             String s18 = "DATA_LEN_GENES = ";
             if (DATA_LEN_GENES != -1)
@@ -3149,6 +3233,8 @@ public class Parameters {
         ret += "JMIN = " + JMIN + "\n";
         ret += "IMAX = " + IMAX + "\n";
         ret += "JMAX = " + JMAX + "\n";
+        ret += "NULL_IMIN = " + NULL_IMIN + "\n";
+        ret += "NULL_JMIN = " + NULL_JMIN + "\n";
         ret += "DATA_LEN_GENES = " + DATA_LEN_GENES + "\n";
         ret += "DATA_LEN_EXPS = " + DATA_LEN_EXPS + "\n";
 

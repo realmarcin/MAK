@@ -245,6 +245,7 @@ public class RunMinerBack {
      */
     public void run() {
         System.out.println("RunMinerBack run");
+        irv.beforeSearch();
         if (testR)
             testR();
         if (orig_prm.init_block_list == null) {
@@ -279,6 +280,7 @@ public class RunMinerBack {
      *
      */
     public void runSeries(ArrayList features) {
+        irv.beforeSearch();
         //add current FEATURES to global parameters
         /*if (features != null) {
             System.out.println("RunMinerBack runSeries setting FEATURES");

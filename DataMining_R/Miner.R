@@ -2291,6 +2291,24 @@ tpsSmoothZeros <- function(tab) {
   paste(unlist(lapply(alike, function(i) if (genes[i[1]] != "") paste(genes[i[1]], "genes with", sizes(tab$y, i), "experiments"))), collapse = "; ")
 }
 
+#Is this the averaged table of a scale of the null distribution, halfIQR or 0.5IQR?
+tpsSmoothIsScale <- function(file) grepl("_(halfIQR|0[.]5IQR)_raw[.]txt$", file)
+
+#Stops before the first fit when an averaged scale table holds a zero, also a single one (issue 228). The
+#scale was then zero in every null task at that size, so nothing can be calibrated there, and the smoothing
+#would put a small number of its own in its place. A zero in a table of the median is no problem.
+#tabs  tables as tpsSmoothRead gives them, without a problem
+tpsSmoothStopZeros <- function(prefix, tabs) {
+  zero <- Filter(function(tab) tpsSmoothIsScale(tab$file) && any(tab$values == 0), tabs)
+  if (length(zero) == 0)
+    return(invisible(NULL))
+  crits <- unique(tpsSmoothCrit(prefix, sapply(zero, function(tab) tab$file), "raw"))
+  oned <- all(sapply(zero, function(tab) is.null(tab$y)))
+  tpsSmoothStop(sapply(zero, function(tab) paste(tab$file, ": its averaged table is zero at ", tpsSmoothZeros(tab), sep = "")),
+                paste(". A scale of zero gives no score. What helps: a larger imin", if (!oned) " or jmin", " in the MAKflow parameter file, with new null tasks, or a run without the ",
+                      if (length(crits) == 1) "criterion " else "criteria ", paste(crits, collapse = ", "), sep = ""))
+}
+
 #Ends with an error that names the tables, after one line for each that says what is wrong with it.
 tpsSmoothStop <- function(problems, hint = "") {
   if (length(problems) == 0)
@@ -2316,7 +2334,9 @@ tpsSmoothTables <- function(prefix, files, others, oned, useLog, predictor) {
   
   tpsSmoothStop(tpsSmoothMixed(prefix))
   tabs <- lapply(files, tpsSmoothRead, oned)
-  tpsSmoothStop(c(problemsOf(tabs), problemsOf(lapply(others, tpsSmoothRead, !oned))))
+  looked <- lapply(others, tpsSmoothRead, !oned)
+  tpsSmoothStop(c(problemsOf(tabs), problemsOf(looked)))
+  tpsSmoothStopZeros(prefix, c(tabs, looked))
   tabs <- lapply(tabs, tpsSmoothPrepare, useLog)
   
   hints <- character(0)
@@ -2334,14 +2354,10 @@ tpsSmoothTables <- function(prefix, files, others, oned, useLog, predictor) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(!is.finite(smoothed)), " of its ", length(smoothed), " smoothed values are not finite numbers", sep = "")
     }
     #the scale of the null distribution, halfIQR or 0.5IQR: at or below zero it gives no score
-    else if (grepl("_(halfIQR|0[.]5IQR)_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
+    else if (tpsSmoothIsScale(tab$file) && min(smoothed) <= 0) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
-                                  if (min(tab$values) < 0) "; its averaged table holds a negative value",
-                                  if (any(tab$values == 0)) paste("; its averaged table is zero at", tpsSmoothZeros(tab)), sep = "")
-      if (any(tab$values == 0))
-        hints <- c(hints, paste(". A scale of zero gives no score. What helps: a larger imin", if (!oned) " or jmin", " in the MAKflow parameter file, with new null tasks, or a run without the criterion ",
-                                tpsSmoothCrit(prefix, tab$file, "raw"), sep = ""))
-      else if (!useLog && min(tab$values) > 0)
+                                  if (min(tab$values) < 0) "; its averaged table holds a negative value", sep = "")
+      if (!useLog && min(tab$values) > 0)
         hints <- c(hints, ". Set log = y in the MAKflow parameter file, or leave the setting out, to fit the tables in log, which keeps them above zero")
     }
     tabs[[fi]]$smoothed <- smoothed

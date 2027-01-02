@@ -280,13 +280,20 @@ public class InitRandVar {
      */
     private void setIAndJMinAndMaxBounds() {
         //System.out.println("setIAndJMinAndMaxBounds b/f" + rmb.prm.IMIN + "\t" + rmb.prm.JMIN + "\t" + rmb.prm.IMAX + "\t" + rmb.prm.JMAX);
-        if (prm.IMIN <= MINER_STATIC.MIN_BLOCK_SIZE)
-            prm.IMIN = MINER_STATIC.MIN_BLOCK_SIZE;
-
-        if (prm.JMIN <= MINER_STATIC.MIN_BLOCK_SIZE)
-            prm.JMIN = MINER_STATIC.MIN_BLOCK_SIZE;
+        prm.raiseMin();
 
         System.out.println("setIAndJMinAndMaxBounds a/f " + prm.IMIN + "\t" + prm.JMIN + "\t" + prm.IMAX + "\t" + prm.JMAX);
+    }
+
+
+    /**
+     * For a search, before its first block: ends the process when a null table starts above the smallest
+     * block size, and warns when a correlation is asked for over 2 genes or experiments.
+     */
+    void beforeSearch() {
+        if (onv != null)
+            onv.requireFromMin();
+        Parameters.warnSmallest(prm.IMIN, prm.JMIN, Criterion.label(prm.crit.crit), Criterion.label(prm.precrit.crit));
     }
 
 

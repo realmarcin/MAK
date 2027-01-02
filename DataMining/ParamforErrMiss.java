@@ -128,7 +128,7 @@ public class ParamforErrMiss {
                     missingdatastarts++;
                 }
 
-                if (vb.genes.length < example.IMIN || vb.exps.length < example.JMIN) {
+                if (vb.genes.length < Parameters.smallest(example.IMIN) || vb.exps.length < Parameters.smallest(example.JMIN)) {
                     smallstarts++;
                     small.add(startindex);
                 }

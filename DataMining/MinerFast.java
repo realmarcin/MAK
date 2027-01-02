@@ -3190,48 +3190,8 @@ public class MinerFast {
                 if (rmb.irv.onv.meanMSENull == null)
                     System.out.println("runFullCriteria rmb.irv.onv.meanMSENull is null");
 
-                if (i == 0 && rmb.irv.onv.meanMSENull != null) {
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN > rmb.irv.onv.meanMSENull[0].length - 1)
-                        System.out.println("meanMSENull Number of genes above limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanMSENull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN > rmb.irv.onv.meanMSENull.length - 1)
-                        System.out.println("meanMSENull Number of exps above limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanMSENull.length - 1));
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN < 0)
-                        System.out.println("meanMSENull Number of genes below limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanMSENull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN < 0)
-                        System.out.println("meanMSENull Number of exps below limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanMSENull.length - 1));
-                }
-                if (i == 0 && rmb.irv.onv.meanRegNull != null) {
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN > rmb.irv.onv.meanRegNull[0].length - 1)
-                        System.out.println("meanRegNull Number of genes above limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanRegNull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN > rmb.irv.onv.meanRegNull.length - 1)
-                        System.out.println("meanRegNull Number of exps above limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanRegNull.length - 1));
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN < 0)
-                        System.out.println("meanRegNull Number of genes below limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanRegNull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN < 0)
-                        System.out.println("meanRegNull Number of exps below limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanRegNull.length - 1));
-                }
-                if (i == 0 && rmb.irv.onv.meanMeanNull != null) {
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN > rmb.irv.onv.meanMeanNull[0].length - 1)
-                        System.out.println("meanMeanNull Number of genes above limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanMeanNull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN > rmb.irv.onv.meanMeanNull.length - 1)
-                        System.out.println("meanMeanNull Number of exps above limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanMeanNull.length - 1));
-                    if (vbnow.genes.length - rmb.irv.prm.IMIN < 0)
-                        System.out.println("meanMeanNull Number of genes below limit " + rmb.irv.prm.GENE_SHAVE + "\t" +
-                                (vbnow.genes.length - rmb.irv.prm.IMIN) + "\tlimit " + (rmb.irv.onv.meanMeanNull[0].length - 1));
-                    if (vbnow.exps.length - rmb.irv.prm.JMIN < 0)
-                        System.out.println("meanMeanNull Number of exps below limit " + rmb.irv.prm.EXP_SHAVE + "\t" +
-                                (vbnow.exps.length - rmb.irv.prm.JMIN) + "\tlimit " + (rmb.irv.onv.meanMeanNull.length - 1));
-                }
+                if (i == 0)
+                    rmb.irv.onv.sayOutside(vbnow.genes.length, vbnow.exps.length);
             }
         }
     }
