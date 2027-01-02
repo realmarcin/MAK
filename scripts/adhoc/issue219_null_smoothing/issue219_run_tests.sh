@@ -1,12 +1,14 @@
 #!/bin/bash
 # Date: 2027-01-01
-# Issues: realmarcin/MAK #219 (the smoothing of the null tables makes peaks of its own) and #221 (the
-#         smoothed tables keep the small constant that is added before the fit).
+# Issues: realmarcin/MAK #219 (the smoothing of the null tables makes peaks of its own), #221 (the
+#         smoothed tables keep the small constant that is added before the fit), #225 (tables with
+#         negative medians are smoothed worse in log) and #226 (the message on zeros in a scale table).
 # Purpose: Run the tests of these issues against one Miner.R and one MAK jar, so the same tests can
 #          be run against a baseline build and a candidate build. It makes the fixture files and
 #          runs one stage: issue219_tests.py, which starts R and level 5 of MAKflow and its older
 #          variants as child processes. Only the synthetic fixture of the issue 11 tests is used,
-#          read in place. Six of the fits take one to two minutes each; they run side by side.
+#          read in place. Twenty-one of the fits take one to two minutes each, so a run
+#          takes about ten minutes.
 # Inputs:  $1 MAK_JAR   jar under test
 #          $2 JRI_DIR   directory holding JRI.jar and the JRI native library (rJava/jri)
 #          $3 WORK_DIR  new or empty directory outside any git checkout
@@ -14,10 +16,11 @@
 #          $5 R_LIBS    R library holding the packages MAK loads (irr, fields, amap)
 #          Environment: JAVA_HOME (optional; default: java on PATH), MAK_R_HOME overrides R_HOME.
 #          Otherwise the macOS R framework or R RHOME is used. ISSUE219_JOBS: how many R sessions
-#          run side by side (default 6). python3 on PATH.
+#          run side by side (default 3; the largest fits take more than 1 GB each). python3 on PATH.
 # Outputs: under WORK_DIR: fixtures/ (generated fixture files), logs/ (full output of the stage),
 #          null-smoothing/ (one directory per case), SHA256SUMS over the logs and the runs.
-#          A summary on standard output: one PASS or FAIL line per check.
+#          A summary on standard output: one PASS or FAIL line per check, and OBSERVED lines
+#          with the errors of the tables that hold values below zero.
 #          Exit status: 0 all checks pass, 1 a check failed, 2 incomplete or inconsistent run;
 #          64 or more for a usage or setup error in this script.
 # Usage:   issue219_run_tests.sh MAK_JAR JRI_DIR WORK_DIR MINER_R R_LIBS > tests.log 2>&1
@@ -102,7 +105,7 @@ ISSUE219_WORK="$WORK_DIR/null-smoothing" ISSUE219_MINER="$MINER_R" ISSUE219_JAR=
     ISSUE219_JAVA="$JAVA" ISSUE219_R="$R_HOME/bin/R" ISSUE219_FIXTURES="$FIXTURES" ISSUE219_FIXTURE11="$FIXTURE11" PYTHONDONTWRITEBYTECODE=1 \
     python3 "$HERE/issue219_tests.py" > "$LOGS/null-smoothing.log" 2> "$LOGS/null-smoothing.stderr" < /dev/null
 stage_rc=$?
-grep -E '^(PASS |FAIL |== )' "$LOGS/null-smoothing.log"
+grep -E '^(PASS |FAIL |OBSERVED |== )' "$LOGS/null-smoothing.log"
 p="$(grep -c '^PASS ' "$LOGS/null-smoothing.log")"
 f="$(grep -c '^FAIL ' "$LOGS/null-smoothing.log")"
 s="$(grep -c "^ISSUE219 TOTAL pass=$p fail=$f\$" "$LOGS/null-smoothing.log")"

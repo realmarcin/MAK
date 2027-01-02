@@ -284,14 +284,13 @@ def smoothing():
            'a size twice': ({'MSER_median': cell(str(E[2]), col=0)}, ['cannot be read: its sizes are not']),
            'two rows change places': ({'MSER_median': ''.join(lines[:3] + [lines[4], lines[3]] + lines[5:])}, ['cannot be read: its sizes are not']),
            'an empty file': ({'MSER_median': ''}, ['cannot be read']),
-           'one negative number everywhere': ({'MSER_median': table(lambda e, g: -0.25)}, ['the same negative number']),
            'too few sizes to fit': ({'MSER_median': table(MEDIAN, E[:1], G[:2])}, ['the fit failed']),
            'four kinds at once': ({'BINARYC_median': table(zero), 'FEAT_median': vector(zero), 'MSER_median': cell('NaN'), 'SPEARMAN_0.5IQR': ''}, [zeros, 'cannot be read', '1 of its'])}
     for n, (t, _) in bad.items():
         job('stop-' + n.replace(' ', '-'), dict(good, **t))
     job('stop-zeros-without-pseudo', dict(good, MSER_median=table(zero)), pseudo=False)
     some = lambda e, g: 0.0 if (e, g) == (E[2], G[3]) else MEDIAN(e, g)
-    job('stop-a-zero-in-log-without-pseudo', dict(good, MSER_median=table(some)), pseudo=False, log=True)
+    job('a-zero-in-log-without-pseudo', dict(good, MSER_median=table(some)), pseudo=False, log=True)
 
     steep = dict(good, **{'MSER_0.5IQR': table(STEEP)})
     job('stop-scale-below-zero', steep)
@@ -318,27 +317,28 @@ def smoothing():
     for n, s in cases.items():
         q = r[n.replace(' ', '-').replace(',', '')]
         check('smooth ' + n, 'status 0, and each of the %d smoothed tables is within 2 percent of the range of its surface' % len(s), q.good(s))
-    # Issue 219 changed the fit over both sizes, and issue 221 took out the constant that pseudo = y added to every table.
-    # What is left of master is the fit of the vectors, which pseudo = n shows.
+    # Issue 219 changed the fit over both sizes, and since issue 221 pseudo has no effect: no constant is added. What is
+    # left of master is the fit of the vectors above zero, which its tables with pseudo = n show.
     vectors = [n for n in clean if n.startswith(('FEAT', 'MAXTF'))]
     for p, l in four:
         c = 'clean, pseudo %s, log %s' % ('ny'[p], 'ny'[l])
         if p:
-            check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes that pseudo n gives: no table holds a zero', r['clean-' + setting(p, l)].as_reference(r['clean-' + setting(False, l)]))
+            check('smooth ' + c, 'status 0 and the 8 smoothed tables, 4 over both sizes and 4 vectors, have the bytes that pseudo n gives', r['clean-' + setting(p, l)].as_reference(r['clean-' + setting(False, l)]))
         else:
             check('smooth ' + c, 'status 0 and the 4 vectors have the bytes of master', r['clean-' + setting(p, l)].as_reference(r['clean-%s-reference' % setting(p, l)], vectors))
         check('smooth ' + c, 'they lie within 2 percent of their surfaces', r['clean-' + setting(p, l)].good(clean))
     check('smooth negative-alone', 'it lies within 2 percent of its surface', r['negative-alone'].good(alone))
-    # In log the shifted table has one cell at the pseudocount, a thousandth of the next: the fit is bent around it, on master too.
+    # Since issue 225 a table with a negative value is fitted as it is, also with log on.
     q = r['vector-negative']
-    check('smooth a negative vector', 'it is shifted back: within 60 percent of the range of its surface, where master is off by more than the whole range', q.good({'FEAT_median': SIGNED}, 0.6))
+    check('smooth a negative vector', 'it lies within 2 percent of its surface, where master is off by more than the whole range', q.good({'FEAT_median': SIGNED}))
     check('smooth a negative vector', 'the tables beside it lie within 2 percent of their surfaces', q.good({n: f for n, f in signed.items() if n != 'FEAT_median'}))
-    check('smooth signed-in-log', 'a negative table over both sizes in log lies within 20 percent of the range of its surface', r['signed-in-log'].good({'MEAN_median': SIGNED}, 0.2))
+    check('smooth signed-in-log', 'a negative table over both sizes lies within 2 percent of its surface with log on too', r['signed-in-log'].good({'MEAN_median': SIGNED}))
     check('smooth signed-in-log', 'the tables after a negative one lie within 2 percent of their surfaces with log on too', r['signed-in-log'].good({'MEAN_0.5IQR': SPREAD, 'MSER_median': MEDIAN, 'MSER_0.5IQR': SPREAD}))
     for n, (t, words) in bad.items():
         check('smooth ' + n, 'R ends with an error that names %s and no other table, says why, and leaves no smoothed table' % ', '.join(sorted(t)), r['stop-' + n.replace(' ', '-')].stopped(list(t), *words))
     check('smooth zeros without pseudo', 'the same without a pseudocount, where the fit itself would run', r['stop-zeros-without-pseudo'].stopped(['MSER_median'], zeros))
-    check('smooth a zero in log without pseudo', 'the error names the table, and the message names the setting pseudo', r['stop-a-zero-in-log-without-pseudo'].stopped(['MSER_median'], 'the setting "pseudo" of the MAKflow parameter file'))
+    q = r['a-zero-in-log-without-pseudo']
+    check('smooth a zero in log without pseudo', 'the table is fitted as it is, and its log says why; the tables beside it lie within 2 percent of their surfaces', q.good({'FEMR_median': MEDIAN, 'FEAT_median': MEDIAN}) or (None if os.path.isfile(q.full('MSER_median')) and 'fx_nulls_MSER_median_raw.txt is not fitted in log, because it holds a zero or a negative value' in q.log else 'it is not said, or the table is missing'))
     check('smooth a scale at or below zero', 'without log the error names the 0.5IQR table and the setting log, and leaves no smoothed table, not of the vectors either', r['stop-scale-below-zero'].stopped(['MSER_0.5IQR'], 'smoothed values are at or below zero', 'Set log = y in the MAKflow parameter file'))
     check('smooth a scale at or below zero', 'the same when only tpsSmooth is called', r['without-vectors'].stopped(['MSER_0.5IQR'], 'Set log = y'))
     q = r['scale-in-log']

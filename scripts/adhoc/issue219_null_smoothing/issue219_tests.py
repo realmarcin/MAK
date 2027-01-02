@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
 """Date: 2027-01-01
-Issues: realmarcin/MAK #219 (the smoothing of the null tables makes peaks of its own) and #221 (the smoothed tables
-    keep the small constant that is added before the fit).
+Issues: realmarcin/MAK #219 (the smoothing of the null tables makes peaks of its own), #221 (the smoothed tables keep
+    the small constant that is added before the fit), #225 (tables with negative medians are smoothed worse in log) and
+    #226 (what the message on a scale table with zeros says).
 Purpose: test one Miner.R and one MAK jar.
     1. tpsSmooth on surfaces without noise, sampled at the sizes that MakeNull uses for 2 to 200 genes and 2 to 100
        experiments: the smoothed table has no more peaks along the genes than the surface.
-    2. tpsSmooth and tpsSmooth1D: the constant. A table above zero is smoothed to the same bytes with and without it,
-       and it is not left in a table that holds a zero.
-    3. Tables with a zero or with negative medians: finite values near the surface. A scale table with zeros at several
-       sizes has no scale there, and the smoothing stops.
-    4. log = n: the fit of the plain values over the logarithms of the sizes, and the advice when it gives a scale at
-       or below zero.
-    5. MAKflow and its older variants at level 5: log is on when the parameter file does not set it.
+    2. The argument usePseudo, which older jars still give, changes nothing, and no constant is left in a table.
+    3. Tables and vectors with negative values or with a zero as the lowest value, at small, middle and yeast sizes,
+       with and without noise: not worse than the fit of master by more than MARGIN.
+    4. log = n, and the messages when a scale is at or below zero.
+    5. MAKflow and its older variants at level 5: log is on when the parameter file does not set it, and the log of
+       level 5 says once that pseudo has no effect when the file sets it.
 Usage: started by issue219_run_tests.sh, which sets the environment below.
 Input: ISSUE219_* environment variables: WORK, MINER, JAR, JRI (directory of JRI.jar), JAVA, R (the program), FIXTURES
-    (the expression data as the runner makes them), FIXTURE11 (feature data); and R_LIBS.
-Output: one directory for each case under WORK; one PASS or FAIL line for each check and a total on standard output.
-    Exit 0 if all checks pass, 1 if one does not."""
-import math, os, re, shutil, subprocess, sys
+    (the expression data as the runner makes them), FIXTURE11 (feature data), JOBS (optional: R sessions at a time,
+    default 3; the largest fits take more than 1 GB each); and R_LIBS.
+Output: one directory for each case under WORK; one PASS or FAIL line for each check and a total on standard output;
+    OBSERVED lines with the errors of part 3. Exit 0 if all checks pass, 1 if one does not."""
+import math, os, random, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 ENV = os.environ
 WORK, MINER = ENV['ISSUE219_WORK'], ENV['ISSUE219_MINER']
-POOL = ThreadPoolExecutor(int(ENV.get('ISSUE219_JOBS', '6')))
+POOL = ThreadPoolExecutor(int(ENV.get('ISSUE219_JOBS') or '3'))
 passed = failed = 0
 
 
@@ -61,8 +62,19 @@ MEDIAN = lambda e, g: 0.05 + 1.0 / e + 0.5 / g                                  
 SCALE = lambda e, g: 0.02 + 0.1 * e ** -0.7 * g ** -0.5                         # the same for a scale
 WAVES = lambda e, g: MEDIAN(e, g) * (1 + 0.1 * math.sin(6 * math.log(g)))       # with peaks of its own
 SIGNED = lambda e, g: MEDIAN(e, g) - 0.15                                       # falls below zero
-RISING = lambda e, g: 0.3 - MEDIAN(e, g)                                        # below zero at the small sizes
-ZERO = lambda e, g, last=(100, 200): MEDIAN(e, g) - MEDIAN(*last)               # zero at the largest sizes only
+LAST = lambda e, g: 0.0 if (e, g) == (PART[0][-1], PART[1][-1]) else MEDIAN(e, g) - MEDIAN(PART[0][-1], PART[1][-1])  # lowest value zero
+
+# for part 3: surfaces with both signs, and the sizes of a small run, a middle one and the yeast example
+SLOW = lambda e, g: math.exp(-e / 60.0) + 0.6 * math.exp(-g / 110.0)
+BELOW = {'falls': lambda e, g: 0.12 * SLOW(e, g) - 0.14, 'rises': lambda e, g: 0.13 - 0.12 * SLOW(e, g), 'steep': lambda e, g: 1.0 / e + 0.5 / g - 0.1}
+SIZES = {'small': ([2, 3, 4, 5, 6, 7, 8, 12, 20, 40], [2, 3, 4, 5, 6, 7, 8, 12, 20, 30, 45, 60]),
+         'middle': ([e for e in EXPS if e <= 40], [g for g in GENES if g <= 80]), 'yeast': (EXPS, GENES)}
+SEEDS = {'small': 5, 'middle': 3, 'yeast': 1}
+NOISE = (0.0, 0.5, 2.0)  # percent of the range of the surface
+# What the fit may be worse than that of master, in percent of the range: the typical error (root mean square), and the
+# largest error of one value. Peaks along the genes: this many more in a table. With 2 percent noise the table "falls" at
+# yeast sizes has 12, 0, 25, 0, 0, 5 and 0 peaks with the seeds 1 to 7, and none in the fit of master.
+MARGIN = {'typical': lambda noise: 0.1 + 0.1 * noise, 'largest': lambda noise: 1.0 + noise, 'peaks': lambda noise: 5 + 5 * noise}
 
 
 def table(f, sizes):
@@ -155,22 +167,25 @@ def start():
     whole, j = (EXPS, GENES), {}
     for n, f in (('MSER_median', MEDIAN), ('MSER_halfIQR', SCALE), ('FEMR_median', WAVES)):
         j['peaks ' + n] = POOL.submit(Smoothing, 'peaks-' + n, {n: table(f, whole)}, whole)
-    for n, f in (('falling', SIGNED), ('rising', RISING), ('zero', ZERO)):
-        j['whole ' + n] = POOL.submit(Smoothing, 'whole-' + n, {'MSER_median': table(f, whole)}, whole)
+    for s in BELOW:
+        for z in NOISE:
+            j['below', 'yeast', s, z] = POOL.submit(Below, 'yeast', [(s, z)])
+    j['below', 'middle'] = {s: POOL.submit(Below, 'middle', [(s, z) for z in NOISE] + ([('zero', z) for z in NOISE] if s == 'falls' else [])) for s in BELOW}
+    j['below', 'small'] = POOL.submit(Below, 'small', [(s, z) for s in list(BELOW) + ['zero'] for z in NOISE])
+    j['vectors'] = POOL.submit(Vectors)
     good = {'MSER_median': table(MEDIAN, PART), 'MSER_halfIQR': table(SCALE, PART), 'FEAT_median': vector(MEDIAN, GENES[:50]), 'FEAT_halfIQR': vector(SCALE, GENES[:50])}
     for log in (True, False):
         for pseudo in (True, False):
             j['good', log, pseudo] = POOL.submit(Smoothing, 'good-log-%s-pseudo-%s' % ('ny'[log], 'ny'[pseudo]), good, PART, pseudo, log)
-    last = lambda e, g: ZERO(e, g, (PART[0][-1], PART[1][-1]))
-    j['zero'] = POOL.submit(Smoothing, 'zero', {'MSER_median': table(last, PART), 'FEAT_median': vector(lambda e, g: 1.0 / g - 1.0 / 59, GENES[:50])}, PART)
-    for n, f in (('zero', last), ('negative', SIGNED)):
-        for pseudo in (True, False):
-            j['plain', n, pseudo] = POOL.submit(Smoothing, 'plain-%s-pseudo-%s' % (n, 'ny'[pseudo]), {'MSER_median': table(f, PART)}, PART, pseudo, False)
+    for n, f in (('zero', LAST), ('negative', SIGNED)):
+        for log in (True, False):
+            for pseudo in (True, False):
+                j[n, log, pseudo] = POOL.submit(Smoothing, '%s-log-%s-pseudo-%s' % (n, 'ny'[log], 'ny'[pseudo]), {'MSER_median': table(f, PART), 'FEAT_median': vector(f if n == 'negative' else lambda e, g: 1.0 / g - 1.0 / 59, PART[1])}, PART, pseudo, log)
     steep = lambda e, g: 0.3 * math.exp(-(e + g) / 3.0) + 1e-9 * math.exp(-(e + g) / 60.0)
     j['steep'] = {log: POOL.submit(Smoothing, 'steep-log-%s' % 'ny'[log], {'MSER_halfIQR': table(steep, PART)}, PART, True, log) for log in (True, False)}
     j['steep zero'] = POOL.submit(Smoothing, 'steep-zero', {'MSER_halfIQR': table(lambda e, g: 0.0 if (e, g) == (PART[0][-1], PART[1][-1]) else steep(e, g), PART)}, PART, True, False)
-    zeros = lambda e, g: 0.0 if g < 7 else SCALE(e, g)
-    j['zeros in a scale'] = {n: POOL.submit(Smoothing, 'zeros-in-' + n, {n: text, 'MSER_median': table(MEDIAN, PART)}, PART) for n, text in (('MSER_halfIQR', table(zeros, PART)), ('FEAT_halfIQR', vector(zeros, GENES[:50])))}
+    zeros = {'MSER_halfIQR': table(lambda e, g: 0.0 if g < 7 and e < 6 or (e, g) in ((20, 2), (20, 10)) else SCALE(e, g), PART), 'FEAT_halfIQR': vector(lambda e, g: 0.0 if g < 7 or g == 10 else SCALE(e, g), GENES[:50])}
+    j['zeros in a scale'] = {n: POOL.submit(Smoothing, 'zeros-in-' + n, {n: text, 'MSER_median': table(MEDIAN, PART)}, PART) for n, text in zeros.items()}
     j['one number'] = {(log, pseudo): POOL.submit(Smoothing, 'one-number-log-%s-pseudo-%s' % ('ny'[log], 'ny'[pseudo]), {'MSER_median': table(lambda e, g: -0.25, PART)}, PART, pseudo, log) for log in (True, False) for pseudo in (True, False)}
     return j, {'MSER_median': MEDIAN, 'MSER_halfIQR': SCALE, 'FEMR_median': WAVES}
 
@@ -191,36 +206,154 @@ def peaks_of_its_own(j, surfaces):
 
 
 def constant(j):
-    print('== 2. The small constant (issue 221) ==')
+    print('== 2. No constant, and usePseudo changes nothing (issue 221) ==')
     for log in (True, False):
-        a, b = j['good', log, True].result(), j['good', log, False].result()
-        for n in ('MSER_median', 'MSER_halfIQR') + (('FEAT_median', 'FEAT_halfIQR') if log else ()):
-            check('log = %s, %s: a table above zero is smoothed to the same bytes with pseudo = y and pseudo = n' % ('ny'[log], n),
-                  a.ending() or b.ending() or (None if a.full(n) == b.full(n) else 'the largest difference is %.3g' % max(abs(x - y) for r, s in zip(a.full(n), b.full(n)) for x, y in zip(r, s))))
-    q = j['zero'].result()
-    zero = lambda e, g: ZERO(e, g, (PART[0][-1], PART[1][-1]))
-    small = min(zero(e, g) for e in PART[0] for g in PART[1] if zero(e, g) > 0) / 1000
-    check('a table with a zero, log = y: the constant, %.3g, is not in the smoothed value at the zero' % small, result(q, lambda q: None if abs(q.full('MSER_median')[-1][-1]) < small / 5 else 'it is %.3g' % q.full('MSER_median')[-1][-1]))
-    small = (1.0 / 57 - 1.0 / 59) / 1000
-    check('a vector with a zero: the constant, %.3g, is not in the smoothed value at the zero' % small, result(q, lambda q: None if abs(q.full('FEAT_median')[-1][0]) < small / 5 else 'it is %.3g' % q.full('FEAT_median')[-1][0]))
-    for n in ('zero', 'negative'):
-        a, b = j['plain', n, True].result(), j['plain', n, False].result()
-        check('log = n, a table with a %s: the same bytes with pseudo = y and pseudo = n' % ('zero' if n == 'zero' else 'negative value'), a.ending() or b.ending() or (None if a.full('MSER_median') == b.full('MSER_median') else 'other bytes'))
+        for kind, names in (('good', ('MSER_median', 'MSER_halfIQR', 'FEAT_median', 'FEAT_halfIQR')), ('zero', ('MSER_median', 'FEAT_median')), ('negative', ('MSER_median', 'FEAT_median'))):
+            a, b = j[kind, log, True].result(), j[kind, log, False].result()
+            for n in names:
+                check('log = %s, %s %s: the same bytes with usePseudo T and F' % ('ny'[log], n, {'good': 'above zero', 'zero': 'with zero as its lowest value', 'negative': 'with negative values'}[kind]),
+                      a.ending() or b.ending() or (None if a.full(n) == b.full(n) else 'the largest difference is %.3g' % max(abs(x - y) for r, s in zip(a.full(n), b.full(n)) for x, y in zip(r, s))))
+    for kind in ('zero', 'negative'):
+        a, b = j[kind, True, True].result(), j[kind, False, True].result()
+        check('a table %s is fitted as it is: the same bytes with log = y and log = n' % {'zero': 'with zero as its lowest value', 'negative': 'with negative values'}[kind],
+              a.ending() or b.ending() or (None if a.full('MSER_median') == b.full('MSER_median') else 'other bytes'))
 
 
-def shifted(j):
-    print('== 3. Tables with a zero or with negative medians, log = y ==')
-    for n, f, what in (('falling', SIGNED, 'negative medians at the large sizes'), ('rising', RISING, 'negative medians at the small sizes'), ('zero', ZERO, 'a zero')):
-        check('a table with %s: every smoothed value is finite and within 1 percent of the range of its surface' % what,
-              result(j['whole ' + n].result(), lambda q: off(q.full('MSER_median'), surface(f, (EXPS, GENES)), 0.01)))
-    for n, q in j['zeros in a scale'].items():
-        q = q.result()
-        check('%s with zeros at 2 to 6 genes: no scale there without the constant, so R ends with an error that names the table and says that it holds a zero' % n,
-              None if q.exit and n + '_raw.txt: ' in q.log and 'smoothed values are at or below zero' in q.log and 'its averaged table holds a zero' in q.log and not [f for f in os.listdir(q.dir) if f.endswith('full.txt')] else q.ending() or 'it was smoothed')
+# the fit of master with its default settings: the values moved above zero, with its constant left in, over the sizes
+MASTER = '''library(fields)
+for (f in list.files(".", "_raw[.]txt$", recursive = TRUE)) {
+  l <- strsplit(readLines(f), "\\t"); one <- length(l) == 2
+  if (one) { g <- as.numeric(l[[1]]); m <- as.numeric(l[[2]]) } else { g <- as.numeric(l[[1]][-1]); m <- do.call(rbind, lapply(l[-1], as.numeric)); e <- m[, 1]; m <- m[, -1] }
+  shift <- max(0, -min(m)); v <- m + shift; v <- v + min(v[v > 0]) / 1000
+  p <- if (one) matrix(exp(predict(sreg(g, log(v)), x = min(g):max(g))), ncol = 1)
+       else matrix(predict(Tps(expand.grid(e, g), as.vector(v), scale.type = "unscaled"), x = as.matrix(expand.grid(min(e):max(e), min(g):max(g)))), ncol = max(g) - min(g) + 1)
+  write(t(p - shift), sub("raw[.]txt$", "master.txt", f), ncolumns = ncol(p), sep = "\\t")
+}
+'''
+
+
+class Case:
+    """The sampled values of one surface with the noise of one seed, and how far two fits are from the surface"""
+
+    def __init__(self, f, sizes, noise, seed):
+        dice = random.Random(seed)
+        self.want = surface(f, sizes)
+        flat = [x for r in self.want for x in r]
+        self.range = max(flat) - min(flat)
+        self.cells = {(e, g): f(e, g) + noise / 100 * self.range * dice.gauss(0, 1) for e in sizes[0] for g in sizes[1]}
+
+    def zero_lowest(self):
+        """moves the values and the surface so that the lowest sampled value is exactly zero"""
+        low = min(self.cells.values())
+        self.cells = {k: v - low for k, v in self.cells.items()}
+        self.want = [[x - low for x in r] for r in self.want]
+        return self
+
+    def errors(self, got):
+        """typical error and largest error in percent of the range, and the peaks along the genes"""
+        d = [abs(a - b) if math.isfinite(a) else math.inf for r, s in zip(got, self.want) for a, b in zip(r, s)]
+        return 100 * math.sqrt(sum(x * x for x in d) / len(d)) / self.range, 100 * max(d) / self.range, peaks(got)
+
+
+def compared(cases, ours, masters):
+    """the means over the seeds: our three numbers, those of master, and what is too much (None if nothing)"""
+    a, b = [[sum(x) / len(x) for x in zip(*(c.errors(t) for c, t in zip(cases, ts)))] for ts in (ours, masters)]
+    return a, b
+
+
+def verdict(name, noise, a, b):
+    print('OBSERVED %s: typical error %.3f (master %.3f), largest %.2f (master %.2f) percent of the range, peaks %.1f (master %.1f)' % (name, a[0], b[0], a[1], b[1], a[2], b[2]))
+    room = (MARGIN['typical'](noise), MARGIN['largest'](noise), MARGIN['peaks'](noise))
+    wrong = ['%s %.3g, master %.3g' % (w, x, y) for w, x, y, m in zip(('typical error', 'largest error', 'peaks'), a, b, room) if not x <= y + m]
+    return '; '.join(wrong) or None
+
+
+class Below:
+    """Tables with values below zero, or with a zero as the lowest, of one class of sizes, smoothed in one session with
+    log = y, and by the fit of master"""
+
+    def __init__(self, size, which):
+        self.cases, tables = {}, {}
+        for s, z in which:
+            self.cases[s, z] = [Case(BELOW['steep' if s == 'zero' else s], SIZES[size], z, k) for k in range(1, 1 + (SEEDS[size] if z else 1))]
+            for k, c in enumerate(self.cases[s, z]):
+                if s == 'zero':
+                    c.zero_lowest()
+                elif not min(c.cells.values()) < 0 < max(c.cells.values()):
+                    raise ValueError('the table %s at %s sizes does not hold both signs' % (s, size))
+                tables[self.name(s, z, k)] = table(lambda e, g: c.cells[e, g], SIZES[size])
+        where = 'below-%s-%s' % (size, '-'.join('%s%g' % w for w in which))
+        self.q = Smoothing(where, tables, SIZES[size], pseudo=True, log=True)
+        self.code, self.log = r_session(self.q.dir + '-master', 'setwd("%s")\n%s' % (self.q.dir, MASTER))
+
+    @staticmethod
+    def name(s, z, k):
+        return '%sN%dK%d_median' % (s, 10 * z, k + 1)
+
+    def result(self, s, z):
+        if self.q.exit or self.code:
+            return None
+        names = [self.name(s, z, k) for k in range(len(self.cases[s, z]))]
+        return compared(self.cases[s, z], [self.q.full(n) for n in names], [numbers('%s/fx_nulls_%s_master.txt' % (self.q.dir, n)) for n in names])
+
+
+VECTORS = {'falls': BELOW['falls'], 'rises': BELOW['rises'], 'steep': lambda e, g: 0.5 / g - 0.05, 'zero': lambda e, g: 0.5 / g - 0.05}
+
+
+class Vectors:
+    """The same for vectors over the gene sizes, each in a directory of its own"""
+
+    def __init__(self):
+        self.dir, self.cases = os.path.join(WORK, 'smooth', 'vectors'), {}
+        for size in SIZES:
+            genes = SIZES[size][1]
+            for s, f in VECTORS.items():
+                for z in NOISE:
+                    self.cases[size, s, z] = [Case(f, ([100], genes), z, k) for k in range(1, 1 + (10 if z else 1))]
+                    for k, c in enumerate(self.cases[size, s, z]):
+                        if s == 'zero':
+                            c.zero_lowest()
+                        write('%s/fx_nulls_FEAT_median_raw.txt' % self.at(size, s, z, k), vector(lambda e, g: c.cells[e, g], genes))
+        calls = ''.join('setwd("%s"); tpsSmooth1D("fx_nulls_",2,%d, usePseudo=T)\n' % (self.at(*w, k), SIZES[w[0]][1][-1]) for w, cs in self.cases.items() for k in range(len(cs)))
+        self.code, self.log = r_session(self.dir, 'library(fields)\nsource("%s")\n%ssetwd("%s")\n%s' % (MINER, calls, self.dir, MASTER))
+
+    def at(self, size, s, z, k):
+        return '%s/%s-%s-%g-%d' % (self.dir, size, s, z, k + 1)
+
+    def result(self, *which):
+        if self.code:
+            return None
+        # one value in each line, and along the genes here
+        rows = lambda k, what: [[r[0] for r in numbers('%s/fx_nulls_FEAT_median_%s.txt' % (self.at(*which, k), what))]]
+        n = range(len(self.cases[which]))
+        return compared(self.cases[which], [rows(k, 'full') for k in n], [rows(k, 'master') for k in n])
+
+
+def below_zero(j):
+    print('== 3. Values below zero, or zero as the lowest value, log = y (issue 225) ==')
+    for size in SIZES:
+        for s in list(BELOW) + ([] if size == 'yeast' else ['zero']):
+            for z in NOISE:
+                run = (j['below', 'yeast', s, z] if size == 'yeast' else j['below', 'small'] if size == 'small' else j['below', 'middle']['falls' if s == 'zero' else s]).result()
+                name = '%s table, %s, noise %g percent' % (size, 'zero as the lowest value' if s == 'zero' else s, z)
+                try:
+                    r = run.result(s, z)
+                    found = verdict(name, z, *r) if r else run.q.ending() or 'the fit of master failed'
+                except (OSError, ValueError) as e:
+                    found = repr(e)
+                check(name + ': not worse than the fit of master by more than the margin', found)
+    v = j['vectors'].result()
+    for which in v.cases:
+        name = '%s vector, %s, noise %g percent' % (which[0], 'zero as the lowest value' if which[1] == 'zero' else which[1], which[2])
+        try:
+            r = v.result(*which)
+            found = (verdict(name, which[2], *r) or (None if which[2] or r[0][1] <= 0.5 else 'the largest error is %.3g percent' % r[0][1])) if r else 'the smoothing ended with status %s' % v.code
+        except (OSError, ValueError) as e:
+            found = repr(e)
+        check(name + ': not worse than the fit of master by more than the margin' + ('' if which[2] else ', and every value within 0.5 percent of the range'), found)
     for (log, pseudo), q in j['one number'].items():
-        q = q.result()
-        check('the same negative number everywhere, log = %s, pseudo = %s: R ends with an error that names the table and says why' % ('ny'[log], 'ny'[pseudo]),
-              None if q.exit and 'MSER_median_raw.txt: every value is the same negative number' in q.log else q.ending() or 'it was smoothed')
+        check('the same negative number everywhere, log = %s, usePseudo = %s: it is smoothed to that number' % ('ny'[log], 'FT'[pseudo]),
+              result(q.result(), lambda q: None if all(abs(x + 0.25) < 1e-9 for r in q.full('MSER_median') for x in r) else 'another number'))
 
 
 def plain(j):
@@ -239,8 +372,14 @@ for (n in c("MSER_median", "MSER_halfIQR")) {
     check('log = n, a scale that falls to nearly zero: R ends with an error, and the advice is to set log = y or to leave the setting out',
           None if a.exit and 'smoothed values are at or below zero' in a.log and 'Set log = y in the MAKflow parameter file, or leave the setting out' in a.log else a.ending() or 'it was smoothed')
     check('log = y, the same table: it is smoothed, and every value is above zero', result(b, lambda q: None if min(map(min, q.full('MSER_halfIQR'))) > 0 else 'a value at or below zero'))
-    check('log = n, the same with a zero in the averaged table: the error says so, and log = y is not advised, which would not help',
-          None if c.exit and 'its averaged table holds a zero' in c.log and 'Set log' not in c.log else '%s, %s' % (c.ending() or 'it was smoothed', [l for l in c.log.splitlines() if 'Set log' in l]))
+    check('log = n, the same with a zero in the averaged table: the error names its size, and log = y is not advised, which would not help',
+          None if c.exit and 'its averaged table is zero at 59 genes with 29 experiments' in c.log and 'Set log' not in c.log else '%s, %s' % (c.ending() or 'it was smoothed', [l for l in c.log.splitlines() if 'Set log' in l]))
+    for n, where, helps in (('MSER_halfIQR', '2 to 6 genes with 2 to 5 experiments; 2, 10 genes with 20 experiments', 'a larger imin or jmin in the MAKflow parameter file, with new null tasks, or a run without the criterion MSER'),
+                            ('FEAT_halfIQR', '2 to 6, 10 genes', 'a larger imin in the MAKflow parameter file, with new null tasks, or a run without the criterion FEAT')):
+        q = j['zeros in a scale'][n].result()
+        words = (n + '_raw.txt: ', 'smoothed values are at or below zero', 'its averaged table is zero at ' + where, 'A scale of zero gives no score. What helps: ' + helps)
+        check('%s with zeros: R ends with an error that names the sizes and what helps, and leaves no smoothed table (issue 226)' % n,
+              (None if q.exit else 'it was smoothed') or ', '.join('not said: ' + w for w in words if w not in q.log) or (None if not [f for f in os.listdir(q.dir) if f.endswith('full.txt')] else 'a smoothed table is left'))
 
 
 CLASSES = {'MAKflow': 'MAKflow', 'v1': 'MAKflow_v1', 'Cori': 'MAKflow_Cori_SLURM_v3', 'JBEI v2': 'MAKflow_JBEI_SLURM_v2'}
@@ -269,22 +408,24 @@ def level5(cls, setting):
 
 def flows():
     print('== 5. Level 5 of MAKflow and its older variants ==')
-    jobs = {(c, s): POOL.submit(level5, c, s) for c in CLASSES for s in ('', 'log = n', 'log = y')}
+    jobs = {(c, s): POOL.submit(level5, c, s) for c in CLASSES for s in ('', 'log = n', 'log = y', 'pseudo = y', 'pseudo = n')}
     for (c, s), job in jobs.items():
         d, code = job.result()
-        script = '%s/level5.0/expr_main_smooth.R' % d
+        script, out = '%s/level5.0/expr_main_smooth.R' % d, '%s/level5.1/expr_main_smooth.R.out' % d
         called = re.findall(r'^tpsSmooth\(.*useLog=([TF])\)', read(script), re.M) if os.path.isfile(script) else 'no script'
         made = sorted(f[len(LEVEL4):-9] for f in os.listdir(d + '/level5.1') if f.endswith('_full.txt')) if os.path.isdir(d + '/level5.1') else []
         wanted = 'F' if s == 'log = n' else 'T'
         check('%s, %s: the tables are fitted %s, and the six smoothed tables are in level5.1' % (c, s or 'no line for log in the parameter file', 'as they are' if wanted == 'F' else 'in log'),
               None if called == [wanted] and len(made) == 6 else 'useLog %s, smoothed %s, exit %s' % (called, made, code))
+        said = read(out).count('The setting pseudo of the parameter file has no effect any more') if os.path.isfile(out) else 'no log'
+        check('%s, %s: the log of level 5 says %s that pseudo has no effect' % (c, s or 'neither log nor pseudo set', 'once' if 'pseudo' in s else 'nowhere'), None if said == ('pseudo' in s) else 'said: %s' % said)
 
 
 if __name__ == '__main__':
     sessions, surfaces_ = start()
     peaks_of_its_own(sessions, surfaces_)
     constant(sessions)
-    shifted(sessions)
+    below_zero(sessions)
     plain(sessions)
     flows()
     print('ISSUE219 TOTAL pass=%d fail=%d' % (passed, failed))

@@ -2266,32 +2266,27 @@ tpsSmoothRead <- function(file, oned) {
   tab
 }
 
-#Shifts a table with a negative value up by its own smallest value and takes the log, where it is asked
-#for. A zero has no log, so with usePseudo a table that holds one after the shift gets a small constant
-#first, a thousandth of its smallest other value. Adds to the table the values to fit, the shift and the
-#constant, which tpsSmoothTables takes off again after the fit.
-tpsSmoothPrepare <- function(tab, usePseudo, useLog) {
-  findmin1 <- min(tab$values)
-  tab$shift <- if (findmin1 < 0) abs(findmin1) else 0
-  tab$fit <- if (findmin1 < 0) tab$values + tab$shift else tab$values
-  tab$pseudo <- 0
-  if (all(tab$fit == 0)) {
-    tab$problem <- paste(tab$file, ": every value is the same negative number, which leaves only zeros after the shift", sep = "")
-    return(tab)
-  }
-  if (usePseudo && useLog && any(tab$fit == 0)) {
-    tab$pseudo <- min(tab$fit[tab$fit > 0]) / 1000
-    print(paste("pseudocount", tab$file, tab$pseudo))
-    tab$fit <- tab$fit + tab$pseudo
-  }
-  else {
-    print(paste("no pseudocount", tab$file))
-  }
-  if (useLog)
-    tab$fit <- log(tab$fit)
-  if (!all(is.finite(tab$fit)))
-    tab$problem <- paste(tab$file, ": it has a zero, or a negative value that is shifted to zero, and no log without a pseudocount (the setting \"pseudo\" of the MAKflow parameter file)", sep = "")
+#Adds to a table the values to fit: their log, where it is asked for and every value is above zero, or else
+#the values as they are. A zero or a negative value has no log, and moved above zero first the lowest
+#value would bend the fit around itself (issue 225).
+tpsSmoothPrepare <- function(tab, useLog) {
+  tab$log <- useLog && min(tab$values) > 0
+  tab$fit <- if (tab$log) log(tab$values) else tab$values
+  print(paste(tab$file, if (tab$log) "is fitted in log" else if (useLog) "is not fitted in log, because it holds a zero or a negative value" else "is not fitted in log"))
   tab
+}
+
+#The sizes at which an averaged table is zero, in words. "to" joins sizes that follow each other in the table.
+tpsSmoothZeros <- function(tab) {
+  sizes <- function(all, at) {
+    runs <- split(at, cumsum(c(TRUE, diff(at) != 1)))
+    paste(sapply(runs, function(i) paste(unique(all[range(i)]), collapse = " to ")), collapse = ", ")
+  }
+  if (is.null(tab$y))
+    return(paste(sizes(tab$x, which(tab$values == 0)), "genes"))
+  genes <- apply(tab$values == 0, 1, function(zero) if (any(zero)) sizes(tab$x, which(zero)) else "")
+  alike <- split(seq_along(genes), cumsum(c(TRUE, genes[-1] != genes[-length(genes)])))
+  paste(unlist(lapply(alike, function(i) if (genes[i[1]] != "") paste(genes[i[1]], "genes with", sizes(tab$y, i), "experiments"))), collapse = "; ")
 }
 
 #Ends with an error that names the tables, after one line for each that says what is wrong with it.
@@ -2312,7 +2307,7 @@ tpsSmoothStop <- function(problems, hint = "") {
 #files     the averaged tables to smooth
 #others    averaged tables that are only looked at, because the other function smooths them later
 #predictor gives the smoothed values, as a matrix, for a table with the values to fit in tab$fit
-tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, predictor) {
+tpsSmoothTables <- function(prefix, files, others, oned, useLog, predictor) {
   done <- FALSE
   on.exit(if (!done) tpsSmoothForget(prefix, TRUE))
   problemsOf <- function(tabs) unlist(lapply(tabs, function(tab) tab$problem))
@@ -2320,10 +2315,9 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
   tpsSmoothStop(tpsSmoothMixed(prefix))
   tabs <- lapply(files, tpsSmoothRead, oned)
   tpsSmoothStop(c(problemsOf(tabs), problemsOf(lapply(others, tpsSmoothRead, !oned))))
-  tabs <- lapply(tabs, tpsSmoothPrepare, usePseudo, useLog)
-  tpsSmoothStop(problemsOf(tabs))
+  tabs <- lapply(tabs, tpsSmoothPrepare, useLog)
   
-  hint <- ""
+  hints <- character(0)
   for (fi in seq_along(tabs)) {
     tab <- tabs[[fi]]
     print(paste(if (oned) "tpsSmooth1D" else "tpsSmooth", fi, tab$file, sep = " "))
@@ -2332,24 +2326,25 @@ tpsSmoothTables <- function(prefix, files, others, oned, usePseudo, useLog, pred
       tabs[[fi]]$problem <- smoothed
       next
     }
-    if (useLog)
-      smoothed <- exp(smoothed) - tab$pseudo
-    #deshift smoothed values back to negative
-    if (tab$shift > 0)
-      smoothed <- smoothed - tab$shift
+    if (tab$log)
+      smoothed <- exp(smoothed)
     if (!all(is.finite(smoothed))) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(!is.finite(smoothed)), " of its ", length(smoothed), " smoothed values are not finite numbers", sep = "")
     }
     #the scale of the null distribution, halfIQR or 0.5IQR: at or below zero it gives no score
     else if (grepl("_(halfIQR|0[.]5IQR)_raw[.]txt$", tab$file) && min(smoothed) <= 0) {
       tabs[[fi]]$problem <- paste(tab$file, ": ", sum(smoothed <= 0), " of its ", length(smoothed), " smoothed values are at or below zero, the smallest ", signif(min(smoothed), 4),
-                                  if (tab$shift > 0) "; its averaged table holds a negative value" else if (min(tab$values) == 0) "; its averaged table holds a zero", sep = "")
-      if (!useLog && min(tab$values) > 0)
-        hint <- ". Set log = y in the MAKflow parameter file, or leave the setting out, to fit the tables in log, which keeps them above zero"
+                                  if (min(tab$values) < 0) "; its averaged table holds a negative value",
+                                  if (any(tab$values == 0)) paste("; its averaged table is zero at", tpsSmoothZeros(tab)), sep = "")
+      if (any(tab$values == 0))
+        hints <- c(hints, paste(". A scale of zero gives no score. What helps: a larger imin", if (!oned) " or jmin", " in the MAKflow parameter file, with new null tasks, or a run without the criterion ",
+                                tpsSmoothCrit(prefix, tab$file, "raw"), sep = ""))
+      else if (!useLog && min(tab$values) > 0)
+        hints <- c(hints, ". Set log = y in the MAKflow parameter file, or leave the setting out, to fit the tables in log, which keeps them above zero")
     }
     tabs[[fi]]$smoothed <- smoothed
   }
-  tpsSmoothStop(problemsOf(tabs), hint)
+  tpsSmoothStop(problemsOf(tabs), paste(unique(hints), collapse = ""))
   
   for (tab in tabs) {
     Ffile <- sub("raw[.]txt$", "full.txt", tab$file)
@@ -2379,6 +2374,7 @@ tpsSmooth <- function(prefix,
   #takes the averaged tables of this prefix in the working directory, without the vectors
   #writes a file with the same name but with "raw.txt" at its end replaced with "full.txt"
   #the written matrix has coordinates as specified by fullCors
+  #usePseudo has no effect. MAK.jar gave it until issue 221, when a small constant was added to the tables
   #The fit is over the logarithms of both sizes. The tables change fast at small sizes and hardly at large
   #ones, and over the sizes themselves the fit makes peaks of its own, on which searches end (issue 219).
   
@@ -2387,7 +2383,7 @@ tpsSmooth <- function(prefix,
   filesN <- tpsSmoothFiles(prefix, F)
   print(filesN)
   #require(fields)
-  tpsSmoothTables(prefix, filesN, character(0), F, usePseudo, useLog, function(tab) {
+  tpsSmoothTables(prefix, filesN, character(0), F, useLog, function(tab) {
     tps1 = Tps(as.matrix(expand.grid(log(tab$y), log(tab$x))), as.vector(tab$fit), scale.type = "unscaled")
     #also is at the limit of the bandwidth range
     matrix(predict(tps1, x = as.matrix(log(fullCors))), ncol = length(unique(fullCors[, 2])))
@@ -2397,12 +2393,13 @@ tpsSmooth <- function(prefix,
   invisible(NULL)
 }
 
-#The same for the vectors, always fitted in log. It runs before tpsSmooth, so it looks at the tables
-#of tpsSmooth too: a table that cannot be smoothed is named before the first fit.
-tpsSmooth1D <- function(crit, min, max, usePseudo) {
+#The same for the vectors, over the sizes as they are, and in log whenever every value is above zero. It runs
+#before tpsSmooth, so it looks at the tables of tpsSmooth too: a table that cannot be smoothed is named
+#before the first fit. usePseudo has no effect here either.
+tpsSmooth1D <- function(crit, min, max, usePseudo = F) {
   files <- tpsSmoothFiles(crit, T)
   print(files)
-  tpsSmoothTables(crit, files, tpsSmoothFiles(crit, F), T, usePseudo, T, function(tab)
+  tpsSmoothTables(crit, files, tpsSmoothFiles(crit, F), T, T, function(tab)
     matrix(predict(sreg(tab$x, as.vector(tab$fit)), x = min:max), ncol = 1))
 }
 

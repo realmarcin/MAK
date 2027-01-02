@@ -167,7 +167,8 @@ public class MAKflow_JBEI_SLURM_v2 {
 
     double cutpercent = 66.0;
 
-    boolean usePseudo = true;
+    //pseudo is in the parameter file; it has no effect any more (issue 221)
+    boolean pseudoSet = false;
     boolean useLog = true;
 
     //String nullJobID = null;
@@ -586,11 +587,13 @@ public class MAKflow_JBEI_SLURM_v2 {
                 Rsmooth_script += "source(\"" + R_path + "\")\n";
                 Rsmooth_script += "setwd(\"" + localpath + input + "\")\n";
                 Rsmooth_script += "sessionInfo()\n";
+                if (pseudoSet)
+                    Rsmooth_script += MAKflow.PSEUDO_NOTE;
                 if (TF_file != null || feat_file != null || inter_file != null) {
-                    Rsmooth_script += "tpsSmooth1D(\"" + nullprefix + "\"," + Imin + "," + Imax + ", usePseudo=" + (usePseudo ? "T" : "F") + ")\n";
+                    Rsmooth_script += "tpsSmooth1D(\"" + nullprefix + "\"," + Imin + "," + Imax + ")\n";
                 }
                 Rsmooth_script += "tpsSmooth(\"" + nullprefix + "\"," + Jmin + "," + Jmax + "," + Imin + "," + Imax +
-                        ",usePseudo=" + (usePseudo ? "T" : "F") + ", useLog=" + (useLog ? "T" : "F") + ")";
+                        ", useLog=" + (useLog ? "T" : "F") + ")";
                 String Rsmooth_script_file = basename + "_smooth.R";
 
                 TextFile.write(Rsmooth_script, scriptbox + Rsmooth_script_file);
@@ -2879,11 +2882,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("pseudo")) {
-                                try {
-                                    usePseudo = StringUtil.isTrueorYes(param_val);
-                                } catch (Exception e) {
-                                    e.printStackTrace();
-                                }
+                                pseudoSet = true;
                             } else if (param_key.equalsIgnoreCase("log")) {
                                 try {
                                     useLog = StringUtil.isTrueorYes(param_val);

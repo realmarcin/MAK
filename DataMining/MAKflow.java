@@ -150,7 +150,11 @@ public class MAKflow {
 
     double cutpercent = 66.0;
 
-    boolean usePseudo = true;
+    //a comment in the script of level 5, which R repeats in its log
+    static final String PSEUDO_NOTE = "#The setting pseudo of the parameter file has no effect any more: no constant is added to the averaged tables\n";
+
+    //pseudo is in the parameter file; it has no effect any more (issue 221)
+    boolean pseudoSet = false;
     boolean useLog = true;
 
 
@@ -562,11 +566,13 @@ public class MAKflow {
                 Rsmooth_script += "source(\"" + R_path + "\")\n";
                 Rsmooth_script += "setwd(\"" + localpath + input + "\")\n";
                 Rsmooth_script += "sessionInfo()\n";
+                if (pseudoSet)
+                    Rsmooth_script += PSEUDO_NOTE;
                 if (TF_file != null || feat_file != null || inter_file != null) {
-                    Rsmooth_script += "tpsSmooth1D(\"" + nullprefix + "\"," + Imin + "," + Imax + ", usePseudo=" + (usePseudo ? "T" : "F") + ")\n";
+                    Rsmooth_script += "tpsSmooth1D(\"" + nullprefix + "\"," + Imin + "," + Imax + ")\n";
                 }
                 Rsmooth_script += "tpsSmooth(\"" + nullprefix + "\"," + Jmin + "," + Jmax + "," + Imin + "," + Imax +
-                        ",usePseudo=" + (usePseudo ? "T" : "F") + ", useLog=" + (useLog ? "T" : "F") + ")";
+                        ", useLog=" + (useLog ? "T" : "F") + ")";
                 String Rsmooth_script_file = basename + "_smooth.R";
 
                 //as in level 4: a log that the shell cannot open would look like a smoothing that failed
@@ -2345,11 +2351,7 @@ public class MAKflow {
                                     e.printStackTrace();
                                 }
                             } else if (param_key.equalsIgnoreCase("pseudo")) {
-                                try {
-                                    usePseudo = StringUtil.isTrueorYes(param_val);
-                                } catch (Exception e) {
-                                    e.printStackTrace();
-                                }
+                                pseudoSet = true;
                             } else if (param_key.equalsIgnoreCase("log")) {
                                 try {
                                     useLog = StringUtil.isTrueorYes(param_val);
