@@ -195,6 +195,9 @@ def stops():
     jobs = {(c, m): submit(t.tool, 'nonull-%s-%d' % (c.replace(' ', '-'), m == MINER), 'new', 'MSECnonull', p, m, ARGS, (), 'MSECnonull') for c, p in none.items() for m in (MINER, FAST)}
     for (c, m), j in jobs.items():
         check(j.result().status == 0 and len(top(j.result())) == 3, '%s, a criterion without calibration, %s: the search is made' % ('Miner' if m == MINER else 'MinerFast', c), seen(j.result()))
+    for c, p in none.items():
+        r = t.tool('nonull-two-' + c.replace(' ', '-'), 'new', 'MSECnonull', p, MINER, ARGS, (), 'KENDALLCnonull')
+        check(r.status == 0 and len(top(r)) == 3, 'Miner, two other criteria without calibration, %s: the search is made' % c, seen(r))
 
 
 WARNING = 'WARNING: the smallest block size is 2'
@@ -256,7 +259,7 @@ def averaged(first, last=6):
     return 'NaN\t%s\n' % '\t'.join(map(str, sizes)) + ''.join('%d\t%s\n' % (x, '\t'.join(repr(0.3 * math.exp(-(x + g) / 5)) for g in sizes)) for x in sizes)
 
 
-def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=False, starts=None):
+def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=False, starts=None, template=(), beside=None):
     """Levels n to stop of one variant in a workspace whose null tables start at first; given: imin and jmin of its parameter file, or None for no lines"""
     d = os.path.join(t.WORK, 'flow', name)
     prefix = 'expr_main_nulls_abs000_g%d_6_e%d_6_n4_' % (first, first)
@@ -276,12 +279,19 @@ def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=Fal
         write(d + '/level2.0/' + ('run_nulls.sh' if cls == 'Cori' else 'expr_main_make_nulls.tasks'), 'java DataMining.MakeNull -out %s/level2.1/files_of_interest/%s_1 -gmin %d -gmax 6 -emin %d -emax 6\n' % (d, prefix, first, first))
         if cls == 'Cori':
             write(d + '/level2.0/expr_main_make_nulls.tasks', '1\n')
-    write(d + '/template.txt', plain())
+    text = plain()
+    for k, v in template:
+        text, n_lines = re.subn(r'(?m)^%s = [^#\n]*' % k, lambda m: '%s = %s ' % (k, v), text)
+        if not n_lines:
+            text += '%s = %s #\n' % (k, v)
+    write(d + '/template.txt', text)
     write(d + '/flow.txt', 'R = %s\nstart = %d\nstop = %d\ndata = expr_main.txt\ncrit = %s\nrefine = y\nrunminer_param = %s/template.txt\nlocalpath = %s/\nworkspace = %s\nabs = 0,0,0\n%simax = 6\njmax = 6\nnsamp = 4\nmaxnulljobs = 3\n'
           % (t.JARS['new'][1], n, stop or n, label, d, os.path.dirname(d), os.path.basename(d), '' if given is None else 'imin = %d\njmin = %d\n' % (given, given)))
     if makes_nulls:
         for seed in '123':
             makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix, seed), first, seed)
+            if beside:
+                makenull(d, '%s/level2.1/files_of_interest/%s_%s' % (d, prefix.replace('_g%d_6_e%d_' % (first, first), '_g%d_6_e%d_' % (beside, beside)), seed), beside, seed)
     r = t.java(d, t.JARS['new'][0], [CLASSES[cls], '-parameters', 'flow.txt'] + (['-stdout', 'n'] if cls in ('MAKflow', 'JBEI v2') else []), timeout=170)
     r.errors = [l for l in r.out.split('\n') if l.startswith('ERROR: ') and 'account and/or ' not in l]
     r.params = {}
@@ -291,7 +301,7 @@ def level(name, cls, n, first=3, given=None, label=J, stop=None, makes_nulls=Fal
 
 
 def makenull(d, out, first, seed):
-    logs = '%s/logs-null-%s' % (d, seed)
+    logs = '%s/logs-null-%d-%s' % (d, first, seed)
     os.makedirs(logs)
     a = {'-source': t.JARS['new'][1], '-intxt': t.FIX + '/expr_main.txt', '-inR': t.FIX + '/expr_main.Rdata', '-out': out, '-gmin': str(first), '-gmax': '6', '-emin': str(first), '-emax': '6',
          '-nsamp': '4', '-genes': t.FIX + '/expr_main_geneids.txt', '-seed': seed, '-crits': J, '-frxnsign': 'F', '-abs': '0,0,0', '-debug': 'n'}
@@ -358,12 +368,36 @@ def restarts():
         check(r.status == 0 and not r.errors and there, '%s, the same with imin = 2 and jmin = 2: level %d goes on with the tables' % (c, n), seen(r) + str(r.errors))
 
 
+    for c in ('v1', 'Cori', 'JBEI v2'):
+        r = level('restart-both-' + c.replace(' ', '-'), c, 4, 2, 3, makes_nulls=True, beside=3)
+        check(r.status == 1 and len(r.errors) == 1 and '_g2_6_e2_6_' in r.errors[0] and 'averages every table' in r.errors[0] and 'imin = 2' not in r.errors[0] and not glob.glob(r.dir + '/level4.1/*_g3_6_e3_6_*'),
+              '%s, level 4 with tables of this run and of other sizes in one directory: it stops, and says to move the others away' % c, seen(r) + str(r.errors))
+
+
+def mean():
+    print('== 9. USE_MEAN: the tables of the mean are those of the template, with first sizes of their own ==')
+    for name, words in (('expr_g2_6_e2_6_MEDCMEAN', ('2 genes (from the file name) and 2 experiments (from the file name): MEDCMEAN', )), ('mean', ('3 genes (from IMIN) and 3 experiments (from JMIN): MEDCMEAN', ))):
+        own = {k: t.table('%s/mean/%s_%s.txt' % (t.WORK, name, k), a, 0.01, genes=5, experiments=5, first=(2, 2)) for k, a in (('median', 0.4), ('halfIQR', 0.1))}
+        r = level('mean-' + name, 'MAKflow', 7, 3, None, template=(('USE_MEAN', 'true'), ('MEANCMEAN_PATH', own['median']), ('SDCMEAN_PATH', own['halfIQR'])))
+        got = {(p.get('NULL_IMIN'), p.get('NULL_JMIN'), p.get('MEANCMEAN_PATH')) for p in r.params.values()}
+        what = 'MAKflow, a table of the mean from 2, %s' % ('which its name says' if name != 'mean' else 'without sizes in its name')
+        check(r.status == 0 and got == {('', '', own['median'])}, what + ': the parameter files have no NULL_IMIN and NULL_JMIN, which would be wrong for one of the tables', seen(r) + str(got))
+        warned = [l for l in r.out.split('\n') if l.startswith('WARNING: the name of the null table ') and own['median'] in l and 'imin = 3' in l]
+        check(len(warned) == (name == 'mean'), what + (': one warning says from where it is read' if name == 'mean' else ': no warning'), warned)
+        if r.params:
+            d = t.fresh('mean-search-' + name)
+            write(d + '/params.txt', re.sub(r'(?m)^OUTDIR = [^#]*#', 'OUTDIR = %s/ #' % d, read(sorted(r.params)[0])))
+            s = t.java(d, t.JARS['new'][0], [MINER, '-param', 'params.txt', '-debug', '0'])
+            line = [l for l in s.out.split('\n') if l.startswith('the null tables start at ')]
+            check(s.status == 0 and len(line) == 1 and '3 genes (from the file name) and 3 experiments (from the file name): MSEC, FEMC, KENDALLC' in line[0] and all(w in line[0] for w in words), what + ': the search reads each table from its own first sizes', seen(s) + str(line))
+
+
 def main():
     t.POOL = t.ThreadPoolExecutor(max_workers=int(os.environ.get('ISSUE24_JOBS', '3')))
     r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
     t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
     os.makedirs(os.path.join(t.WORK, 'flow'), exist_ok=True)
-    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts)
+    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts, mean)
     only = os.environ.get('ISSUE222_PARTS', '').split()
     for part in parts:
         if only and part.__name__ not in only:

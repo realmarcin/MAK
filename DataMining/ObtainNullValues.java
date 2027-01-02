@@ -183,7 +183,8 @@ public class ObtainNullValues {
                             ", and the table has " + shape[k] + ": " + name + " = " + path + ". Give the table that belongs to this name, or correct the name");
             }
             ret[k] = given[k] != -1 ? given[k] : named != null ? named[2 * k] : givenFirst(k == 0);
-            source[k] = given[k] != -1 ? "from " + null_name[k] : named != null ? "from the file name" : prm.givenMin(k == 0) < 1 ? min_name[k] + " is not given" : "from " + min_name[k];
+            source[k] = given[k] != -1 ? "from " + null_name[k] : named != null ? "from the file name" : prm.givenMin(k == 0) == -1 ? min_name[k] + " is not given" :
+                    prm.givenMin(k == 0) < 1 ? min_name[k] + " = " + prm.givenMin(k == 0) + " is no block size" : "from " + min_name[k];
         }
         return ret;
     }
@@ -236,8 +237,9 @@ public class ObtainNullValues {
         return isUsed(prm.crit, component) || isUsed(prm.precrit, component);
     }
 
-    private static boolean isUsed(Criterion c, int component) {
-        return component < INTER ? c.neednull[component] : calibrated(c, component);
+    private boolean isUsed(Criterion c, int component) {
+        //neednull is also true for what the criterion does not have
+        return component < INTER ? c.neednull[component] && tableOf(c, component) != null : calibrated(c, component);
     }
 
     private String forCriterion(int component) {

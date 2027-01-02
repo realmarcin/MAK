@@ -2872,7 +2872,9 @@ public class MAKflow {
      * is named after its component: SPEARMAN takes SPEARMAN_median_full.txt and
      * SPEARMAN_halfIQR_full.txt (scaleTable). A nonull component gets no table. The tables of MAXTF, feat and inter
      * go with their data files, also for featnonull and internonull. The flow ends when a table is
-     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true.
+     * missing. All paths are emptied first, but for the tables of the mean when USE_MEAN is true. Those can
+     * start at other sizes than the tables of the flow, so NULL_IMIN and NULL_JMIN are then left out of the
+     * parameter file: the names of the tables give their sizes.
      *
      * @param prm
      * @param criterion  label of the criterion; the components are divided by "_"
@@ -2891,6 +2893,14 @@ public class MAKflow {
         for (String component : CALIBRATED)
             if (!prm.USE_MEAN || !MEANS.contains(component))
                 setNullPaths(prm, component, t);
+        if (prm.USE_MEAN)
+            for (String path : new String[]{prm.MEANMEAN_PATH, prm.SDMEAN_PATH, prm.MEANRMEAN_PATH, prm.SDRMEAN_PATH, prm.MEANCMEAN_PATH, prm.SDCMEAN_PATH})
+                if (path != null && path.length() > 0) {
+                    prm.NULL_IMIN = prm.NULL_JMIN = -1;
+                    if (NullSizes.inName(path) == null)
+                        System.out.println("WARNING: the name of the null table " + path + " of the template does not give its block sizes, so it is read from imin = " + prm.IMIN +
+                                " genes and jmin = " + prm.JMIN + " experiments on. If it starts at other sizes, please put them into its name, as in _g2_200_e2_100_");
+                }
 
         if (TF_file != null) {
             t = nullTables(tables, "MAXTF");
@@ -3040,14 +3050,21 @@ public class MAKflow {
             return;
         Arrays.sort(names);
         String other = null;
+        boolean own = false;
         for (String name : names) {
             if (!name.endsWith(".txt"))
                 continue;
             if (name.startsWith(prefix)) {
                 if (!all)
                     return;
+                own = true;
             } else if (other == null && NullSizes.without(name) != null && NullSizes.without(name).startsWith(like))
                 other = name;
+        }
+        if (other != null && own) {
+            System.out.println("ERROR: This level averages every table in " + dir + ", and there are null tables of other block sizes beside those of this run (" + prefix + "): " + other +
+                    ". Please move the tables of the other sizes out of this directory.\nExiting now...");
+            System.exit(1);
         }
         if (other != null)
             otherSizes("there are some", dir + other, NullSizes.inName(other), prefix);
