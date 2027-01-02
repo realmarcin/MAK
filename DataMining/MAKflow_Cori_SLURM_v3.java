@@ -947,15 +947,15 @@ public class MAKflow_Cori_SLURM_v3 {
                 createFile(output);
                 createFile(subdir_1);
 
-                String run_miner_wrapper = "#!/bin/bash\nTMPDIR=$SCRATCH\njava  -Xmx1G DataMining.RunMiner -param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_$1__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt " +
-                        "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_$1__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_out.txt\n";
+                String run_miner_wrapper = "#!/bin/bash\nTMPDIR=$SCRATCH\njava  -Xmx1G DataMining.RunMiner -param " + localpath + input + "$1__parameters.txt " +
+                        "&> " + localpath + subdir_1 + "$1_out.txt\n";
                 String run_miner_wrapper_file = "run_miner.sh";
                 TextFile.write(run_miner_wrapper, scriptbox + run_miner_wrapper_file);
 
                 String task_file = basename + "_run_miner.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_start_points; it++) {
-                    task_script += "bash " + localpath + scriptbox + run_miner_wrapper_file + " " + it + "\n";
+                for (String run : MAKflow.runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
+                    task_script += "bash " + localpath + scriptbox + run_miner_wrapper_file + " " + run + "\n";
                 }
                 System.out.println("RunMiner task file written!");
                 TextFile.write(task_script, scriptbox + task_file);
@@ -1020,7 +1020,7 @@ public class MAKflow_Cori_SLURM_v3 {
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
 
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = (double) num_results / MAKflow.parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < 0.9) {
                     System.out.println("ERROR: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -1702,15 +1702,15 @@ public class MAKflow_Cori_SLURM_v3 {
                 createFile(output);
                 createFile(subdir_1);
 
-                String refine_wrapper = "#!/bin/bash\nTMPDIR=$SCRATCH\njava  -Xmx1G DataMining.RunMiner -param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_$1__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt " +
-                        "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_$1__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_out.txt\n";
+                String refine_wrapper = "#!/bin/bash\nTMPDIR=$SCRATCH\njava  -Xmx1G DataMining.RunMiner -param " + localpath + input + "$1__parameters.txt " +
+                        "&> " + localpath + subdir_1 + "$1_out.txt\n";
                 String refine_wrapper_file = "refine_miner.sh";
                 TextFile.write(refine_wrapper, scriptbox + refine_wrapper_file);
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
-                    task_script += "bash " + localpath + scriptbox + refine_wrapper_file + " " + it + "\n";
+                for (String run : MAKflow.runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
+                    task_script += "bash " + localpath + scriptbox + refine_wrapper_file + " " + run + "\n";
                 }
                 System.out.println("RunMiner task file written!");
 

@@ -429,12 +429,75 @@ def mean():
         check(r.status == 0 and got == {('', '', own['expr_g2_6_e2_6_X']['median'])}, '%s, a table of MADR from 2 in the template: no NULL_IMIN and NULL_JMIN' % c, seen(r) + str(got) + str(r.errors))
 
 
+def four_starts(*keep):
+    """A file of starts of 4 and 3, 4 and 2, 2 and 3, and 4 and 4 genes and experiments: the second and the third are below 3"""
+    blocks = read(os.path.join(t.F56, 'blocks_two.txt')).split('\n')
+    return '\n'.join([blocks[0]] + [blocks[1].replace('1,2,3,4/1,2,3', b) for i, b in enumerate(('1,2,3,4/1,2,3', '1,2,3,4/1,2', '1,2/1,2,3', '2,3,4,5/1,2,3,4')) if not keep or i in keep]) + '\n'
+
+
+def named(r, n):
+    """The parameter files and the outputs that the tasks of level 8 or 16 name"""
+    where = r.dir + {8: '/level8_iter1.0/', 16: '/level16.0/'}[n]
+    tasks = ''.join(read(f) for f in glob.glob(where + '*.tasks'))
+    scripts = [read(f) for f in glob.glob(where + '*.sh')]
+    lines = [scripts[0].replace('$1', l.split()[-1]) for l in tasks.splitlines()] if scripts else tasks.splitlines()
+    return [re.search(r'-param (\S+)', l).group(1) for l in lines], [x for l in lines for x in re.findall(r'(?:&> |hostname >  )([^\s;]+)', l)]
+
+
+def tasks():
+    print('== 10. Levels 8 and 16: tasks for the starts that have a parameter file, and level 10 (issue 237) ==')
+    text = four_starts()
+    jobs = {(c, a): submit(level, 'tasks-%s-%d' % (c.replace(' ', '-'), a), c, a, 3, 3, stop=a + 1, starts=text) for c in CLASSES for a in (7, 15)}
+    for (c, a), j in jobs.items():
+        r, n = j.result(), a + 1
+        what = '%s, levels %d and %d' % (c, a, n)
+        there = sorted(glob.glob(r.dir + {7: '/level7_iter1.1/expr_main_1/*', 15: '/level15.1/expr_main_1/*'}[a] + '__parameters.txt'))
+        for again in (False, True):
+            if again:
+                for f in glob.glob(r.dir + '/level%d*.0/*' % n):
+                    os.remove(f)
+                for p in there:  # of a run before with other names, which the tasks leave alone
+                    shutil.copy(p, os.path.join(os.path.dirname(p), 'an_old_run' + re.search(r'_\d+__[^/]*$', p).group(0)))
+                what, r = '%s, a restart at level %d' % (c, n), flow(r.dir, c, n)
+            params, outs = named(r, n)
+            check(r.status == 0 and len(there) == 2 and sorted(os.path.normpath(p) for p in params) == sorted(os.path.normpath(p) for p in there), what + ': a task for each of the two parameter files and no other', seen(r) + str(r.errors) + str(params) + str(there))
+            stems = {os.path.basename(p)[:-len('__parameters.txt')] for p in there}
+            check(outs and {re.sub(r'_(out.txt|host[.].*)$', '', os.path.basename(o)) for o in outs} == stems, what + ': the outputs have the names of the runs', outs)
+            said = [l for l in r.out.split('\n') if 'starts of ' in l and '2 of the 4 ' in l]
+            check(len(said) == 1 and '3 genes' in said[0] and '3 experiments' in said[0], what + ': one line says how many starts have none and why', said)
+    # every start is below the smallest size
+    jobs = {(c, a): submit(level, 'tasks-none-%s-%d' % (c.replace(' ', '-'), a), c, a, 3, 3, stop=a + 1, starts=four_starts(1, 2)) for c in CLASSES for a in (7, 15)}
+    for (c, a), j in jobs.items():
+        r = j.result()
+        check(r.status == 1 and len(r.errors) == 1 and 'nothing to search: 2 of the 2 starts of ' in r.errors[0] and not glob.glob(r.dir + '/level%d*.0/*.tasks' % (a + 1)), '%s, level %d, no start is large enough: it stops, and writes no task file' % (c, a + 1), seen(r) + str(r.errors))
+    # level 10: two of the four starts are searched. wc of macOS writes blanks before the number, and the flow then knows no number of starts; this one writes it as wc of Linux does
+    shim = os.path.join(t.WORK, 'bin')
+    os.makedirs(shim)
+    write(shim + '/wc', '#!/bin/bash\n/usr/bin/wc "$@" | sed "s/^ *//"\n')
+    os.chmod(shim + '/wc', 0o755)
+    path = os.environ['PATH']
+    os.environ['PATH'] = shim + ':' + path
+    for c in CLASSES:
+        d, warns = os.path.join(t.WORK, 'flow', 'tasks-%s-7' % c.replace(' ', '-')), c in ('MAKflow', 'JBEI v2')
+        # MAKflow and JBEI v2 warn below 30 percent, and v1 and Cori stop below 90
+        for finished, want in ((1, True), (0, False)) if warns else ((2, True), (1, False)):
+            for p in glob.glob(d + '/level7_iter1.1/results/*'):
+                os.remove(p)
+            for p in sorted(glob.glob(d + '/level7_iter1.1/expr_main_1/*__parameters.txt'))[:finished]:
+                for k in ('toplist', 'pre_top100', 'S_1_full_top100', 'batch_parameters'):
+                    write('%s/level7_iter1.1/results/%s_%s.txt' % (d, os.path.basename(p)[:-len('__parameters.txt')], k), 'x\n')
+            r = flow(d, c, 10)
+            said = 'Less than 90% of the starting points' in r.out
+            check(said != want and (r.status == 0) == (want or warns), '%s, level 10, %d of the two starts with a parameter file finished: %s' % (c, finished, 'no complaint' if want else 'it says that too few did'), seen(r) + str(r.errors))
+    os.environ['PATH'] = path
+
+
 def main():
     t.POOL = t.ThreadPoolExecutor(max_workers=int(os.environ.get('ISSUE24_JOBS', '3')))
     r = t.java(t.fresh('names'), t.JARS['new'][0], ['Issue24Labels'])
     t.LABELS = [l.split(' ')[2] for l in r.out.split('\n') if l.startswith('LABEL ')][::2]
     os.makedirs(os.path.join(t.WORK, 'flow'), exist_ok=True)
-    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts, mean)
+    parts = (same_block, order, stops, smallest, same_search, defaults, starts, restarts, mean, tasks)
     only = os.environ.get('ISSUE222_PARTS', '').split()
     for part in parts:
         if only and part.__name__ not in only:

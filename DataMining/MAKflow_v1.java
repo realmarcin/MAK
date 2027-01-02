@@ -909,10 +909,10 @@ public class MAKflow_v1 {
                 String task_file = basename + "_run_miner.tasks";
 
                 String task_script = "";
-                for (int it = 0; it < num_start_points; it++) {
+                for (String run : MAKflow.runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
                     task_script += "java  -Xmx1G DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt " +
-                            "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_out.txt\n";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt " +
+                            "&> " + localpath + subdir_1 + run + "_out.txt\n";
                 }
                 System.out.println("RunMiner task file written!");
 
@@ -975,7 +975,7 @@ public class MAKflow_v1 {
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
 
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = (double) num_results / MAKflow.parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < 0.9) {
                     System.out.println("ERROR: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -1562,10 +1562,10 @@ public class MAKflow_v1 {
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
+                for (String run : MAKflow.runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
                     task_script += "java  -Xmx1G DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt " +
-                            "&> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_out.txt\n";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt " +
+                            "&> " + localpath + subdir_1 + run + "_out.txt\n";
                 }
                 System.out.println("RunMiner task file written!");
 

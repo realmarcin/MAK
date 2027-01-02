@@ -1188,14 +1188,14 @@ public class MAKflow_JBEI_SLURM_v2 {
                 String task_script = "";
 
                 System.out.println("level 8 prm.OUTPREFIX " + prm.OUTPREFIX);
-                for (int it = 0; it < num_start_points; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.host; " +
+                for (String run : MAKflow.runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
 
                     if (stdout)
                         task_script += " &> "
-                                + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.out\n";
+                                + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }
@@ -1264,7 +1264,7 @@ public class MAKflow_JBEI_SLURM_v2 {
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
 
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = (double) num_results / MAKflow.parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < min_complete_percent) {
                     System.out.println("WARNING: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -2027,12 +2027,12 @@ public class MAKflow_JBEI_SLURM_v2 {
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.host; " +
+                for (String run : MAKflow.runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
                     if (stdout)
-                        task_script += " &> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.out\n";
+                        task_script += " &> " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }

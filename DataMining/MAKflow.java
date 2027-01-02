@@ -925,14 +925,14 @@ public class MAKflow {
                 String task_script = "";
 
                 System.out.println("level 8 prm.OUTPREFIX " + prm.OUTPREFIX);
-                for (int it = 0; it < num_start_points; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.host; " +
+                for (String run : runs(localpath + input, "iter_" + counter, startoutfile, criterion, MINER_STATIC.RANDOM_SEEDS[counter], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
 
                     if (stdout)
                         task_script += " &> "
-                                + localpath + subdir_1 + prm.OUTPREFIX + "_" + startfileprefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[counter] + "_host.$HT_TASK_ID.out\n";
+                                + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }
@@ -1000,7 +1000,7 @@ public class MAKflow {
 
                 // check that at least 90% of the starting points produced results, if otherwise, exit...
                 int num_results = new File(localpath + "level7_iter" + iteration + ".1/results/").listFiles().length / 4;
-                double percent_complete = Double.parseDouble(String.valueOf(num_results)) / Double.parseDouble(String.valueOf(num_start_points));
+                double percent_complete = (double) num_results / parameterFiles(localpath + "level7_iter" + iteration + ".1/" + basename + "_1/", "iter_" + counter + "_" + startfileprefix + "_", criterion, MINER_STATIC.RANDOM_SEEDS[counter]);
 
                 if (percent_complete < min_complete_percent) {
                     System.out.println("WARNING: Less than 90% of the starting points produced successful results. This indicates that there was an overall issue with running RunMiner biclustering " +
@@ -1508,12 +1508,12 @@ public class MAKflow {
 
                 String task_file = basename + "_refine.tasks";
                 String task_script = "";
-                for (int it = 0; it < num_str_pt_refine; it++) {
-                    task_script += "hostname >  " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.host; " +
+                for (String run : runs(localpath + input, basename + "_refine", refinement_starting_points, criterion, MINER_STATIC.RANDOM_SEEDS[0], Imin, Jmin)) {
+                    task_script += "hostname >  " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.host; " +
                             "java  -Xmx" + (int) (mem_per_cpu * 1000.0) + "M DataMining.RunMiner ";
-                    task_script += "-param " + localpath + input + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "__parameters.txt";
+                    task_script += "-param " + localpath + input + run + "__parameters.txt";
                     if (stdout)
-                        task_script += " &> " + localpath + subdir_1 + prm.OUTPREFIX + "_" + refinement_prefix + "_" + it + "__" + criterion.toUpperCase() + "__AG_" + MINER_STATIC.RANDOM_SEEDS[0] + "_host.$HT_TASK_ID.out\n";
+                        task_script += " &> " + localpath + subdir_1 + run + "_host.$HT_TASK_ID.out\n";
                     else
                         task_script += "\n";
                 }
@@ -2994,6 +2994,42 @@ public class MAKflow {
                     }
             }
         }
+    }
+
+    /**
+     * The runs of level 8 or 16, in all four variants: the names, without "__parameters.txt", of the parameter
+     * files that level 7 or 15 wrote into dir for the starts. Says in one line how many starts have none and
+     * why, and ends the flow when no start has one. prefix is the OUTPREFIX of level 7 or 15.
+     */
+    static List<String> runs(String dir, String prefix, String starts, String criterion, int seed, int imin, int jmin) {
+        List<String> runs = new ArrayList<String>();
+        int size = 0, small = 0;
+        try {
+            ValueBlockList blocks = ValueBlockListMethods.readAny(starts);
+            for (size = 0; size < blocks.size(); size++) {
+                ValueBlock block = (ValueBlock) blocks.get(size);
+                String run = prefix + "_" + new File(starts).getName().replaceFirst("\\.[^.]*$", "") + "_" + size + "__" + criterion.toUpperCase() + "__AG_" + seed;
+                if (new File(dir + run + "__parameters.txt").exists())
+                    runs.add(run);
+                else if (block.genes.length < imin || block.exps.length < jmin)
+                    small++;
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        int skipped = size - runs.size();
+        if (skipped > 0 || size == 0)
+            System.out.println((runs.isEmpty() ? "ERROR: there is nothing to search: " : "WARNING: ") + skipped + " of the " + size + " starts of " + starts + " are skipped, because they have no parameter file in " + dir + ". " +
+                    small + " of them have fewer than " + imin + " genes or " + jmin + " experiments (imin and jmin)" + (small < skipped ? "; for the others, please run the level before this one again" : ""));
+        if (runs.isEmpty())
+            System.exit(1);
+        return runs;
+    }
+
+    /** The number of parameter files, and 1 when there is none, to divide the finished runs by at level 10. */
+    static int parameterFiles(String dir, String start, String criterion, int seed) {
+        String[] made = new File(dir).list((d, name) -> name.startsWith(start) && name.endsWith("__" + criterion.toUpperCase() + "__AG_" + seed + "__parameters.txt"));
+        return made == null ? 1 : Math.max(1, made.length);
     }
 
     /**
