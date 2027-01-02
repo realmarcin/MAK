@@ -423,6 +423,8 @@ def mean():
     check(r.status == 0 and r.params, 'JBEI v2, no imin and jmin, and tables of the mean of columns without sizes, when only the preliminary criterion has a mean, that of rows: it goes on', seen(r) + str(r.errors))
     r = level('precrit-mean-stop', 'JBEI v2', 7, 3, None, label='MSEC\nprecrit = MEDRMEAN', template=(('MEANRMEAN_PATH', other['median']), ('SDRMEAN_PATH', plain_['halfIQR'])))
     check(r.status == 1 and len(r.errors) == 1 and 'SDRMEAN_PATH = ' + plain_['halfIQR'] in r.errors[0] and r.untouched, 'JBEI v2, no imin and jmin, and a table of the preliminary criterion without sizes: it stops', seen(r) + str(r.errors))
+    r = level('crit-mean-stop', 'JBEI v2', 7, 3, None, label='MEDCMEAN\nprecrit = MSER', template=(('MEANCMEAN_PATH', other['median']), ('SDCMEAN_PATH', other['halfIQR']), ('MEANRMEAN_PATH', other['median']), ('SDRMEAN_PATH', plain_['halfIQR'])))
+    check(r.status == 1 and len(r.errors) == 1 and 'SDRMEAN_PATH = ' + plain_['halfIQR'] in r.errors[0] and r.untouched, 'JBEI v2, no imin and jmin, a criterion of the mean, and a preliminary one of rows, which then reads the mean of rows, without sizes: it stops', seen(r) + str(r.errors))
     for c in ('v1', 'Cori'):
         r = level('spearman-nonull-' + c, c, 7, 3, None, label='SPEARMAN_nonull', template=(('MEANSPEAR_PATH', plain_['median']), ('SDSPEAR_PATH', plain_['halfIQR'])))
         check(r.status == 0 and r.params, '%s, no imin and jmin, SPEARMAN_nonull, and tables of SPEARMAN without sizes: it goes on' % c, seen(r) + str(r.errors))
